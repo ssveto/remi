@@ -1,0 +1,39 @@
+{
+  "name": "remi-client",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Remi card game client with Phaser 3",
+  "main": "main.ts",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0",
+    "build": "vite build",
+    "preview": "vite preview",
+    "type-check": "tsc --noEmit"
+  },
+  "keywords": [
+    "remi",
+    "card-game",
+    "phaser",
+    "multiplayer"
+  ],
+  "author": "",
+  "license": "MIT",
+  "dependencies": {
+    "eventemitter3": "^5.0.1",
+    "he": "^1.2.0",
+    "phaser": "^3.90.0",
+    "socket.io-client": "^4.7.2"
+  },
+  "devDependencies": {
+    "@cloudflare/vite-plugin": "^1.39.0",
+    "@types/node": "^20.10.0",
+    "typescript": "^5.3.3",
+    "vite": "^7.2.7"
+  },
+  "allowScripts": {
+    "esbuild@0.27.7": true,
+    "esbuild@0.27.3": true,
+    "sharp@0.34.5": true,
+    "workerd@1.20260526.1": true
+  }
+}

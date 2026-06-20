@@ -1,0 +1,114 @@
+// server/src/config/env.ts
+import dotenv from "dotenv";
+import path from "node:path";
+
+function findServerRoot(): string {
+  const segments = __dirname.split(path.sep);
+  let serverIdx = -1;
+    for (let i = 0; i < segments.length; i++) {
+      if (segments[i] === "server" && (i === 0 || segments[i - 1] !== "dist")) {
+        serverIdx = i;
+      }
+    }
+    if (serverIdx === -1) {
+      throw new Error(`Cannot locate "server" root directory in: ${__dirname}`);
+    }
+    return segments.slice(0, serverIdx + 1).join(path.sep) || path.sep;
+}
+
+export const SERVER_ROOT: string = findServerRoot();
+dotenv.config({ path: path.resolve(SERVER_ROOT, ".env") });
+
+/**
+ * Environment configuration
+ * All environment variables are loaded and validated here
+ */
+export const ENV = {
+  // Server
+  NODE_ENV: process.env.NODE_ENV || "development",
+  PORT: parseInt(process.env.PORT || "3000", 10),
+
+  // CORS
+  CORS_ORIGIN: process.env.CORS_ORIGIN || "http://localhost:5173",
+  TRUST_PROXY: process.env.TRUST_PROXY === "true",
+
+  // Game settings (can override defaults)
+  MAX_ROOMS: parseInt(process.env.MAX_ROOMS || "1000", 10),
+  MAX_PLAYERS_PER_ROOM: parseInt(process.env.MAX_PLAYERS_PER_ROOM || "4", 10),
+  ROOM_CLEANUP_INTERVAL: parseInt(
+    process.env.ROOM_CLEANUP_INTERVAL || "300000",
+    10,
+  ), // 5 min
+  INACTIVE_ROOM_TIMEOUT: parseInt(
+    process.env.INACTIVE_ROOM_TIMEOUT || "1800000",
+    10,
+  ), // 30 min
+
+  LOG_FILE_PATH: resolveLogPath(process.env.LOG_FILE_PATH),
+  LOG_ROTATE_SIZE: process.env.LOG_ROTATE_SIZE || "10m",
+  LOG_RETENTION_DAYS: parseInt(process.env.LOG_RETENTION_DAYS || "30", 10),
+
+  // Logging
+  LOG_LEVEL: process.env.LOG_LEVEL || "info",
+  ENABLE_REQUEST_LOGGING: process.env.ENABLE_REQUEST_LOGGING === "true",
+
+  // Rate limiting
+  RATE_LIMIT_WINDOW_MS: parseInt(
+    process.env.RATE_LIMIT_WINDOW_MS || "60000",
+    10,
+  ), // 1 min
+  RATE_LIMIT_MAX_REQUESTS: parseInt(
+    process.env.RATE_LIMIT_MAX_REQUESTS || "100",
+    10,
+  ),
+} as const;
+
+/**
+ * Validate environment configuration
+ */
+export function validateEnv(): void {
+  const errors: string[] = [];
+
+  if (ENV.CORS_ORIGIN === "*") {
+    errors.push("CORS_ORIGIN cannot be '*' when credentials are enabled");
+  }
+
+  if (ENV.PORT < 1 || ENV.PORT > 65535) {
+    errors.push("PORT must be between 1 and 65535");
+  }
+
+  if (ENV.MAX_ROOMS < 1) {
+    errors.push("MAX_ROOMS must be at least 1");
+  }
+
+  if (errors.length > 0) {
+    console.error({ errors }, "Environment validation failed");
+    process.exit(1);
+  }
+
+  console.info("Environment validation passed");
+}
+
+/**
+ * Check if we're in production
+ */
+export function isProduction(): boolean {
+  return ENV.NODE_ENV === "production";
+}
+
+/**
+ * Check if we're in development
+ */
+export function isDevelopment(): boolean {
+  return ENV.NODE_ENV === "development";
+}
+
+function resolveLogPath(value: string | undefined): string {
+  if (!value) {
+    return path.join(SERVER_ROOT, "logs", "app.log");
+  }
+  if (path.isAbsolute(value)) {
+    return value;
+  }
+  return path.join(SERVER_ROOT, value);
+}

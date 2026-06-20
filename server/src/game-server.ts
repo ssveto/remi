@@ -1,0 +1,1589 @@
+// server/src/game-server.ts
+import { Server, Socket } from "socket.io";
+import { v4 as uuidv4 } from "uuid";
+import { RoomManager } from "./room-manager";
+import { ServerGameState } from "./models/ServerGameState";
+import { Player } from "./models/Room";
+import logger, {
+  withCorrelation,
+  getCorrelationId,
+  correlationStorage,
+} from "./utils/logger";
+import {
+  SocketEvent,
+  JoinRoomRequest,
+  DrawCardRequest,
+  DiscardCardRequest,
+  LayMeldsRequest,
+  AddToMeldRequest,
+  ReorderHandRequest,
+  ChatMessageRequest,
+  SkipMeldRequest,
+  ErrorCode,
+  createError,
+} from "../../shared";
+
+import { ServerAIManager } from "./game/ServerAIManager";
+import { Remi } from "../../shared/AI/remi"; // your shared Remi class
+import { RateLimiterMemory } from "rate-limiter-memory";
+
+import type {
+  CreateRoomRequest,
+  RejoinRoomRequest,
+  RoundEndedData,
+  RoundStartedData,
+  StartNewRoundRequest,
+} from "../../shared/types/socket-events";
+import { RemiGameStateAdapter } from "./game/RemiGameStateAdapter";
+import { sanitizeChatMessage, sanitizeForLog, sanitizePlayerName } from "./utils/sanitize";
+
+/**
+ * Main game server class
+ * Handles all Socket.io events and coordinates game logic
+ */
+export class GameServer {
+  private static readonly TOTAL_ROUNDS = 10;
+  private static readonly AUTO_START_DELAY_MS = 1000;
+  private static readonly ROUND_END_DELAY_MS = 3000;
+  private static readonly ROUND_START_DELAY_MS = 5000;
+  private static readonly MAX_PLAYER_NAME_LENGTH = 30;
+  private static readonly MAX_CHAT_MESSAGE_LENGTH = 500;
+  private static readonly SESSION_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
+  private readonly actionLimiter = new RateLimiterMemory({
+    points: 20,     // max game actions
+    duration: 5,    // per 5 seconds per socket
+  });
+  private roomManager: RoomManager;
+  private gameStates: Map<string, ServerGameState> = new Map();
+  private socketToPlayer: Map<string, string> = new Map();
+  private playerToSocket: Map<string, string> = new Map();
+  private sessions: Map<
+    string,
+    {
+      sessionToken: string;
+      roomId: string;
+      issuedAt: number;
+    }
+  > = new Map();
+  private aiManagers: Map<string, ServerAIManager> = new Map();
+  private activeGames: Map<string, Remi> = new Map();
+  private processingTurn: Map<string, boolean> = new Map();
+  // Track timers for cleanup
+  private activeTimers: Map<string, NodeJS.Timeout> = new Map();
+
+  constructor(private io: Server) {
+
+    setInterval(() => {
+      const now = Date.now();
+      for (const [playerId, session] of this.sessions) {
+        if (now - session.issuedAt > GameServer.SESSION_TTL_MS) {
+          this.sessions.delete(playerId);
+        }
+      }
+    }, 60 * 60 * 1000); // hourly
+    this.roomManager = new RoomManager((playerId, roomId) => {
+      this.sessions.delete(playerId);
+      const room = this.roomManager.getRoom(roomId);
+      const player = room?.getPlayer(playerId);
+      this.emitToRoom(roomId, SocketEvent.PLAYER_LEFT, {
+        playerId,
+        playerName: player?.name || "A player",
+        disconnected: false,
+      });
+    });
+
+    this.roomManager.setOnRoomDeleted((roomId, room) => {
+      this.gameStates.delete(roomId);
+      this.aiManagers.delete(roomId);
+
+      // Also clear any timers for this room
+      for (const key of Array.from(this.activeTimers.keys())) {
+        if (key.includes(`:${roomId}`) || key.includes(roomId)) {
+          this.clearTimer(key);
+        }
+      }
+      this.processingTurn.delete(roomId);
+      this.activeGames.delete(roomId);
+      for (const [playerId, session] of this.sessions) {
+        if (session.roomId === roomId) {
+          this.sessions.delete(playerId);
+        }
+      }
+
+      if (room) {
+          for (const player of room.players) {
+            const socketId = this.playerToSocket.get(player.id);
+            if (socketId) {
+              this.clearSocketMapping(socketId, player.id);
+            }
+            this.sessions.delete(player.id);
+          }
+      }
+      logger.info(
+        { roomId, socketMapSize: this.socketToPlayer.size, playerMapSize: this.playerToSocket.size },
+        "[GameServer] Cleaned up game state for deleted room",
+      );
+    });
+
+    this.setupSocketHandlers();
+    logger.info("GameServer initialized");
+  }
+
+  /**
+   * Set up all Socket.io event handlers
+   */
+  private setupSocketHandlers(): void {
+    this.io.on("connection", (socket: Socket) => {
+      // 🔌 Monkeypatch socket.emit to automatically log private outgoing events
+      const originalEmit = socket.emit;
+      socket.emit = function (event: string, ...args: any[]): boolean {
+        // Logs private messages sent back ONLY to this specific client
+        logger.debug(
+          { event, targetSocketId: socket.id, data: args[0] },
+          `📤 OUTGOING PRIVATE ${event}`,
+        );
+        return originalEmit.apply(this, arguments as any);
+      };
+
+      logger.info({ socketId: socket.id }, "Client connected");
+      // 💡 THE INTERCEPTOR: Wraps any socket event handler
+      const wrapHandler = <T>(
+        event: string,
+        handler: (socket: Socket, data: T) => void | Promise<void>,
+      ) => {
+        return (data: T) => {
+          // 1. Enter the AsyncLocalStorage context boundary
+          withCorrelation(socket.id, async () => {
+            // 2. Structured log showing exactly what payload arrived
+            logger.debug(
+              { event, socketId: socket.id, data },
+              `INCOMING ${event}`,
+            );
+
+            try {
+                 await this.actionLimiter.consume(socket.id);
+               } catch {
+                 logger.warn({ socketId: socket.id }, "Rate limit exceeded");
+                 return;
+               }
+
+            try {
+              // 3. Fire the actual handler code
+              await handler(socket, data);
+            } catch (error) {
+              // 4. If any handler crashes or undergoes a race condition failure, log it safely
+              logger.error(
+                { error, event, socketId: socket.id },
+                `❌ CRASH in handler for ${event}`,
+              );
+            }
+          });
+        };
+      };
+
+      const wrapHandlerCallback = <T>(
+        event: string,
+        handler: (
+          socket: Socket,
+          data: T,
+          callback?: (...args: any[]) => void,
+        ) => void | Promise<void>,
+      ) => {
+        return (data: T, callback?: (...args: any[]) => void) => {
+          withCorrelation(socket.id, async () => {
+            logger.debug({ event, socketId: socket.id, data }, `INCOMING ${event}`);
+            try {
+              await this.actionLimiter.consume(socket.id);
+            } catch {
+              callback?.({ success: false, error: "Too many actions — slow down" });
+              return;
+            }
+            try {
+              await handler(socket, data, callback);
+            } catch (error) {
+              logger.error(
+                { error, event, socketId: socket.id },
+                `❌ CRASH in handler for ${event}`,
+              );
+              callback?.({ success: false, error: "Internal server error" });
+            }
+          });
+        };
+      };
+
+      socket.on("error", (err) => {
+        logger.warn({ err, socketId: socket.id }, "socket error");
+      });
+
+      // Connection events
+      socket.on("disconnect", (reason: string) => {
+        wrapHandler("disconnect", () => this.handleDisconnect(socket, reason))(
+          undefined,
+        );
+      });
+
+      // Room management
+      socket.on(
+        SocketEvent.CREATE_ROOM,
+        wrapHandler(SocketEvent.CREATE_ROOM, this.handleCreateRoom.bind(this)),
+      );
+      socket.on(
+        SocketEvent.JOIN_ROOM,
+        wrapHandler(SocketEvent.JOIN_ROOM, this.handleJoinRoom.bind(this)),
+      );
+      socket.on(
+        SocketEvent.LEAVE_ROOM,
+        wrapHandler(SocketEvent.LEAVE_ROOM, () => this.handleLeaveRoom(socket)),
+      );
+      socket.on(
+        SocketEvent.START_GAME,
+        wrapHandler(SocketEvent.START_GAME, () => this.handleStartGame(socket)),
+      );
+      socket.on(
+        SocketEvent.START_NEW_ROUND,
+        wrapHandler(
+          SocketEvent.START_NEW_ROUND,
+          this.handleStartNewRound.bind(this),
+        ),
+      );
+      socket.on(
+        SocketEvent.GET_ROOMS,
+        wrapHandler(SocketEvent.GET_ROOMS, () => {
+          const publicRooms = this.roomManager.getPublicRooms();
+          socket.emit(SocketEvent.ROOM_LIST, publicRooms);
+        }),
+      );
+
+      // Inline Rejoin Room wrapped seamlessly
+      socket.on(
+        SocketEvent.REJOIN_ROOM,
+        wrapHandler(
+          SocketEvent.REJOIN_ROOM,
+          (socket, data: RejoinRoomRequest) => {
+            const { roomId, playerId, playerName, sessionToken } = data;
+            logger.info(
+              { roomId, playerId, playerName: sanitizeForLog(data.playerName), socketId: socket.id },
+              "REJOIN_ROOM requested",
+            );
+
+            const session = this.sessions.get(playerId);
+            const sessionValid =
+              session &&
+              session.sessionToken === sessionToken &&
+              session.roomId === roomId &&
+              Date.now() - session.issuedAt <= GameServer.SESSION_TTL_MS;
+
+            if (!sessionValid) {
+              const room = this.roomManager.getRoom(roomId);
+              const playerInRoom = room?.getPlayer(playerId);
+              if (!playerInRoom || playerInRoom.leftVoluntarily) {
+                socket.emit(
+                  SocketEvent.ERROR,
+                  createError(ErrorCode.UNAUTHORIZED, "Invalid session"),
+                );
+                return;
+              }
+              logger.warn(
+                { roomId, playerId },
+                "Session invalid but player found in room — issuing new session",
+              );
+            }
+
+            const player: Player = {
+              id: playerId,
+              name: sanitizePlayerName(playerName),
+              isHost: false,
+              isBot: false,
+              isConnected: true,
+              joinedAt: Date.now(),
+            };
+
+            const result = this.roomManager.rejoinRoom(roomId, player);
+            if (!result.success) {
+              socket.emit(SocketEvent.ERROR, { message: result.error });
+              return;
+            }
+            this.clearTimer(`ai_takeover_${roomId}_${playerId}`);
+
+            this.setSocketMapping(socket.id, playerId);
+            socket.data.playerId = playerId;
+            socket.join(roomId);
+            const newSessionToken = uuidv4();
+            this.sessions.set(playerId, {
+              sessionToken: newSessionToken,
+              roomId,
+              issuedAt: Date.now(),
+            });
+            socket.emit(SocketEvent.ROOM_JOINED, {
+              roomId,
+              playerId,
+              sessionToken: newSessionToken,
+            });
+            socket
+              .to(roomId)
+              .emit(SocketEvent.PLAYER_RECONNECTED, { playerId, playerName });
+            const room = this.roomManager.getRoom(roomId);
+            if (!room || !room.getPlayer(playerId)) {
+              socket.emit(SocketEvent.ERROR, { message: "Rejoin failed" });
+              return;
+            }
+            if (room)
+              this.io.to(roomId).emit(SocketEvent.ROOM_UPDATED, room.toJSON());
+            const gameState = this.gameStates.get(roomId);
+            if (gameState) {
+              gameState.setPlayerConnected(playerId, true);
+              this.broadcastGameState(roomId);
+              // Kick the AI if the current player is a bot or a disconnected human.
+              // Without this, a rejoin into a stuck game stays stuck.
+              this.checkAndRunAITurn(roomId);
+            }
+          },
+        ),
+      );
+
+      // Inside your connection listener loop
+
+      socket.on(
+        SocketEvent.ADD_BOT,
+        wrapHandlerCallback(SocketEvent.ADD_BOT, async (socket, data, callback) => {
+          const playerId = socket.data.playerId;
+        if (!playerId) {
+          callback?.({ success: false, error: "Player not authenticated" });
+          return;
+        }
+
+        // 2. Derive the room from the player's current room (authoritative)
+        const roomId = this.roomManager.getRoomIdForPlayer(playerId);
+        if (!roomId) {
+          callback?.({ success: false, error: "Player is not in a room" });
+          return;
+        }
+
+        const room = this.roomManager.getRoom(roomId);
+        if (!room?.isHost(playerId)) {
+          callback?.({ success: false, error: "Only host can add bots" });
+          return;
+        }
+
+        // Defensive optional chaining for data payload
+        const botName = data?.botName ? sanitizePlayerName(data.botName) : undefined;
+        const botDifficulty = data?.botDifficulty || "EXPERT";
+        const result = this.roomManager.addBot(roomId, playerId, botName, botDifficulty);
+
+        if (result.success && result.bot) {
+          this.broadcastRoomUpdate(roomId);
+          if (typeof callback === "function")
+            callback({ success: true, bot: result.bot });
+        } else {
+          if (typeof callback === "function")
+            callback({ success: false, error: result.error });
+        }
+        }));
+
+      socket.on(
+        SocketEvent.REMOVE_BOT,
+        wrapHandlerCallback(SocketEvent.REMOVE_BOT, async (socket, data, callback) => {
+          const playerId = socket.data.playerId;
+        if (!playerId) {
+          callback?.({ success: false, error: "Not authenticated" });
+          return;
+        }
+        const roomId = this.roomManager.getRoomIdForPlayer(playerId);
+        if (!roomId) {
+          callback?.({ success: false, error: "Not in a room" });
+          return;
+        }
+        // Defensive check for botId property
+        const botId = data?.botId;
+        if (!botId) {
+          if (typeof callback === "function")
+            callback({ success: false, error: "Missing bot ID" });
+          return;
+        }
+
+        const result = this.roomManager.removeBot(roomId, playerId, botId);
+
+        if (result.success) {
+          this.broadcastRoomUpdate(roomId);
+          if (typeof callback === "function") callback({ success: true });
+        } else {
+          if (typeof callback === "function")
+            callback({ success: false, error: result.error });
+        }
+      }));
+
+      socket.on(
+        SocketEvent.GET_GAME_STATE,
+        wrapHandler(
+          SocketEvent.GET_GAME_STATE,
+          (socket, data: { roomId: string }) => {
+            const playerId = this.socketToPlayer.get(socket.id);
+            if (!playerId) {
+              socket.emit(
+                SocketEvent.ERROR,
+                createError(ErrorCode.PLAYER_NOT_FOUND),
+              );
+              return;
+            }
+            const actualRoomId = this.roomManager.getRoomIdForPlayer(playerId);
+            if (!actualRoomId || actualRoomId !== data.roomId) {
+              socket.emit(
+                SocketEvent.ERROR,
+                createError(
+                  ErrorCode.UNAUTHORIZED,
+                  "Not a member of this room",
+                ),
+              );
+              return;
+            }
+            const gameState = this.gameStates.get(data.roomId);
+            if (!gameState) {
+              socket.emit(
+                SocketEvent.ERROR,
+                createError(ErrorCode.GAME_NOT_STARTED),
+              );
+              return;
+            }
+            socket.emit(
+              SocketEvent.GAME_STATE_UPDATE,
+              gameState.getState(playerId),
+            );
+          },
+        ),
+      );
+
+      // Game actions
+      socket.on(
+        SocketEvent.DRAW_CARD,
+        wrapHandler(SocketEvent.DRAW_CARD, this.handleDrawCard.bind(this)),
+      );
+      socket.on(
+        SocketEvent.DRAW_FROM_DISCARD,
+        wrapHandler(
+          SocketEvent.DRAW_FROM_DISCARD,
+          this.handleDrawFromDiscard.bind(this),
+        ),
+      );
+      socket.on(
+        SocketEvent.TAKE_FINISHING_CARD,
+        wrapHandler(
+          SocketEvent.TAKE_FINISHING_CARD,
+          this.handleTakeFinishingCard.bind(this),
+        ),
+      );
+      socket.on(
+        SocketEvent.DISCARD_CARD,
+        wrapHandler(
+          SocketEvent.DISCARD_CARD,
+          this.handleDiscardCard.bind(this),
+        ),
+      );
+      socket.on(
+        SocketEvent.LAY_MELDS,
+        wrapHandler(SocketEvent.LAY_MELDS, this.handleLayMelds.bind(this)),
+      );
+      socket.on(
+        SocketEvent.SKIP_MELD,
+        wrapHandler(SocketEvent.SKIP_MELD, this.handleSkipMeld.bind(this)),
+      );
+      socket.on(
+        SocketEvent.ADD_TO_MELD,
+        wrapHandler(SocketEvent.ADD_TO_MELD, this.handleAddToMeld.bind(this)),
+      );
+      socket.on(
+        SocketEvent.REORDER_HAND,
+        wrapHandler(
+          SocketEvent.REORDER_HAND,
+          this.handleReorderHand.bind(this),
+        ),
+      );
+      socket.on(
+        SocketEvent.UNDO_SPECIAL_DRAW,
+        wrapHandler(
+          SocketEvent.UNDO_SPECIAL_DRAW,
+          this.handleUndoSpecialDraw.bind(this),
+        ),
+      );
+      socket.on(
+        SocketEvent.CHAT_MESSAGE,
+        wrapHandler(
+          SocketEvent.CHAT_MESSAGE,
+          this.handleChatMessage.bind(this),
+        ),
+      );
+    });
+  }
+
+  // ==========================================================================
+  // CONNECTION HANDLERS
+  // ==========================================================================
+
+  private handleDisconnect(socket: Socket, reason: string): void {
+    const playerId = this.socketToPlayer.get(socket.id);
+    logger.info(
+      { socketId: socket.id, playerId: playerId ?? "unknown", reason },
+      "🔌 Client disconnected",
+    );
+    if (!playerId) return;
+
+    const roomId = this.roomManager.getRoomIdForPlayer(playerId) || "Undenifed";
+    const gameState = roomId ? this.gameStates.get(roomId) : null;
+    const room = roomId ? this.roomManager.getRoom(roomId) : null;
+
+    const player = room?.getPlayer(playerId);
+    const expectedSocketId = this.playerToSocket.get(playerId);
+    if (
+      expectedSocketId &&
+      expectedSocketId !== socket.id &&
+      player?.isConnected
+    ) {
+      logger.info(
+        { playerId, roomId },
+        "Disconnect event for already-reconnected player — skipping cleanup",
+      );
+      this.socketToPlayer.delete(socket.id);
+      return;
+    }
+
+    // Read current turn state BEFORE disconnectPlayer mutates anything
+    const currentPlayerId =
+      gameState?.playerOrderIds[gameState.currentPlayerIndexValue];
+    const isMidTurn =
+      playerId === currentPlayerId &&
+      gameState != null &&
+      !gameState.isRoundOver();
+
+    // Mark player as disconnected (grace period starts)
+    this.roomManager.disconnectPlayer(playerId);
+    gameState?.setPlayerConnected(playerId, false);
+
+    if (room) {
+      const player = room.getPlayer(playerId);
+      this.emitToRoom(roomId, SocketEvent.PLAYER_LEFT, {
+        playerId,
+        playerName: player?.name || "A player",
+        disconnected: true,
+      });
+    }
+
+    this.scheduleTimer(
+      `ai_takeover_${roomId}_${playerId}`,
+      () => this.checkAndRunAITurn(roomId),
+      30_000,
+    );
+    // Remove socket mapping but keep playerId for potential reconnection
+    this.clearSocketMapping(socket.id, playerId);
+    logger.debug(
+      { socketId: socket.id, playerId },
+      "Socket-to-player mapping removed; player slot preserved for reconnection",
+    );
+  }
+  // ==========================================================================
+  // ROOM MANAGEMENT HANDLERS
+  // ==========================================================================
+
+  private async handleCreateRoom(
+    socket: Socket,
+    data: CreateRoomRequest,
+  ): Promise<void> {
+    const sanitizedName = this.sanitizePlayerName(data.playerName);
+
+    if (!sanitizedName) {
+      // Reject invalid name with clear error message
+      this.sendError(
+        socket,
+        ErrorCode.INVALID_PLAYER_NAME,
+        "Player name is required (max 30 characters)",
+      );
+      return;
+    }
+    try {
+      const playerId = socket.id;
+      const player: Player = {
+        id: playerId,
+        name: sanitizedName,
+        isHost: true,
+        isBot: false,
+        isConnected: true,
+        joinedAt: Date.now(),
+      };
+
+      const room = await this.roomManager.createRoom(
+        player,
+        data.maxPlayers,
+        data.isPrivate,
+        data.password,
+      );
+
+      socket.data.playerId = playerId;
+      const sessionToken = uuidv4();
+      this.sessions.set(playerId, {
+        sessionToken,
+        roomId: room.id,
+        issuedAt: Date.now(),
+      });
+
+      // Join socket to room
+      socket.join(room.id);
+      this.setSocketMapping(socket.id, playerId);
+
+      // Send confirmation to creator
+      socket.emit(SocketEvent.ROOM_CREATED, {
+        success: true,
+        roomId: room.id,
+        playerId,
+        sessionToken,
+      });
+
+      // Send room state
+      socket.emit(SocketEvent.ROOM_UPDATED, room.toJSON());
+
+      logger.info(
+        { roomId: room.id, playerName: sanitizeForLog(data.playerName) },
+        "Room created",
+      );
+    } catch (error) {
+      logger.error({ error }, "Error creating room");
+      socket.emit(
+        SocketEvent.ERROR,
+        createError(ErrorCode.INTERNAL_SERVER_ERROR),
+      );
+    }
+  }
+
+  private async handleJoinRoom(
+    socket: Socket,
+    data: JoinRoomRequest,
+  ): Promise<void> {
+    const sanitizedName = sanitizePlayerName(data.playerName);
+    if (!sanitizedName) {
+      this.sendError(
+        socket,
+        ErrorCode.INVALID_PLAYER_NAME,
+        "Player name is required (max 30 characters)",
+      );
+      return;
+    }
+
+    if (!this.isValidRoomId(data.roomId)) {
+      this.sendError(socket, ErrorCode.ROOM_NOT_FOUND, "Invalid room ID");
+      return;
+    }
+
+    try {
+      const playerId = socket.id;
+      const player: Player = {
+        id: playerId,
+        name: sanitizedName,
+        isHost: false,
+        isBot: false,
+        isConnected: true,
+        joinedAt: Date.now(),
+      };
+
+      const result = await this.roomManager.joinRoom(
+        data.roomId,
+        player,
+        data.password,
+      );
+
+      if (!result.success) {
+        socket.emit(
+          SocketEvent.ERROR,
+          createError(ErrorCode.ROOM_NOT_FOUND, result.error),
+        );
+        return;
+      }
+
+      socket.data.playerId = playerId;
+      const sessionToken = uuidv4();
+      this.sessions.set(playerId, {
+        sessionToken,
+        roomId: data.roomId,
+        issuedAt: Date.now(),
+      });
+
+      // Join socket to room
+      socket.join(data.roomId);
+      this.setSocketMapping(socket.id, playerId);
+
+      // Notify player they joined
+      socket.emit(SocketEvent.ROOM_JOINED, {
+        success: true,
+        roomId: data.roomId,
+        playerId,
+        sessionToken,
+      });
+
+      // Notify all players in room
+      this.emitToRoom(data.roomId, SocketEvent.PLAYER_JOINED, {
+        playerId,
+        playerName: data.playerName,
+      });
+
+      // Send updated room state to all
+
+      this.emitToRoom(
+        data.roomId,
+        SocketEvent.ROOM_UPDATED,
+        result.room!.toJSON(),
+      );
+
+      // Auto-start if room is full
+      if (result.room!.isFull() && !result.room!.hasStarted) {
+        this.scheduleTimer(
+          `autoStart:${data.roomId}`,
+          () => this.startGame(data.roomId),
+          GameServer.AUTO_START_DELAY_MS,
+        );
+      }
+
+      logger.info(
+        { playerName: sanitizeForLog(data.playerName), roomId: data.roomId },
+        "Player joined room",
+      );
+    } catch (error) {
+      logger.error({ error }, "Error joining room");
+      socket.emit(
+        SocketEvent.ERROR,
+        createError(ErrorCode.INTERNAL_SERVER_ERROR),
+      );
+    }
+  }
+
+  private handleLeaveRoom(socket: Socket): void {
+    const playerId = this.socketToPlayer.get(socket.id);
+    if (!playerId) return;
+
+    const result = this.roomManager.leaveRoom(playerId);
+    if (!result.success || !result.roomId) return;
+
+    // Leave socket room
+    socket.leave(result.roomId);
+    this.clearSocketMapping(socket.id, playerId);
+
+    logger.info(
+      { roomId: result.roomId, playerId },
+      "Player permanently left the room",
+    );
+
+    // Notify others
+    this.emitToRoom(result.roomId, SocketEvent.PLAYER_LEFT, { playerId });
+    this.sessions.delete(playerId);
+    // Send updated room state
+    const room = this.roomManager.getRoom(result.roomId);
+    if (room?.hasStarted) {
+
+      this.gameStates.get(result.roomId)?.setPlayerConnected(playerId, false);
+      this.checkAndRunAITurn(result.roomId);
+    }
+    if (room) {
+      this.emitToRoom(result.roomId, SocketEvent.ROOM_UPDATED, room.toJSON());
+    }
+  }
+
+  private handleStartGame(socket: Socket): void {
+    const playerId = this.socketToPlayer.get(socket.id);
+    if (!playerId) return;
+
+    const roomId = this.roomManager.getRoomIdForPlayer(playerId);
+    if (!roomId) return;
+
+    const room = this.roomManager.getRoom(roomId);
+    if (!room) return;
+
+    // Only host can start
+    if (!room.isHost(playerId)) {
+      socket.emit(SocketEvent.ERROR, createError(ErrorCode.NOT_HOST));
+      return;
+    }
+
+    if (room.hasStarted) {
+        socket.emit(SocketEvent.ERROR, createError(ErrorCode.GAME_ALREADY_STARTED));
+        return;
+      }
+
+    this.startGame(roomId);
+  }
+
+  private startGame(roomId: string): void {
+    const room = this.roomManager.getRoom(roomId);
+    if (!room || room.hasStarted) return;
+
+    // Check minimum players
+    if (room.players.length < 2) {
+      this.io
+        .to(roomId)
+        .emit(SocketEvent.ERROR, createError(ErrorCode.TOO_FEW_PLAYERS));
+      return;
+    }
+
+    // Mark room as started
+    room.startGame();
+
+    // Create game state with total rounds
+    const playerIds = room.players.map((p) => p.id);
+    const playerNames = new Map(room.players.map((p) => [p.id, p.name]));
+    const gameState = new ServerGameState(
+      playerIds,
+      playerNames,
+      GameServer.TOTAL_ROUNDS,
+    );
+    this.gameStates.set(roomId, gameState);
+
+    const aiManager = new ServerAIManager();
+    this.aiManagers.set(roomId, aiManager);
+
+    const playerOrder = gameState.playerOrderIds; // array of player IDs
+    const botIndices = room.players
+      .map((p, idx) => (p.isBot ? idx : -1))
+      .filter((idx) => idx !== -1);
+
+    // 👇 Call initialize – we'll modify ServerAIManager to not need a Remi instance
+    aiManager.initialize(botIndices); // (see Fix 2 for method signature change)
+
+    // Notify all players
+    this.emitToRoom(roomId, SocketEvent.GAME_STARTED);
+    // Emit round started (round 1)
+    this.emitToRoom(roomId, SocketEvent.ROUND_STARTED, {
+      round: 1,
+      totalRounds: GameServer.TOTAL_ROUNDS,
+    });
+
+    // Send initial state to each player
+    this.broadcastGameState(roomId);
+
+    logger.info(
+      { roomId, totalRounds: GameServer.TOTAL_ROUNDS },
+      "Game started in room",
+    );
+
+    this.checkAndRunAITurn(roomId);
+  }
+
+  // server/src/game-server.ts
+
+  private runAITurn(roomId: string): void {
+    logger.debug({ roomId }, "[BOT] runBotTurn for room");
+    const gameState = this.gameStates.get(roomId);
+    if (!gameState) {
+      logger.warn({ roomId }, "[BOT] No gameState — room likely deleted");
+      this.processingTurn.set(roomId, false);
+      return;
+    }
+    if (this.processingTurn.get(roomId)) {
+      logger.debug({ roomId }, "[BOT] Turn already processing, skipping");
+      return;
+    }
+
+    const playerOrder = gameState.playerOrderIds;
+    const currentPlayerIndex = gameState.currentPlayerIndexValue;
+    const currentPlayerId = playerOrder[currentPlayerIndex];
+    logger.debug(
+      { roomId, currentPlayerIndex, currentPlayerId },
+      "[BOT] Current player",
+    );
+
+    const room = this.roomManager.getRoom(roomId);
+    if (!room) {
+      logger.error({ roomId }, "Room not found");
+      return;
+    }
+    // const currentPlayer = room?.players.find((p) => p.id === currentPlayerId);
+    // if (!currentPlayer || !room?.shouldAIControlPlayer(currentPlayer.id)) {
+    //   logger.debug(
+    //     { roomId },
+    //     "[AI] Current player does not need AI takeover, skipping",
+    //   );
+    //   return;
+    // }
+
+    const aiManager = this.aiManagers.get(roomId);
+    if (!aiManager) {
+      logger.error({ roomId }, "[BOT] No AI manager");
+      return;
+    }
+
+    logger.debug(
+      { roomId, aiPlayersSize: (aiManager as any).aiPlayers?.size },
+      "[BOT] AI manager exists",
+    );
+
+    const adapter = new RemiGameStateAdapter(gameState, playerOrder);
+    this.processingTurn.set(roomId, true);
+
+    aiManager
+      .runTurn(adapter, currentPlayerIndex, () => {
+        logger.debug({ roomId }, "[BOT] broadcast callback called");
+        this.broadcastGameState(roomId);
+      })
+      .then((result) => {
+        logger.debug(
+          { roomId, currentPlayerIndex: gameState.currentPlayerIndexValue },
+          "[BOT] AI turn completed",
+        );
+        this.processingTurn.set(roomId, false);
+        if (result?.roundOver && result?.winner) {
+          this.handleRoundEnd(roomId, result.winner, false, false);
+          return;
+        }
+
+        // Check next player
+        const nextIndex = gameState.currentPlayerIndexValue;
+        const nextId = playerOrder[nextIndex];
+        const nextPlayer = room?.players.find((p) => p.id === nextId);
+        if (nextPlayer && room.shouldAIControlPlayer(nextPlayer.id)) {
+          if (room.getHumanConnectedPlayerCount() === 0) {
+              logger.info({ roomId }, "[BOT] No humans connected — stopping AI loop");
+            } else {
+              logger.debug(
+                { roomId },
+                "[AI] Next player needs AI takeover, continuing turn chain",
+              );
+              this.checkAndRunAITurn(roomId);
+            }
+        }
+      })
+      .catch((err) => {
+        logger.error({ roomId, err }, "[BOT] AI turn failed");
+        this.processingTurn.set(roomId, false);
+      });
+  }
+
+  // ==========================================================================
+  // TIMER MANAGEMENT (for graceful shutdown)
+  // ==========================================================================
+
+  /**
+   * Schedule a timer and track it for cleanup
+   */
+  private scheduleTimer(id: string, callback: () => void, delayMs: number) {
+    this.clearTimer(id);
+
+    // 1. Capture the correlation ID active at the exact moment the timer was scheduled
+    const parentId = getCorrelationId();
+
+    // 2. Create a specific sub-ID so you can identify timer-driven execution chains
+    const timerCorrelationId =
+      parentId && parentId !== "no-correlation"
+        ? `${parentId}_timer_${id}` // Links back to the original player trigger
+        : `system_timer_${id}`; // Fallback for system-initiated background loops
+
+    const timer = setTimeout(() => {
+      // 3. Re-establish the context boundary when the timer executes
+      correlationStorage.run({ correlationId: timerCorrelationId }, () => {
+        logger.debug({ timerId: id }, "Background timer executing");
+
+        this.activeTimers.delete(id);
+        callback();
+      });
+    }, delayMs);
+
+    this.activeTimers.set(id, timer);
+    return timer;
+  }
+
+  /**
+   * Clear a specific timer by ID
+   */
+  private clearTimer(id: string): void {
+    const existingTimer = this.activeTimers.get(id);
+    if (existingTimer) {
+      logger.debug({ timerId: id }, "Background timer cleared/cancelled");
+      clearTimeout(existingTimer);
+      this.activeTimers.delete(id);
+    }
+  }
+
+  // ==========================================================================
+  // INPUT VALIDATION
+  // ==========================================================================
+
+  /**
+   * Sanitize player name - prevent injection and limits
+   */
+   private sanitizePlayerName(name: string): string {
+     return sanitizePlayerName(name); // from ../utils/sanitize
+   }
+
+  /**
+   * Validate room ID format
+   */
+  private isValidRoomId(roomId: unknown): roomId is string {
+    return (
+      typeof roomId === "string" && roomId.length > 0 && roomId.length <= 50
+    );
+  }
+
+  // ==========================================================================
+  // ERROR HANDLING UTILITY
+  // ==========================================================================
+
+  /**
+   * Send error to socket with consistent format
+   */
+  private sendError(
+    socket: Socket,
+    errorCode: ErrorCode,
+    details?: string,
+  ): void {
+    logger.warn(
+      { socketId: socket.id, errorCode, details },
+      "📤 Sending error to client",
+    );
+    socket.emit(SocketEvent.ERROR, createError(errorCode, details));
+  }
+
+  // ==========================================================================
+  // GAME ACTION HANDLERS
+  // ==========================================================================
+
+  private handleDrawCard(socket: Socket, data: DrawCardRequest): void {
+    const { playerId, gameState } = this.getGameContext(socket, data.roomId);
+    if (!playerId || !gameState) return;
+
+    const result = gameState.drawCard(playerId);
+
+    if (!result.success) {
+      socket.emit(SocketEvent.ERROR, result.error);
+      return;
+    }
+
+    // Broadcast updated state
+    this.broadcastGameState(data.roomId);
+  }
+
+  private handleDrawFromDiscard(socket: Socket, data: DrawCardRequest): void {
+    const { playerId, gameState } = this.getGameContext(socket, data.roomId);
+    if (!playerId || !gameState) return;
+
+    const result = gameState.drawFromDiscard(playerId);
+
+    if (!result.success) {
+      socket.emit(SocketEvent.ERROR, result.error);
+      return;
+    }
+
+    this.broadcastGameState(data.roomId);
+  }
+
+  private handleTakeFinishingCard(socket: Socket, data: DrawCardRequest): void {
+    const { playerId, gameState } = this.getGameContext(socket, data.roomId);
+    if (!playerId || !gameState) return;
+
+    const result = gameState.takeFinishingCard(playerId);
+
+    if (!result.success) {
+      socket.emit(SocketEvent.ERROR, result.error);
+      return;
+    }
+
+    this.broadcastGameState(data.roomId);
+  }
+
+  private handleDiscardCard(socket: Socket, data: DiscardCardRequest): void {
+    const { playerId, gameState } = this.getGameContext(socket, data.roomId);
+    if (!playerId || !gameState) return;
+
+    const result = gameState.discardCard(playerId, data.cardId);
+
+    if (!result.success) {
+      socket.emit(SocketEvent.ERROR, result.error);
+      return;
+    }
+
+    // Check for round end (not necessarily game end)
+    if (result.roundOver && result.winner) {
+      this.broadcastGameState(data.roomId);
+      this.handleRoundEnd(
+        data.roomId,
+        result.winner,
+        result.usedFinishingCard ?? false,
+        result.openedAndFinished ?? false,
+      );
+
+      return;
+    }
+
+    this.broadcastGameState(data.roomId);
+    this.checkAndRunAITurn(data.roomId);
+  }
+
+  private handleRoundEnd(
+    roomId: string,
+    winnerId: string,
+    usedFinishingCard: boolean,
+    openedAndFinished: boolean,
+  ): void {
+    const gameState = this.gameStates.get(roomId);
+    if (!gameState) return;
+
+    const room = this.roomManager.getRoom(roomId);
+    if (!room) return;
+
+    // Calculate round results
+    const roundResults = gameState.handleRoundEnd(
+      winnerId,
+      usedFinishingCard,
+      openedAndFinished,
+    );
+    const { roundScores, cumulativeScores, isFinalRound } = roundResults;
+
+    const currentRound = gameState.getCurrentRound();
+
+    // Prepare round ended data
+    const roundEndData: RoundEndedData = {
+      round: currentRound,
+      winner: {
+        id: winnerId,
+        name: gameState.getPlayerName(winnerId) || "Unknown",
+      },
+      roundScores: Array.from(roundScores.entries()).map(
+        ([playerId, score]) => ({
+          playerId,
+          playerName: gameState.getPlayerName(playerId) || "Unknown",
+          score,
+        }),
+      ),
+      cumulativeScores: Array.from(cumulativeScores.entries()).map(
+        ([playerId, score]) => ({
+          playerId,
+          playerName: gameState.getPlayerName(playerId) || "Unknown",
+          score,
+        }),
+      ),
+    };
+
+    // Emit round ended event
+    this.emitToRoom(roomId, SocketEvent.ROUND_ENDED, roundEndData);
+
+    if (isFinalRound) {
+      // Final round - game over
+      logger.info({ roomId }, "Final round completed! Game over for this room");
+
+      // Wait a bit before showing final results
+      this.scheduleTimer(
+        `roundEnd:${roomId}`,
+        () => {
+          const stats = gameState.getGameStats(winnerId);
+          this.emitToRoom(roomId, SocketEvent.GAME_OVER, stats);
+
+          // Clean up game state
+          this.gameStates.delete(roomId);
+          this.aiManagers.delete(roomId);
+          room.hasStarted = false;
+        },
+        GameServer.ROUND_END_DELAY_MS,
+      );
+    } else {
+      // Not final round - start next round after delay
+      logger.info(
+        { currentRound },
+        "Round completed, starting next round in 5 seconds...",
+      );
+
+      this.scheduleTimer(
+        `roundEnd:${roomId}`,
+        () => {
+          this.startNewRound(roomId);
+        },
+        GameServer.ROUND_START_DELAY_MS,
+      );
+    }
+  }
+
+  /**
+   * Start a new round in the same room
+   */
+  private startNewRound(roomId: string): void {
+    const gameState = this.gameStates.get(roomId);
+    if (!gameState) return;
+
+    try {
+      gameState.startNewRound();
+
+      const roundStartedData: RoundStartedData = {
+        round: gameState.getCurrentRound(),
+        totalRounds: gameState.getTotalRounds(),
+      };
+
+      // Emit round started event
+      this.emitToRoom(roomId, SocketEvent.ROUND_STARTED, roundStartedData);
+
+      logger.info(
+        { round: gameState.getCurrentRound(), roomId },
+        "Round started in room",
+      );
+
+      // Broadcast updated game state
+      this.broadcastGameState(roomId);
+      this.checkAndRunAITurn(roomId);
+    } catch (error) {
+      logger.error({ error }, "Error starting new round");
+      this.io
+        .to(roomId)
+        .emit(
+          SocketEvent.ERROR,
+          createError(
+            ErrorCode.INTERNAL_SERVER_ERROR,
+            "Failed to start new round",
+          ),
+        );
+    }
+  }
+
+  /**
+   * Handle request to start new round (host only)
+   */
+  private handleStartNewRound(
+    socket: Socket,
+    data: StartNewRoundRequest,
+  ): void {
+    const playerId = this.socketToPlayer.get(socket.id);
+    if (!playerId) {
+      socket.emit(SocketEvent.ERROR, createError(ErrorCode.PLAYER_NOT_FOUND));
+      return;
+    }
+
+    const room = this.roomManager.getRoom(data.roomId);
+    if (!room) {
+      socket.emit(SocketEvent.ERROR, createError(ErrorCode.ROOM_NOT_FOUND));
+      return;
+    }
+
+    // Only host can start new round
+    if (!room.isHost(playerId)) {
+      socket.emit(SocketEvent.ERROR, createError(ErrorCode.NOT_HOST));
+      return;
+    }
+
+    // Check if game has started
+    if (!room.hasStarted) {
+      socket.emit(SocketEvent.ERROR, createError(ErrorCode.GAME_NOT_STARTED));
+      return;
+    }
+    this.clearTimer(`roundEnd:${data.roomId}`);
+    this.startNewRound(data.roomId);
+  }
+
+  private handleUndoSpecialDraw(
+    socket: Socket,
+    data: { roomId: string },
+  ): void {
+    const { playerId, gameState } = this.getGameContext(socket, data.roomId);
+    if (!playerId || !gameState) return;
+
+    const result = gameState.undoSpecialDraw(playerId);
+
+    if (!result.success) {
+      socket.emit(SocketEvent.ERROR, result.error);
+      return;
+    }
+
+    socket.emit(SocketEvent.UNDO_CONFIRMED, {
+      type:
+        result.undoType === "DISCARD" ? "DRAW_FROM_DISCARD" : "FINISHING_CARD",
+    });
+    this.broadcastGameState(data.roomId);
+  }
+
+  private handleLayMelds(socket: Socket, data: LayMeldsRequest): void {
+    const { playerId, gameState } = this.getGameContext(socket, data.roomId);
+    if (!playerId || !gameState) return;
+
+    const result = gameState.layMelds(playerId, data.melds);
+
+    if (!result.success) {
+      socket.emit(SocketEvent.ERROR, result.error);
+      return;
+    }
+
+    this.broadcastGameState(data.roomId);
+  }
+
+  /**
+   * Handle skip meld phase - THIS WAS MISSING!
+   */
+  private handleSkipMeld(socket: Socket, data: SkipMeldRequest): void {
+    const { playerId, gameState } = this.getGameContext(socket, data.roomId);
+    if (!playerId || !gameState) return;
+
+    const result = gameState.skipMeld(playerId);
+
+    if (!result.success) {
+      socket.emit(SocketEvent.ERROR, result.error);
+      return;
+    }
+
+    // Optionally emit a specific event
+    this.emitToRoom(data.roomId, SocketEvent.MELD_PHASE_SKIPPED, { playerId });
+
+    this.broadcastGameState(data.roomId);
+  }
+
+  private handleAddToMeld(socket: Socket, data: AddToMeldRequest): void {
+    const { playerId, gameState } = this.getGameContext(socket, data.roomId);
+    if (!playerId || !gameState) return;
+
+    // 1. Capture the exact input intent
+    logger.info(
+      {
+        roomId: data.roomId,
+        playerId,
+        cardId: data.cardId,
+        meldOwner: data.meldOwner,
+        meldIndex: data.meldIndex,
+      },
+      "Attempting to add card to meld",
+    );
+
+    const result = gameState.addToMeld(
+      playerId,
+      data.cardId,
+      data.meldOwner,
+      data.meldIndex,
+    );
+
+    if (!result.success) {
+      logger.warn(
+        {
+          roomId: data.roomId,
+          playerId,
+          reason: result.error, // 👈 This reveals your game engine logic bugs instantly!
+        },
+        "❌ AddToMeld operation rejected",
+      );
+      socket.emit(SocketEvent.ERROR, result.error);
+      return;
+    }
+    // 3. Log Success Delta
+    logger.info(
+      {
+        roomId: data.roomId,
+        playerId,
+        cardId: data.cardId,
+      },
+      "State mutated: Card successfully appended to meld",
+    );
+
+    this.broadcastGameState(data.roomId);
+  }
+
+  private handleReorderHand(socket: Socket, data: ReorderHandRequest): void {
+    const { playerId, gameState } = this.getGameContext(socket, data.roomId);
+    if (!playerId || !gameState) return;
+
+    gameState.reorderHand(playerId, data.fromIndex, data.toIndex);
+
+    // Only send updated state to the player who reordered
+    const state = gameState.getState(playerId);
+    socket.emit(SocketEvent.GAME_STATE_UPDATE, state);
+  }
+
+  /**
+   * Utility to look up the active player and kick off AI execution if they are a bot
+   */
+  private checkAndRunAITurn(roomId: string): void {
+    const gameState = this.gameStates.get(roomId);
+    if (!gameState) return;
+
+    const room = this.roomManager.getRoom(roomId);
+    if (!room) return;
+    if (room.getHumanConnectedPlayerCount() === 0) {
+      logger.info({ roomId }, "[BOT] No humans connected, pausing AI loop");
+      return;
+    }
+
+    // Find the ID of whoever's turn it currently is
+    const currentPlayerId =
+      gameState.playerOrderIds[gameState.currentPlayerIndexValue];
+    const currentPlayer = room.getPlayer(currentPlayerId);
+
+    if (currentPlayer && room.shouldAIControlPlayer(currentPlayer.id)) {
+      this.runAITurn(roomId);
+    }
+  }
+
+  private handleChatMessage(socket: Socket, data: ChatMessageRequest): void {
+    const playerId = this.socketToPlayer.get(socket.id);
+    if (!playerId) return;
+
+    const room = this.roomManager.getRoom(data.roomId);
+    if (!room) return;
+
+    const player = room.getPlayer(playerId);
+    if (!player) return;
+
+    const message = sanitizeChatMessage(data.message);
+    if (!message) return; // reject empty/whitespace-only messages
+
+    this.emitToRoom(data.roomId, SocketEvent.CHAT_MESSAGE, {
+      playerId,
+      playerName: sanitizeForLog(player.name),
+      message: data.message,
+      timestamp: Date.now(),
+    });
+  }
+
+  // ==========================================================================
+  // HELPER METHODS
+  // ==========================================================================
+
+  private getGameContext(socket: Socket, roomId: string) {
+    let playerId = this.socketToPlayer.get(socket.id);
+
+    // Defensive: if the explicit map is missing but the socket still knows
+    // the player (from a successful REJOIN_ROOM), repair the mapping.
+    if (!playerId) {
+      const dataPlayerId = socket.data?.playerId;
+      if (dataPlayerId) {
+        playerId = dataPlayerId;
+        this.setSocketMapping(socket.id, dataPlayerId);
+      }
+    }
+
+    if (!playerId) {
+      socket.emit(SocketEvent.ERROR, createError(ErrorCode.PLAYER_NOT_FOUND));
+      return { playerId: null, gameState: null };
+    }
+
+    const actualRoomId = this.roomManager.getRoomIdForPlayer(playerId);
+      if (!actualRoomId || actualRoomId !== roomId) {
+        socket.emit(SocketEvent.ERROR, createError(ErrorCode.UNAUTHORIZED, "Not a member of this room"));
+        return { playerId: null, gameState: null };
+      }
+
+    const gameState = this.gameStates.get(roomId);
+
+    if (!gameState) {
+      socket.emit(SocketEvent.ERROR, createError(ErrorCode.GAME_NOT_STARTED));
+      return { playerId: null, gameState: null };
+    }
+
+    return { playerId, gameState };
+  }
+
+  private broadcastGameState(roomId: string): void {
+    const gameState = this.gameStates.get(roomId);
+    if (!gameState) return;
+
+    const room = this.roomManager.getRoom(roomId);
+    if (!room) return;
+
+    logger.debug(
+      { roomId, playerCount: room.players.length },
+      "Broadcasting state update to room",
+    );
+    // Send personalized state to each player
+    for (const player of room.players) {
+      const playerSocketId = this.playerToSocket.get(player.id);
+      if (!playerSocketId) continue;
+      const socket = this.io.sockets.sockets.get(playerSocketId);
+      if (socket) {
+        // getState now requires playerId and returns GameStateUpdate with myHand
+        const personalizedState = gameState.getState(player.id);
+        logger.debug(
+          { roomId, playerId: player.id },
+          "Sent personalized state snapshot",
+        );
+        socket.emit(SocketEvent.GAME_STATE_UPDATE, personalizedState);
+      }
+    }
+  }
+
+  private broadcastRoomUpdate(roomId: string): void {
+    const room = this.roomManager.getRoom(roomId);
+    if (!room) return;
+    this.io.to(roomId).emit(SocketEvent.ROOM_UPDATED, room.toJSON());
+  }
+
+  private setSocketMapping(socketId: string, playerId: string): void {
+    this.socketToPlayer.set(socketId, playerId);
+    this.playerToSocket.set(playerId, socketId);
+  }
+
+  private clearSocketMapping(socketId: string, playerId: string): void {
+    this.socketToPlayer.delete(socketId);
+    // Only remove the reverse mapping if it still points to this socket
+    // (the player may have reconnected on a newer socket).
+    if (this.playerToSocket.get(playerId) === socketId) {
+      this.playerToSocket.delete(playerId);
+    }
+  }
+  /**
+   * Broadcast an event to all players inside a room
+   */
+  private emitToRoom(roomId: string, event: string, data?: any): void {
+    logger.debug({ roomId, event, data }, `BROADCAST TO ROOM ${event}`);
+    this.io.to(roomId).emit(event, data);
+  }
+
+  /**
+   * Broadcast an event to all players in a room EXCEPT the sender
+   */
+  private emitToRoomExceptSender(
+    socket: Socket,
+    roomId: string,
+    event: string,
+    data?: any,
+  ): void {
+    logger.debug(
+      { roomId, event, data, senderSocketId: socket.id },
+      `BROADCAST EXCEPT SENDER ${event}`,
+    );
+    socket.to(roomId).emit(event, data);
+  }
+
+  // ==========================================================================
+  // PUBLIC API
+  // ==========================================================================
+
+  getStats() {
+    return {
+      ...this.roomManager.getStats(),
+      activeGames: this.gameStates.size,
+    };
+  }
+
+  getPublicRooms() {
+    return this.roomManager.getPublicRooms();
+  }
+
+  /**
+   * Shutdown the game server - call this during graceful shutdown
+   * Cleans up all timers, notifies players, and clears state
+   */
+  shutdown(): void {
+    logger.info("[GameServer] Shutdown complete");
+
+    // 1. Clear all scheduled timers
+    for (const [timerId, timer] of this.activeTimers) {
+      clearTimeout(timer);
+      logger.info({ timerId }, "Timer cleared during shutdown");
+    }
+    this.activeTimers.clear();
+
+    // 2. Notify all players in active games
+    for (const [roomId] of this.gameStates) {
+      this.io
+        .to(roomId)
+        .emit(
+          SocketEvent.ERROR,
+          createError(ErrorCode.INTERNAL_SERVER_ERROR, "Server shutting down"),
+        );
+    }
+
+    // 3. Clear all game states
+    this.gameStates.clear();
+    this.aiManagers.clear();
+
+    // 4. Clear socket mappings
+    this.socketToPlayer.clear();
+    this.playerToSocket.clear();
+
+    // 5. Cleanup room manager
+    this.roomManager.destroy();
+
+    logger.info("[GameServer] Shutdown complete");
+  }
+}

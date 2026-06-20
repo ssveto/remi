@@ -1,0 +1,58 @@
+// client/vite.config.ts
+import { defineConfig } from "vite";
+import path from "path";
+import { cloudflare } from "@cloudflare/vite-plugin";
+
+export default defineConfig({
+  // ADD THIS LINE - tells Vite where public folder is
+  publicDir: path.resolve(__dirname, "../public"),
+
+  plugins: [cloudflare()],
+  resolve: {
+    alias: {
+      "@shared": path.resolve(__dirname, "../shared"),
+    },
+  },
+  // server: {
+  //   port: 5173,
+  //   host: "0.0.0.0",
+  //   open: true,
+  //   allowedHosts: [
+  //     "remi.local", // Add this line to whitelist your custom address
+  //   ],
+  // },
+  server: {
+    // 1. Allow Vite to respond to the Cloudflare tunnel domain
+    allowedHosts: [".trycloudflare.com"],
+
+    // 2. Map incoming tunnel endpoints down to your local backend server port
+    proxy: {
+      // For real-time WebSockets (e.g., Socket.io)
+      "/socket.io": {
+        target: "http://127.0.0.1:3000", // Change to your actual backend server port
+        ws: true, // Enable WebSocket proxying
+        changeOrigin: true,
+      },
+      // For traditional REST API endpoints (if your backend uses them)
+      "/api": {
+        target: "http://localhost:3000",
+        changeOrigin: true,
+      },
+    },
+  },
+  build: {
+    outDir: "dist",
+    assetsDir: "assets",
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          phaser: ["phaser"],
+          socketio: ["socket.io-client"],
+        },
+      },
+    },
+  },
+  optimizeDeps: {
+    include: ["phaser", "socket.io-client"],
+  },
+});

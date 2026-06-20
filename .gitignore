@@ -1,0 +1,17 @@
+# Logs
+server/logs/
+*.log
+
+node_modules
+server/node_modules
+client/node_modules
+
+server/.env
+client/.env
+.env
+server/dist/
+client/dist/
+dist/
+*.tsbuildinfo
+oc_fix
+AGENTS.md
