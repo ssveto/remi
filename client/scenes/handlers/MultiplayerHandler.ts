@@ -969,9 +969,6 @@ export class MultiplayerHandler {
       }
       //this.lastDrawnFromDiscardId = null;
       this.resetDrawTracking();
-
-      const shouldHighlight = this.gameScene.isMyTurn && state.phase !== "DRAW";
-      this.gameScene.dragDropManager.setDiscardHighlight(shouldHighlight);
     }
 
     if (state.drewFinishingCard) {

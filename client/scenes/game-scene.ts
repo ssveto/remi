@@ -383,7 +383,7 @@ export class GameScene extends Phaser.Scene {
         safeZone.centerX - safeZone.width * 0.2,
         safeZone.centerY - safeZone.height * 0.05,
       );
-      this.drawZone.setDisplaySize(BASE_CARD_WIDTH * 1.3, BASE_CARD_HEIGHT);
+      this.drawZone.setDisplaySize(BASE_CARD_WIDTH * 2, BASE_CARD_HEIGHT * 1.5);
     }
 
     if (this.chatWheel) {
@@ -850,10 +850,10 @@ export class GameScene extends Phaser.Scene {
 
     this.drawZone = this.add
       .zone(
-        safeZone.centerX - safeZone.width * 0.19,
+        safeZone.centerX - safeZone.width * 0.2,
         safeZone.centerY - safeZone.height * 0.05,
-        BASE_CARD_WIDTH * 1.2,
-        CARD_HEIGHT,
+        BASE_CARD_WIDTH * 2,
+        BASE_CARD_HEIGHT * 1.5
       )
       .setInteractive({ useHandCursor: true })
       .setOrigin(0.5, 0.5);
@@ -1358,9 +1358,7 @@ export class GameScene extends Phaser.Scene {
       // Sort ascending — lower score wins in Remi (winner gets -40 per round)
       const sortedScores = scores.sort((a, b) => a.score - b.score);
 
-      let message = `🎉 GAME OVER! 🎉\n\n`;
-      message += `🏆 Winner: ${winnerName}\n\n`;
-      message += `FINAL STANDINGS:\n`;
+      let message = `FINAL STANDINGS:\n`;
 
       sortedScores.forEach((player, index) => {
         const rank = index + 1;

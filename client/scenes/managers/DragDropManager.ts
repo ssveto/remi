@@ -82,7 +82,6 @@ export class DragDropManager {
 
   // Drop zones
   private discardDropZone: Phaser.GameObjects.Zone | null = null;
-  private discardHighlight: Phaser.GameObjects.Rectangle | null = null;
 
   // State
   private isDragEnabled: boolean = true;
@@ -147,53 +146,25 @@ export class DragDropManager {
       this.discardDropZone.setRectangleDropZone(expandedW, expandedH);
     }
 
-    if (this.discardHighlight) {
-      this.discardHighlight.setPosition(x, y);
-      this.discardHighlight.setSize(expandedW, expandedH);
-    }
   }
   createDiscardDropZone(config: DiscardZoneConfig): void {
     const width = config.width ?? CARD_WIDTH + DROP_ZONE_CONFIG.EXPANSION * 3;
     const height =
       config.height ?? CARD_HEIGHT + DROP_ZONE_CONFIG.EXPANSION * 2.5;
 
-    // // Create highlight rectangle (hidden by default)
-    // this.discardHighlight = this.scene.add
-    //   .rectangle(config.x, config.y, width, height)
-    //   .setStrokeStyle(3, 0xff6666, 0)
-    //   .setFillStyle(0xff6666, 0)
-    //   .setDepth(DEPTHS.CARDS - 1);
 
     // Create drop zone
     this.discardDropZone = this.scene.add
       .zone(config.x, config.y, width, height)
       .setRectangleDropZone(width, height)
       .setData("zoneType", "DISCARD" as ZoneType);
-
-    // Highlight effects
-    this.discardDropZone.on("dragenter", () => {
-      this.discardHighlight?.setStrokeStyle(3, 0xff6666, 1);
-      this.discardHighlight?.setFillStyle(0xff6666, 0.2);
-    });
-
-    this.discardDropZone.on("dragleave", () => {
-      this.discardHighlight?.setStrokeStyle(3, 0xff6666, 0);
-      this.discardHighlight?.setFillStyle(0xff6666, 0);
-    });
-
-    this.discardDropZone.on("drop", () => {
-      this.discardHighlight?.setStrokeStyle(3, 0xff6666, 0);
-      this.discardHighlight?.setFillStyle(0xff6666, 0);
-    });
   }
 
   moveDiscardDropZone(x: number, y: number): void {
     if (this.discardDropZone) {
       this.discardDropZone.setPosition(x, y);
     }
-    if (this.discardHighlight) {
-      this.discardHighlight.setPosition(x, y);
-    }
+
   }
 
   /**
@@ -201,21 +172,6 @@ export class DragDropManager {
    */
   getDiscardDropZone(): Phaser.GameObjects.Zone | null {
     return this.discardDropZone;
-  }
-
-  /**
-   * Show/hide discard zone highlight programmatically
-   */
-  setDiscardHighlight(visible: boolean): void {
-    if (this.discardHighlight) {
-      if (visible) {
-        this.discardHighlight.setStrokeStyle(3, 0xff6666, 0.5);
-        this.discardHighlight.setFillStyle(0xff6666, 0.1);
-      } else {
-        this.discardHighlight.setStrokeStyle(3, 0xff6666, 0);
-        this.discardHighlight.setFillStyle(0xff6666, 0);
-      }
-    }
   }
 
   // ===========================================================================
@@ -320,10 +276,6 @@ export class DragDropManager {
       this.discardDropZone = null;
     }
 
-    if (this.discardHighlight) {
-      this.discardHighlight.destroy();
-      this.discardHighlight = null;
-    }
   }
 
   resetForNewRound(): void {
@@ -333,12 +285,7 @@ export class DragDropManager {
       this.discardDropZone.destroy();
       this.discardDropZone = null;
     }
-    if (this.discardHighlight) {
-      this.discardHighlight.destroy();
-      this.discardHighlight = null;
-    }
-    // Reset any other internal state (highlight visibility, flags)
-    this.setDiscardHighlight(false);
+
     // Ensure drag remains enabled
     this.isDragEnabled = true;
   }
