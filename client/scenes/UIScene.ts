@@ -53,13 +53,14 @@ export class UIScene extends Phaser.Scene {
     const cornerY = metrics.safeZone.top;
 
     if (this.scale.isFullscreen) {
-      this.fullScreenText
-        .setPosition(cornerX, cornerY + 50)
-        .setFontSize(30)
-        .setDepth(100); // add this
+      // this.fullScreenText
+      //   .setPosition(cornerX, cornerY + 50)
+      //   .setFontSize(30)
+      //   .setDepth(100);
+      this.fullScreenText.setVisible(false);
     } else {
       this.fullScreenText
-        .setPosition(cornerX - 50, cornerY + metrics.safeZone.height * 0.2)
+        .setPosition(cornerX - 70, cornerY + metrics.safeZone.height * 0.2)
         .setFontSize(30)
         .setDepth(100);
     }
@@ -117,7 +118,8 @@ export class UIScene extends Phaser.Scene {
         } else {
           this.scale.startFullscreen();
         }
-      });
+      })
+      .setVisible(false);
   }
 
   private createOrientationOverlay() {
@@ -155,7 +157,9 @@ export class UIScene extends Phaser.Scene {
       }
     } else {
       this.orientationOverlay?.setVisible(false);
-      this.fullScreenText?.setVisible(true);
+      if (!this.scale.isFullscreen) {
+        this.fullScreenText?.setVisible(true);
+      }
 
       if (this.scene.isPaused("GameScene")) {
         this.scene.resume("GameScene");
