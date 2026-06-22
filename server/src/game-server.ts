@@ -123,6 +123,7 @@ export class GameServer {
         { roomId, socketMapSize: this.socketToPlayer.size, playerMapSize: this.playerToSocket.size },
         "[GameServer] Cleaned up game state for deleted room",
       );
+      this.broadcastPublicRooms();
     });
 
     this.setupSocketHandlers();
@@ -327,8 +328,10 @@ export class GameServer {
               socket.emit(SocketEvent.ERROR, { message: "Rejoin failed" });
               return;
             }
-            if (room)
-              this.io.to(roomId).emit(SocketEvent.ROOM_UPDATED, room.toJSON());
+            if (room) {
+              this.broadcastRoomUpdate(roomId);
+              this.broadcastPublicRooms();
+            }
             const gameState = this.gameStates.get(roomId);
             if (gameState) {
               gameState.setPlayerConnected(playerId, true);
@@ -372,6 +375,7 @@ export class GameServer {
 
         if (result.success && result.bot) {
           this.broadcastRoomUpdate(roomId);
+          this.broadcastPublicRooms();
           if (typeof callback === "function")
             callback({ success: true, bot: result.bot });
         } else {
@@ -405,6 +409,7 @@ export class GameServer {
 
         if (result.success) {
           this.broadcastRoomUpdate(roomId);
+          this.broadcastPublicRooms();
           if (typeof callback === "function") callback({ success: true });
         } else {
           if (typeof callback === "function")
@@ -564,6 +569,9 @@ export class GameServer {
         playerName: player?.name || "A player",
         disconnected: true,
       });
+      this.broadcastRoomUpdate(roomId);
+      this.broadcastPublicRooms();
+
     }
 
     this.scheduleTimer(
@@ -637,6 +645,7 @@ export class GameServer {
 
       // Send room state
       socket.emit(SocketEvent.ROOM_UPDATED, room.toJSON());
+      this.broadcastPublicRooms();
 
       logger.info(
         { roomId: room.id, playerName: sanitizeForLog(data.playerName) },
@@ -728,6 +737,7 @@ export class GameServer {
         SocketEvent.ROOM_UPDATED,
         result.room!.toJSON(),
       );
+      this.broadcastPublicRooms();
 
       // Auto-start if room is full
       if (result.room!.isFull() && !result.room!.hasStarted) {
@@ -769,6 +779,7 @@ export class GameServer {
 
     // Notify others
     this.emitToRoom(result.roomId, SocketEvent.PLAYER_LEFT, { playerId });
+
     this.sessions.delete(playerId);
     // Send updated room state
     const room = this.roomManager.getRoom(result.roomId);
@@ -779,6 +790,7 @@ export class GameServer {
     }
     if (room) {
       this.emitToRoom(result.roomId, SocketEvent.ROOM_UPDATED, room.toJSON());
+      this.broadcastPublicRooms();
     }
   }
 
@@ -820,6 +832,8 @@ export class GameServer {
 
     // Mark room as started
     room.startGame();
+    this.broadcastRoomUpdate(roomId);
+    this.broadcastPublicRooms();
 
     // Create game state with total rounds
     const playerIds = room.players.map((p) => p.id);
@@ -1495,6 +1509,9 @@ export class GameServer {
     const room = this.roomManager.getRoom(roomId);
     if (!room) return;
     this.io.to(roomId).emit(SocketEvent.ROOM_UPDATED, room.toJSON());
+  }
+  private broadcastPublicRooms(): void {
+      this.io.emit(SocketEvent.ROOM_LIST, this.roomManager.getPublicRooms());
   }
 
   private setSocketMapping(socketId: string, playerId: string): void {

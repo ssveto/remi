@@ -35,6 +35,12 @@ export class UIScene extends Phaser.Scene {
     this.handleResize(this.scale.gameSize);
   }
 
+  update(): void {
+    if (this.orientationOverlay?.visible) {
+      this.scene.bringToTop("UIScene");
+    }
+  }
+
   private onFullscreenChange(): void {
     this.handleResize(this.scale.gameSize);
   }
@@ -129,6 +135,10 @@ export class UIScene extends Phaser.Scene {
       .setOrigin(0.5);
 
     this.orientationOverlay = this.add.container(0, 0, [bg, text]);
+    this.orientationOverlay.setInteractive(
+      new Phaser.Geom.Rectangle(0, 0, width, height),
+      Phaser.Geom.Rectangle.Contains,
+    );
     this.orientationOverlay.setDepth(999);
     this.orientationOverlay.setVisible(false);
   }
@@ -152,6 +162,8 @@ export class UIScene extends Phaser.Scene {
       }
     }
   }
+
+
 
   shutdown(): void {
     // Remove all listeners

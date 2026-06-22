@@ -209,7 +209,7 @@ export class UIHelpers {
         60,
       );
 
-      button.on("pointerdown", () => {
+      button.on("pointerup", () => {
         btn.callback();
         container.destroy();
       });

@@ -192,7 +192,7 @@ export class SinglePlayerSetupScene extends Phaser.Scene {
           duration: this.CONFIG.animation.hoverScale,
         });
       });
-      btn.on("pointerdown", btn.getData("onClick") as () => void);
+      btn.on("pointerup", btn.getData("onClick") as () => void);
     };
 
     const titleY = safe.top + safe.height * 0.2;
@@ -358,7 +358,7 @@ export class SinglePlayerSetupScene extends Phaser.Scene {
           duration: this.CONFIG.animation.hoverScale,
         });
       });
-      container.on("pointerdown", callback);
+      container.on("pointerup", callback);
     }
     return container;
   }

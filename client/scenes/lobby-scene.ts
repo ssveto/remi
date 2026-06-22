@@ -266,7 +266,7 @@ export class LobbyScene extends Phaser.Scene {
       CONFIG.colors.buttons.back,
       "small",
     );
-    this.backButton.on("pointerdown", () => this.handleBack());
+    this.backButton.on("pointerup", () => this.handleBack());
 
     // Title
     const titleFont = this.getScaledFont(CONFIG.fonts.title, this.metrics);
@@ -407,7 +407,7 @@ export class LobbyScene extends Phaser.Scene {
       CONFIG.colors.buttons.create,
       "large",
     );
-    createBtn.on("pointerdown", () =>
+    createBtn.on("pointerup", () =>
       this.transitionTo(LobbyState.CREATE_ROOM),
     );
     this.addToGroup(group, createBtn);
@@ -420,7 +420,7 @@ export class LobbyScene extends Phaser.Scene {
       CONFIG.colors.buttons.join,
       "large",
     );
-    joinBtn.on("pointerdown", () => this.transitionTo(LobbyState.JOIN_ROOM));
+    joinBtn.on("pointerup", () => this.transitionTo(LobbyState.JOIN_ROOM));
     this.addToGroup(group, joinBtn);
 
     // Browse Public Rooms Button
@@ -431,7 +431,7 @@ export class LobbyScene extends Phaser.Scene {
       CONFIG.colors.buttons.browse,
       "large",
     );
-    browseBtn.on("pointerdown", () =>
+    browseBtn.on("pointerup", () =>
       this.transitionTo(LobbyState.PUBLIC_ROOMS),
     );
     this.addToGroup(group, browseBtn);
@@ -499,7 +499,7 @@ export class LobbyScene extends Phaser.Scene {
       CONFIG.colors.buttons.create,
       "large",
     );
-    confirmBtn.on("pointerdown", () => this.handleCreateRoom());
+    confirmBtn.on("pointerup", () => this.handleCreateRoom());
     this.addToGroup(group, confirmBtn);
   }
 
@@ -585,7 +585,7 @@ export class LobbyScene extends Phaser.Scene {
       CONFIG.colors.buttons.join,
       "large",
     );
-    joinBtn.on("pointerdown", () => this.handleJoinRoom());
+    joinBtn.on("pointerup", () => this.handleJoinRoom());
     this.addToGroup(group, joinBtn);
   }
 
@@ -667,7 +667,7 @@ export class LobbyScene extends Phaser.Scene {
       CONFIG.colors.buttons.browse,
       "small",
     );
-    copyBtn.on("pointerdown", () => {
+    copyBtn.on("pointerup", () => {
       if (this.currentRoomId) {
         navigator.clipboard.writeText(this.currentRoomId);
         this.showMessage("Code copied!", 1500);
@@ -700,7 +700,7 @@ export class LobbyScene extends Phaser.Scene {
       CONFIG.colors.buttons.start,
       "large",
     );
-    this.startButton.on("pointerdown", () => this.networkManager.startGame());
+    this.startButton.on("pointerup", () => this.networkManager.startGame());
     this.startButton.setVisible(false);
     this.addToGroup(group, this.startButton);
 
@@ -712,7 +712,7 @@ export class LobbyScene extends Phaser.Scene {
       "small",
       150,
     );
-    this.addBotButton.on("pointerdown", () => this.handleAddBot());
+    this.addBotButton.on("pointerup", () => this.handleAddBot());
     this.addBotButton.setVisible(false); // initially hidden
     if (this.lastPlayers && this.lastPlayers.length > 0) {
       this.updatePlayerList(this.lastPlayers);
@@ -773,7 +773,7 @@ export class LobbyScene extends Phaser.Scene {
           50,
         );
         removeBtn.setScale(0.6);
-        removeBtn.on("pointerdown", () => this.handleRemoveBot(player.id));
+        removeBtn.on("pointerup", () => this.handleRemoveBot(player.id));
         this.addToGroup(group, removeBtn);
         if (!this.playerListRemoveButtons) this.playerListRemoveButtons = [];
         this.playerListRemoveButtons.push(removeBtn);
@@ -1231,7 +1231,7 @@ export class LobbyScene extends Phaser.Scene {
         "small",
       );
 
-      roomBtn.on("pointerdown", () => {
+      roomBtn.on("pointerup", () => {
         const nameInput = document.getElementById(
           "publicPlayerNameInput",
         ) as HTMLInputElement;

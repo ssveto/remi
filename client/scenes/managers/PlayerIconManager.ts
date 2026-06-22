@@ -247,7 +247,7 @@ export class PlayerIconManager {
 
     // Make circle interactive for clicking
     circle.setInteractive({ useHandCursor: true });
-    circle.on("pointerdown", () => {
+    circle.on("pointerup", () => {
       this.config.onPlayerClick?.(playerIndex);
     });
 

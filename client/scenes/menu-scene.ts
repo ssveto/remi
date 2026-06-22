@@ -79,7 +79,7 @@ export class MenuScene extends Phaser.Scene {
       "#4CAF50",
     );
 
-    this.singlePlayerBtn.on("pointerdown", () => {
+    this.singlePlayerBtn.on("pointerup", () => {
       this.startSinglePlayerSetup();
     });
 
@@ -91,7 +91,7 @@ export class MenuScene extends Phaser.Scene {
       "#2196F3",
     );
 
-    this.multiplayerBtn.on("pointerdown", () => {
+    this.multiplayerBtn.on("pointerup", () => {
       this.startMultiplayer();
     });
 
@@ -103,7 +103,7 @@ export class MenuScene extends Phaser.Scene {
       "#757575",
     ); // Removed manual scale arg to use dynamic scaling
 
-    this.settingsBtn.on("pointerdown", () => {
+    this.settingsBtn.on("pointerup", () => {
       this.showSettings();
     });
     // Version
@@ -304,7 +304,7 @@ export class MenuScene extends Phaser.Scene {
         loadingText.setText("Connection failed!\nClick to retry");
 
         loadingText.setInteractive();
-        loadingText.on("pointerdown", () => {
+        loadingText.on("pointerup", () => {
           loadingText.destroy();
           this.startMultiplayer();
         });

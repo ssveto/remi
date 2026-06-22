@@ -649,7 +649,7 @@ export class GameScene extends Phaser.Scene {
       70,
     );
     backBtn.setDepth(DEPTHS.UI);
-    backBtn.on("pointerdown", () => this.handleBackToMenu());
+    backBtn.on("pointerup", () => this.handleBackToMenu());
   }
 
   private createMeldButton(): Phaser.GameObjects.Container {
@@ -686,7 +686,7 @@ export class GameScene extends Phaser.Scene {
       .setDepth(DEPTHS.UI);
     container.on("pointerover", () => bg.setFillStyle(0x66bb6a));
     container.on("pointerout", () => bg.setFillStyle(COLORS.SUCCESS));
-    container.on("pointerdown", () => this.handleLayMelds());
+    container.on("pointerup", () => this.handleLayMelds());
 
     return container;
   }
@@ -729,7 +729,7 @@ export class GameScene extends Phaser.Scene {
     ]);
     this.scoreDisplay.setDepth(DEPTHS.UI);
 
-    this.standingsTitleText.on("pointerdown", () => {
+    this.standingsTitleText.on("pointerup", () => {
       this.scoreDisplayShown = !this.scoreDisplayShown;
       if (this.standingsListContainer === null) return;
       this.standingsListContainer.setVisible(this.scoreDisplayShown);
@@ -857,7 +857,7 @@ export class GameScene extends Phaser.Scene {
       )
       .setInteractive({ useHandCursor: true })
       .setOrigin(0.5, 0.5);
-    this.drawZone.on("pointerdown", () => this.handleDrawPileClick());
+    this.drawZone.on("pointerup", () => this.handleDrawPileClick());
   }
 
   createDiscardPile(): void {
@@ -890,7 +890,7 @@ export class GameScene extends Phaser.Scene {
       .setOrigin(0.5, 0.5);
 
     this.discardPileSprite.setInteractive({ useHandCursor: true });
-    this.discardPileSprite.on("pointerdown", () =>
+    this.discardPileSprite.on("pointerup", () =>
       this.handleDiscardPileClick(),
     );
   }
@@ -917,7 +917,7 @@ export class GameScene extends Phaser.Scene {
       .setDepth(DEPTHS.CARDS);
 
     this.finishingCardSprite.setInteractive({ useHandCursor: true });
-    this.finishingCardSprite.on("pointerdown", () =>
+    this.finishingCardSprite.on("pointerup", () =>
       this.handleFinishingCardClick(),
     );
     if (this.isMyTurn) {
@@ -952,7 +952,7 @@ export class GameScene extends Phaser.Scene {
       .setDepth(DEPTHS.CARDS);
 
     this.finishingCardSprite.setInteractive({ useHandCursor: true });
-    this.finishingCardSprite.on("pointerdown", () =>
+    this.finishingCardSprite.on("pointerup", () =>
       this.handleFinishingCardClick(),
     );
 
