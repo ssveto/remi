@@ -498,44 +498,45 @@ export class ServerGameState {
     // Check for joker replacement
     let replacedJoker: CardData | undefined;
 
-    const jokerIndex = meld.findIndex(
-      (c) => c.suit === "JOKER_RED" || c.suit === "JOKER_BLACK",
-    );
+    // Iterate ALL jokers; the one whose represented value matches the
+    // played card is the one to replace (not just the first joker found).
+    const jokerIndices = meld
+      .map((c, i) => ({ c, i }))
+      .filter((x) => x.c.suit === "JOKER_RED" || x.c.suit === "JOKER_BLACK");
 
-    if (jokerIndex !== -1) {
-      const joker = meld[jokerIndex];
 
-      // Check if this card can replace the joker
-      if (this.doesCardReplaceJoker(card, joker, meld)) {
-        replacedJoker = joker;
+    for (const { c: joker, i: jokerIndex } of jokerIndices) {
+      // Check if this card can replace this joker
+      if (!this.doesCardReplaceJoker(card, joker, meld)) continue;
 
-        // Validate handIndex exists FIRST
-        const handIndex = hand.findIndex((c) => c.id === cardId);
-        if (handIndex === -1) return { success: false, error: createError(ErrorCode.CARD_NOT_IN_HAND) };
+      replacedJoker = joker;
 
-        // Execute replacement: put card where joker was
-        meld[jokerIndex] = card;
+      // Validate handIndex exists FIRST
+      const handIndex = hand.findIndex((c) => c.id === cardId);
+      if (handIndex === -1) return { success: false, error: createError(ErrorCode.CARD_NOT_IN_HAND) };
 
-        // Remove card from hand
-        hand.splice(handIndex, 1);
+      // Execute replacement: put card where joker was
+      meld[jokerIndex] = card;
 
-        // Give joker back to player's hand
-        hand.push(joker);
+      // Remove card from hand
+      hand.splice(handIndex, 1);
 
-        this.logMutation("ADD_TO_MELD", playerId, {
-          cardId,
-          meldOwner,
-          meldIndex,
-          isJokerReplacement: true,
-          replacedJokerId: joker.id,
-        });
-        if (this.drewFromDiscard && cardId === this.discardCardDrawnId) {
-          this.drewFromDiscard = false;
-          this.discardCardDrawnId = null;
-        }
-        this.incrementVersion();
-        return { success: true, card, replacedJoker };
+      // Give joker back to player's hand
+      hand.push(joker);
+
+      this.logMutation("ADD_TO_MELD", playerId, {
+        cardId,
+        meldOwner,
+        meldIndex,
+        isJokerReplacement: true,
+        replacedJokerId: joker.id,
+      });
+      if (this.drewFromDiscard && cardId === this.discardCardDrawnId) {
+        this.drewFromDiscard = false;
+        this.discardCardDrawnId = null;
       }
+      this.incrementVersion();
+      return { success: true, card, replacedJoker };
     }
 
     // Remove card from hand first

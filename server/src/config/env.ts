@@ -1,6 +1,8 @@
 // server/src/config/env.ts
+import { GAME_CONFIG } from "../../../shared/constants/game-config";
 import dotenv from "dotenv";
 import path from "node:path";
+
 
 function findServerRoot(): string {
   const segments = __dirname.split(path.sep);
@@ -34,7 +36,10 @@ export const ENV = {
 
   // Game settings (can override defaults)
   MAX_ROOMS: parseInt(process.env.MAX_ROOMS || "1000", 10),
-  MAX_PLAYERS_PER_ROOM: parseInt(process.env.MAX_PLAYERS_PER_ROOM || "4", 10),
+  MAX_PLAYERS_PER_ROOM: parseInt(
+    process.env.MAX_PLAYERS_PER_ROOM || String(GAME_CONFIG.MAX_PLAYERS),
+    10,
+  ),
   ROOM_CLEANUP_INTERVAL: parseInt(
     process.env.ROOM_CLEANUP_INTERVAL || "300000",
     10,
@@ -79,6 +84,15 @@ export function validateEnv(): void {
 
   if (ENV.MAX_ROOMS < 1) {
     errors.push("MAX_ROOMS must be at least 1");
+  }
+
+  if (
+    ENV.MAX_PLAYERS_PER_ROOM < GAME_CONFIG.MIN_PLAYERS ||
+    ENV.MAX_PLAYERS_PER_ROOM > GAME_CONFIG.MAX_PLAYERS
+  ) {
+    errors.push(
+      `MAX_PLAYERS_PER_ROOM must be between ${GAME_CONFIG.MIN_PLAYERS} and ${GAME_CONFIG.MAX_PLAYERS}`,
+    );
   }
 
   if (errors.length > 0) {

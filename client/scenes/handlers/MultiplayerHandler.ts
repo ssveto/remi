@@ -46,6 +46,7 @@ export interface MultiplayerSceneInterface {
 
   addRoundScore: (playerId: string, score: number) => void;
   setCurrentRound: (round: number) => void;
+  setNumRounds: (round: number) => void;
   showRoundResults?: (results: any) => void;
   getTotalScores: () => Map<string | number, number>;
   showFinalResults?: (results: any) => void;
@@ -893,6 +894,11 @@ export class MultiplayerHandler {
       this.boardCreated = true;
     }
 
+    if (state.totalRounds !== undefined) {
+          this.gameScene.setNumRounds(state.totalRounds);
+    }
+
+
     if (state.currentRound !== undefined) {
       this.currentRound = state.currentRound;
       this.gameScene.setCurrentRound(state.currentRound);
@@ -1013,6 +1019,11 @@ export class MultiplayerHandler {
 
   private handleRoundStarted(data: RoundStartedData): void {
     this.lastProcessedVersion = 0;
+
+    if (data.totalRounds !== undefined) {
+      this.gameScene.setNumRounds?.(data.totalRounds);
+    }
+
 
     this.currentRound = data.round;
     this.gameScene.setCurrentRound?.(this.currentRound);

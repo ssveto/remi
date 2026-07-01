@@ -9,6 +9,7 @@ export const GAME_CONFIG = {
   // Player limits
   MIN_PLAYERS: 2,
   MAX_PLAYERS: 10,
+  MAX_ROUNDS: 15,
 
   // Hand configuration
   INITIAL_HAND_SIZE: 14,
@@ -37,6 +38,11 @@ export const GAME_CONFIG = {
   ROOM_CODE_LENGTH: 6,
   ROOM_CLEANUP_INTERVAL: 60000, // Clean up old rooms every minute
   INACTIVE_ROOM_TIMEOUT: 1800000, // 30 minutes
+
+  // Player names & chat
+  PLAYER_NAME_MIN_LENGTH: 2,
+  PLAYER_NAME_MAX_LENGTH: 30,
+  CHAT_MESSAGE_MAX_LENGTH: 500,
 
   // Reconnection
   RECONNECT_TIMEOUT: 30000, // 30 seconds to reconnect

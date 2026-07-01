@@ -206,8 +206,6 @@ export class MeldManager {
     const isMe = this.isMyMeld(playerIndex);
     const position = { x: 0, y: 0 };
 
-    const cardScale = CARD_SCALE;
-
     const meld: PlayerMeld = {
       meldIndex,
       meldOwner: playerIndex,
@@ -482,14 +480,6 @@ export class MeldManager {
     };
   }
 
-  /**
-   * Update meld data without visual (for AI adding to AI melds)
-   */
-  addCardDataToMeld(meldOwner: number, meldIndex: number, card: Card): void {
-    // Logic layer already updated cardData - nothing to do here
-    // This method exists just for compatibility/clarity
-  }
-
   // ===========================================================================
   // PUBLIC API - OPPONENT MELD VIEWING
   // ===========================================================================
@@ -608,8 +598,6 @@ export class MeldManager {
     myPlayerId: string,
     convertCards: (cards: CardData[]) => Card[],
   ): void {
-    console.log("Updating melds from server");
-
     // Clear existing meld displays
     this.clearAllMelds();
 

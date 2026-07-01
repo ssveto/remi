@@ -29,7 +29,7 @@ export class ChatMessageDisplay {
     }
 
     const bg = this.scene.add
-      .rectangle(0, 0, 400, 50, 0x000000, 0.7)
+      .rectangle(0, 0, 400, 50, 0x000000, 0.9)
       .setOrigin(0, 0);
 
     const nameText = this.scene.add

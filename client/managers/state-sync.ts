@@ -1,9 +1,8 @@
 // client/managers/state-sync.ts
 import type {
   GameStateUpdate,
-  PlayerState,
+  CardData
 } from "../../shared/types/socket-events";
-import type { CardData } from "../../shared/types/card.types";
 
 import { Card } from "../lib/card";
 import { CardValue } from "../lib/common";
@@ -25,18 +24,6 @@ export class StateSync {
       serverCard.id,
     );
   }
-  /**
-   * Convert client Card to server CardData
-   */
-  static clientCardToServer(clientCard: Card): CardData {
-    const id = clientCard.serverId || clientCard.id;
-    return {
-      id,
-      suit: clientCard.suit,
-      value: clientCard.value,
-      isFaceUp: clientCard.isFaceUp,
-    };
-  }
 
   /**
    * Convert array of server cards to client cards
@@ -45,96 +32,6 @@ export class StateSync {
     return serverCards.map((card) => this.serverCardToClient(card));
   }
 
-  /**
-   * Convert array of client cards to server cards
-   */
-  static clientCardsToServer(clientCards: Card[]): CardData[] {
-    return clientCards.map((card) => this.clientCardToServer(card));
-  }
-
-  /**
-   * Extract card IDs from client cards
-   */
-  static getCardIds(cards: Card[]): string[] {
-    return cards.map((card) => card.serverId || card.id);
-  }
-
-  /**
-   * Find client card by server ID
-   */
-  static findCardByServerId(cards: Card[], serverId: string): Card | undefined {
-    return cards.find(
-      (card) => card.serverId === serverId || card.id === serverId,
-    );
-  }
-
-  /**
-   * Compare if two card sets are equal (by IDs)
-   */
-  static areCardSetsEqual(cards1: Card[], cards2: CardData[]): boolean {
-    if (cards1.length !== cards2.length) return false;
-
-    const ids1 = cards1.map((c) => c.serverId || c.id).sort();
-    const ids2 = cards2.map((c) => c.id).sort();
-
-    return ids1.every((id, index) => id === ids2[index]);
-  }
-
-  /**
-   * Get difference between two card sets
-   * Returns { added, removed }
-   */
-  static getCardSetDiff(
-    oldCards: Card[],
-    newServerCards: CardData[],
-  ): { added: CardData[]; removed: Card[] } {
-    const oldIds = new Set(oldCards.map((c) => (c as any).serverId || c.id));
-    const newIds = new Set(newServerCards.map((c) => c.id));
-
-    const added = newServerCards.filter((c) => !oldIds.has(c.id));
-    const removed = oldCards.filter((c) => !newIds.has(c.serverId || c.id));
-
-    return { added, removed };
-  }
-
-  /**
-   * Extract player info for display
-   */
-  static getPlayerInfo(player: PlayerState): {
-    name: string;
-    handSize: number;
-    meldCount: number;
-    hasOpened: boolean;
-    score: number;
-  } {
-    return {
-      name: player.name,
-      handSize: player.handSize,
-      meldCount: player.melds.length,
-      hasOpened: player.hasOpened,
-      score: player.score,
-    };
-  }
-
-  /**
-   * Get my player from game state
-   */
-  static getMyPlayer(
-    gameState: GameStateUpdate,
-    myPlayerId: string,
-  ): PlayerState | undefined {
-    return gameState.players.find((p) => p.id === myPlayerId);
-  }
-
-  /**
-   * Get opponent players
-   */
-  static getOpponents(
-    gameState: GameStateUpdate,
-    myPlayerId: string,
-  ): PlayerState[] {
-    return gameState.players.filter((p) => p.id !== myPlayerId);
-  }
 
   /**
    * Check if it's my turn
@@ -143,139 +40,6 @@ export class StateSync {
     return gameState.currentPlayerId === myPlayerId;
   }
 
-  /**
-   * Get current phase display text
-   */
-  static getPhaseText(phase: string, isMyTurn: boolean): string {
-    const phaseNames: Record<string, string> = {
-      DRAW: "Draw Phase",
-      MELD: "Meld Phase",
-      DISCARD: "Discard Phase",
-      GAME_OVER: "Game Over",
-    };
-
-    const prefix = isMyTurn ? "YOUR TURN - " : "OPPONENT'S TURN - ";
-    return prefix + (phaseNames[phase] || phase);
-  }
-
-  /**
-   * Format player name for display
-   */
-  static formatPlayerName(
-    player: PlayerState,
-    myPlayerId: string,
-    maxLength: number = 15,
-  ): string {
-    let name = player.name;
-
-    if (player.id === myPlayerId) {
-      name = "You";
-    } else if (name.length > maxLength) {
-      name = name.substring(0, maxLength - 3) + "...";
-    }
-
-    return name;
-  }
-
-  /**
-   * Get score display with sign
-   */
-  static getScoreDisplay(player: PlayerState): string {
-    const score = player.score;
-    if (score === 0) return "0";
-    return score > 0 ? `+${score}` : `${score}`;
-  }
-
-  /**
-   * Sort melds for display (sets first, then runs)
-   */
-  static sortMeldsForDisplay(melds: CardData[][]): CardData[][] {
-    return [...melds].sort((a, b) => {
-      if (a.length === 0 && b.length === 0) return 0;
-      if (a.length === 0) return 1; // empty melds go to end
-      if (b.length === 0) return -1;
-
-      // Check if meld is a set (same values)
-      const aIsSet = new Set(a.map((c) => c.value)).size === 1;
-      const bIsSet = new Set(b.map((c) => c.value)).size === 1;
-
-      // Sets before runs
-      if (aIsSet && !bIsSet) return -1;
-      if (!aIsSet && bIsSet) return 1;
-
-      // Within same type, sort by first card value
-      const aValue = a[0]?.value || 0;
-      const bValue = b[0]?.value || 0;
-      return aValue - bValue;
-    });
-  }
-
-  /**
-   * Check if game state indicates game over
-   */
-  static isGameOver(gameState: GameStateUpdate): boolean {
-    return gameState.phase === "GAME_OVER";
-  }
-
-  /**
-   * Get winner from game state
-   */
-  static getWinner(gameState: GameStateUpdate): PlayerState | undefined {
-    // Winner is the player with empty hand or highest score
-    const emptyHandWinner = gameState.players.find((p) => p.handSize === 0);
-    if (emptyHandWinner) return emptyHandWinner;
-
-    // Otherwise highest score (tie returns first max due to reduce behavior)
-    return gameState.players.reduce((prev, curr) =>
-      curr.score > prev.score ? curr : prev,
-    );
-  }
-
-  /**
-   * Create empty game state (for initialization)
-   */
-  static createEmptyState(): Partial<GameStateUpdate> {
-    return {
-      currentPlayerId: "",
-      currentPlayerName: "",
-      phase: "DRAW",
-      currentRound: 1,
-      totalRounds: 10,
-      players: [],
-      drawPileSize: 0,
-      discardPileTop: null,
-      finishingCard: null,
-      finishingCardDrawn: false,
-      myHand: [],
-      turnNumber: 0,
-      gameStartTime: Date.now(),
-    };
-  }
-
-  /**
-   * Validate game state structure
-   */
-  static isValidGameState(state: any): state is GameStateUpdate {
-    if (
-      !state ||
-      typeof state.currentPlayerId !== "string" ||
-      typeof state.phase !== "string" ||
-      !Array.isArray(state.players)
-    ) {
-      return false;
-    }
-
-    // Basic validation for each player
-    return state.players.every(
-      (p: any) =>
-        typeof p.id === "string" &&
-        typeof p.name === "string" &&
-        typeof p.handSize === "number" &&
-        typeof p.hasOpened === "boolean" &&
-        Array.isArray(p.melds) &&
-        typeof p.score === "number",
-    );
-  }
 }
 
 /**

@@ -1,5 +1,5 @@
 // server/src/room-manager.ts
-import { createError, ErrorCode } from "../../shared/index";
+import { createError, ErrorCode, GAME_CONFIG } from "../../shared/index";
 import { Room, Player } from "./models/Room";
 import logger from "./utils/logger";
 import { ENV } from "./config/env";
@@ -49,7 +49,7 @@ export class RoomManager {
       const { hashPassword } = await import("./utils/password-hash");
       password = await hashPassword(password);
     }
-    if (maxPlayers < 2 || maxPlayers > ENV.MAX_PLAYERS_PER_ROOM) {
+    if (maxPlayers < GAME_CONFIG.MIN_PLAYERS || maxPlayers > ENV.MAX_PLAYERS_PER_ROOM) {
       maxPlayers = RoomManager.DEFAULT_MAX_PLAYERS;
       logger.warn({ maxPlayers }, "Invalid maxPlayers, using default");
     }

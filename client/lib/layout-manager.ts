@@ -117,7 +117,6 @@ export class LayoutManager {
   }
 
   public getMetrics(): Readonly<LayoutMetrics> {
-    //console.log(this.metrics);
     return this.metrics;
   }
 
@@ -165,20 +164,8 @@ export class LayoutManager {
     const isMobile =
       /Mobi|Android/i.test(navigator.userAgent) || this.gameWidth < 1300;
     const isTablet = isTouchDevice && this.gameWidth >= 1024;
-    // const fallbackPaddingPercent = isMobile ? 0.06 : 0.04;
-    // const fallbackPadding =
-    //   Math.min(visibleWidth, visibleHeight) * fallbackPaddingPercent;
 
-    // const padding = {
-    //   top: Math.max(safeTop, fallbackPadding),
-    //   right: Math.max(safeRight, fallbackPadding),
-    //   bottom: Math.max(safeBottom, fallbackPadding),
-    //   left: Math.max(safeLeft, fallbackPadding),
-    // };
-    //
     const minDim = Math.min(visibleWidth, visibleHeight);
-    // const fallbackHorizPercent = isMobile ? 0.06 : 0.04;
-    // const fallbackVertPercent = isMobile ? 0.12 : 0.04; // tune this (0.10–0.15)
     const fallbackHorizPercent = isMobile ? 0.06 : 0.06;
     const fallbackVertPercent = isMobile ? 0.12 : 0.1; // tune this (0.10–0.15)
 

@@ -800,7 +800,6 @@ export class SinglePlayerHandler {
       this.gameScene.isMyTurn &&
       (event.newPhase === GamePhase.DISCARD ||
         event.newPhase === GamePhase.MELD);
-    this.gameScene.dragDropManager.setDiscardHighlight(shouldHighlight);
   }
 
   private onTurnEnded(event: any): void {

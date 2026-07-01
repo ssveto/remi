@@ -1,6 +1,7 @@
 import * as Phaser from "phaser";
 import { SCENE_KEYS } from "./common";
 import { LayoutManager, LayoutMetrics } from "../lib/layout-manager";
+import { GAME_CONFIG } from "@shared/index";
 
 /**
  * Single Player Setup Scene - Configure AI players and game rounds
@@ -339,8 +340,7 @@ export class SinglePlayerSetupScene extends Phaser.Scene {
     container.add([bg, arrow]);
 
     if (!disabled) {
-      const hitArea = new Phaser.Geom.Circle(radius, radius, radius);
-      container.setInteractive(hitArea, Phaser.Geom.Circle.Contains);
+      const hitArea = new Phaser.Geom.Circle(0, 0, radius * 1.6);      container.setInteractive(hitArea, Phaser.Geom.Circle.Contains);
       container.input!.cursor = "pointer";
       container.on("pointerover", () => {
         bg.setFillStyle(0x4caf50);
@@ -413,7 +413,7 @@ export class SinglePlayerSetupScene extends Phaser.Scene {
   }
 
   private increaseRounds(): void {
-    if (this.selectedRounds < 15) {
+    if (this.selectedRounds < GAME_CONFIG.MAX_ROUNDS) {
       this.selectedRounds++;
       this.updateRoundsDisplay();
     }

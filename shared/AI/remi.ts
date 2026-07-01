@@ -99,8 +99,10 @@ export class Remi {
     );
     if (nonJokers.length > 0) {
       const randomIndex = Math.floor(Math.random() * nonJokers.length);
-
-      this.#finishingCard = nonJokers[randomIndex];
+      const chosen = nonJokers[randomIndex];
+      const drawIdx = this.#deck.drawPile.indexOf(chosen);
+      if (drawIdx !== -1) this.#deck.drawPile.splice(drawIdx, 1);
+      this.#finishingCard = chosen;
     } else {
       this.#finishingCard = null;
       console.warn("The draw pile contains no non-Joker cards to select from.");
@@ -428,65 +430,51 @@ export class Remi {
       return false;
     }
 
-    const jokerIndex = meld.findIndex((c) => this.#isJoker(c));
-    if (jokerIndex !== -1) {
-      const joker = meld[jokerIndex];
+    // Iterate ALL jokers; the one whose represented value matches the
+    // played card is the one to replace (not just the first joker found).
+    const jokerIndices = meld
+      .map((c, i) => ({ c, i }))
+      .filter((x) => this.#isJoker(x.c));
 
-      // Use bridge to check if this card can replace the joker
-      if (ValidationBridge.canCardReplaceJoker(card, joker, meld)) {
-        // Execute replacement
-        const idx = hand.indexOf(card);
-        hand.splice(idx, 1);
-        meld[jokerIndex] = card;
+    for (const { c: joker, i: jokerIndex } of jokerIndices) {
+      // Use bridge to check if this card can replace this joker
+      if (!ValidationBridge.canCardReplaceJoker(card, joker, meld)) continue;
 
-        // Return joker to hand
-        hand.push(joker);
+      // Execute replacement
+      const idx = hand.indexOf(card);
+      hand.splice(idx, 1);
+      meld[jokerIndex] = card;
 
-        // Sort meld after modification
+      // Return joker to hand
+      hand.push(joker);
 
-        // Emit event
-        this.#events.emit({
-          type: GameEventType.CARD_ADDED_TO_MELD,
-          timestamp: Date.now(),
-          playerIndex,
-          card,
-          meldIndex,
-          meldOwner,
-          replacedJoker: joker,
-        });
+      // Emit event
+      this.#events.emit({
+        type: GameEventType.CARD_ADDED_TO_MELD,
+        timestamp: Date.now(),
+        playerIndex,
+        card,
+        meldIndex,
+        meldOwner,
+        replacedJoker: joker,
+      });
 
-        return true;
-      }
+      return true;
     }
-    const position = ValidationBridge.canAddToMeld(card, meld, hand);
 
     // Check 5: Card in hand
     if (!hand.includes(card)) {
-      console.log("❌ Failed: Card not in hand!", {
-        cardId: card.id,
-        handCardIds: hand.map((c) => c.id),
-        cardInHandById: hand.some((c) => c.id === card.id), // Check by ID instead
-      });
       return false;
     }
+
+    const position = ValidationBridge.canAddToMeld(card, meld, hand);
+
+
 
     // Check 6: ValidationBridge check
     if (!position) {
-      console.log("❌ Failed: ValidationBridge.canAddToMeld returned null", {
-        card: { id: card.id, suit: card.suit, value: card.value },
-        meldCards: meld.map((c) => ({
-          id: c.id,
-          suit: c.suit,
-          value: c.value,
-        })),
-      });
-      return false;
+       return false;
     }
-
-    // Check card is in hand
-    if (!hand.includes(card)) return false;
-    if (!position) return false;
-
     // No joker replacement - just add the card normally
     const idx = hand.indexOf(card);
     hand.splice(idx, 1);

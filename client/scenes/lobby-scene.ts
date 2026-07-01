@@ -2,8 +2,11 @@
 import * as Phaser from "phaser";
 import { SCENE_KEYS } from "./common";
 import { NetworkManager } from "../lib/network-manager";
-import { SocketEvent } from "../../shared/types/socket-events";
+import { SocketEvent, ChatMessage } from "../../shared/types/socket-events";
 import { LayoutManager, LayoutMetrics } from "../lib/layout-manager";
+import { GAME_CONFIG } from "@shared/index";
+import { ChatWheel } from "../lib/chat-wheel";
+import { ChatMessageDisplay } from "../lib/chat-message-display";
 
 // ============================================================================
 // CONFIGURATION - Edit these to customize appearance and layout
@@ -56,6 +59,16 @@ const CONFIG = {
   },
 };
 
+const WAITING_ROOM_CHAT_OPTIONS = [
+  "Hej",
+  "Cekaj",
+  "Spremni?",
+  "Krecemo",
+  "Ubrzo",
+  "Da",
+  "Ne",
+];
+
 // ============================================================================
 // UI STATE ENUM - Different screens in the lobby
 // ============================================================================
@@ -95,11 +108,18 @@ export class LobbyScene extends Phaser.Scene {
   // State-specific references
   private playerListTexts: Phaser.GameObjects.Text[] = [];
   private lastPlayers: any[] | null = null;
+  private selectedRounds: number = GAME_CONFIG.MIN_PLAYERS;
+  private roundsLabel!: Phaser.GameObjects.Text;
+  private roundsText!: Phaser.GameObjects.Text;
+  private roundsLeftArrow!: Phaser.GameObjects.Container;
+  private roundsRightArrow!: Phaser.GameObjects.Container;
   private startButton: Phaser.GameObjects.Container | null = null;
   private roomCodeText: Phaser.GameObjects.Text | null = null;
   private isInputFocused: boolean = false;
   private publicRoomsInitialized: boolean = false;
   private isTransitioningToGame: boolean = false;
+  private chatWheel: ChatWheel | null = null;
+    private chatMessageDisplay: ChatMessageDisplay | null = null;
 
   constructor() {
     super({ key: SCENE_KEYS.LOBBY });
@@ -203,6 +223,10 @@ export class LobbyScene extends Phaser.Scene {
     this.playerListTexts = [];
     this.startButton = null;
     this.roomCodeText = null;
+    this.chatWheel?.destroy();
+        this.chatWheel = null;
+        this.chatMessageDisplay?.destroy();
+        this.chatMessageDisplay = null;
   }
 
   // ==========================================================================
@@ -465,7 +489,7 @@ export class LobbyScene extends Phaser.Scene {
       inputY,
       "playerNameInput",
       "Your Name",
-      20,
+      GAME_CONFIG.PLAYER_NAME_MAX_LENGTH,
       CONFIG.colors.buttons.create,
     );
     this.addToGroup(group, inputContainer);
@@ -513,12 +537,18 @@ export class LobbyScene extends Phaser.Scene {
     const playerName = input?.value.trim() || "Player";
     const isPublic = publicCheckbox?.checked || false;
 
-    if (playerName.length < 2) {
+    const NAME_SANITY_REGEX = /[\p{Cc}\p{Cf}\p{Co}\p{Cs}\p{Extended_Pictographic}]/u;
+    if (playerName.length < GAME_CONFIG.PLAYER_NAME_MIN_LENGTH) {
       this.showMessage("Name must be at least 2 characters!");
       return;
     }
 
-    this.networkManager.createRoom(playerName, 10, isPublic);
+    if (NAME_SANITY_REGEX.test(playerName)) {
+      this.showMessage("Names can't include emoji or special symbols");
+      return;
+    }
+
+    this.networkManager.createRoom(playerName, GAME_CONFIG.MAX_PLAYERS, isPublic);
     this.showLoadingMessage("Creating room...");
   }
 
@@ -572,7 +602,7 @@ export class LobbyScene extends Phaser.Scene {
       roomInputY,
       "playerNameJoinInput",
       "Your Name",
-      20,
+      GAME_CONFIG.PLAYER_NAME_MAX_LENGTH,
       CONFIG.colors.buttons.join,
     );
     this.addToGroup(group, nameInput);
@@ -605,8 +635,13 @@ export class LobbyScene extends Phaser.Scene {
       return;
     }
 
-    if (playerName.length < 2) {
+    const NAME_SANITY_REGEX = /[\p{Cc}\p{Cf}\p{Co}\p{Cs}\p{Extended_Pictographic}]/u;
+    if (playerName.length < GAME_CONFIG.PLAYER_NAME_MIN_LENGTH) {
       this.showMessage("Name must be at least 2 characters!");
+      return;
+    }
+    if (NAME_SANITY_REGEX.test(playerName)) {
+      this.showMessage("Names can't include emoji or special symbols");
       return;
     }
 
@@ -633,7 +668,7 @@ export class LobbyScene extends Phaser.Scene {
     this.roomCodeText = this.add
       .text(
         safeZone.centerX,
-        safeZone.top + safeZone.height * 0.3,
+        safeZone.top + safeZone.height * 0.25,
         `Room: ${this.currentRoomId}`,
         {
           fontSize: fontConfigRoom.fontSize,
@@ -649,7 +684,7 @@ export class LobbyScene extends Phaser.Scene {
     const subtitle = this.add
       .text(
         safeZone.centerX,
-        safeZone.top + safeZone.height * 0.35,
+        safeZone.top + safeZone.height * 0.3,
         "Share this code with friends!",
         {
           fontSize: fontConfigBody.fontSize,
@@ -662,7 +697,7 @@ export class LobbyScene extends Phaser.Scene {
 
     const copyBtn = this.createButton(
       safeZone.centerX,
-      safeZone.top + safeZone.height * 0.4,
+      safeZone.top + safeZone.height * 0.35,
       "📋 Copy Code",
       CONFIG.colors.buttons.browse,
       "small",
@@ -682,7 +717,7 @@ export class LobbyScene extends Phaser.Scene {
     const playersHeader = this.add
       .text(
         safeZone.centerX,
-        safeZone.top + safeZone.height * 0.47,
+        safeZone.top + safeZone.height * 0.41,
         "Players:",
         {
           fontSize: fontConfigHeading.fontSize,
@@ -694,13 +729,13 @@ export class LobbyScene extends Phaser.Scene {
     this.addToGroup(group, playersHeader);
 
     this.startButton = this.createButton(
-      safeZone.centerX,
+      safeZone.right - safeZone.width * 0.2,
       safeZone.bottom - safeZone.height * 0.1,
       "▶️ Start Game",
       CONFIG.colors.buttons.start,
       "large",
     );
-    this.startButton.on("pointerup", () => this.networkManager.startGame());
+    this.startButton.on("pointerup", () => this.networkManager.startGame(this.selectedRounds));
     this.startButton.setVisible(false);
     this.addToGroup(group, this.startButton);
 
@@ -714,11 +749,84 @@ export class LobbyScene extends Phaser.Scene {
     );
     this.addBotButton.on("pointerup", () => this.handleAddBot());
     this.addBotButton.setVisible(false); // initially hidden
+    // === Rounds selector (host only — visibility gated in updatePlayerList) ===
+        this.selectedRounds =
+          this.lastPlayers?.length ?? GAME_CONFIG.MIN_PLAYERS;
+
+    const roundsY = safeZone.centerY;
+    const roundsX = safeZone.centerX - safeZone.width * 0.3;
+        const arrowOffset = Math.round(60 * this.metrics.uiScale);
+
+        const roundsLabelFont = this.getScaledFont(
+          CONFIG.fonts.label,
+          this.metrics,
+        );
+        this.roundsLabel = this.add
+          .text(roundsX, roundsY - 30, "BROJ RUNDI:", {
+            fontSize: roundsLabelFont.fontSize,
+            fontFamily: roundsLabelFont.fontFamily,
+            color: CONFIG.colors.text.secondary,
+          })
+          .setOrigin(0.5);
+        this.addToGroup(group, this.roundsLabel);
+
+        const roundsValueFont = this.getScaledFont(
+          CONFIG.fonts.heading,
+          this.metrics,
+        );
+        this.roundsText = this.add
+          .text(roundsX, roundsY + 15, `${this.selectedRounds}`, {
+            fontSize: roundsValueFont.fontSize,
+            fontFamily: roundsValueFont.fontFamily,
+            color: CONFIG.colors.text.accent,
+            fontStyle: "bold",
+          })
+          .setOrigin(0.5);
+        this.addToGroup(group, this.roundsText);
+
+        this.roundsLeftArrow = this.createArrowButton("←", () =>
+          this.decreaseRounds(),
+        );
+        this.roundsLeftArrow.setPosition(roundsX - arrowOffset, roundsY + 20);
+        this.addToGroup(group, this.roundsLeftArrow);
+
+        this.roundsRightArrow = this.createArrowButton("→", () =>
+          this.increaseRounds(),
+        );
+        this.roundsRightArrow.setPosition(roundsX + arrowOffset, roundsY + 20);
+        this.addToGroup(group, this.roundsRightArrow);
+
+        // Host gating happens in updatePlayerList — start hidden
+        this.roundsLabel.setVisible(false);
+        this.roundsText.setVisible(false);
+        this.roundsLeftArrow.setVisible(false);
+        this.roundsRightArrow.setVisible(false);
     if (this.lastPlayers && this.lastPlayers.length > 0) {
       this.updatePlayerList(this.lastPlayers);
     }
+
     this.addToGroup(group, this.addBotButton);
+    this.chatWheel = new ChatWheel(
+          this,
+          safeZone.right - safeZone.width * 0.2,
+          safeZone.bottom - safeZone.height * 0.3,
+          this.networkManager,
+          WAITING_ROOM_CHAT_OPTIONS,
+        );
+    this.chatMessageDisplay = new ChatMessageDisplay(
+      this,
+      safeZone.left + safeZone.width * 0.1,
+          safeZone.bottom - safeZone.height * 0.3,
+        );
   }
+
+  private showChatMessage(
+      playerName: string,
+      message: string,
+      isMe: boolean,
+    ): void {
+      this.chatMessageDisplay?.addMessage(playerName, message, isMe);
+    }
 
   private updatePlayerList(players: any[]): void {
     if (this.currentState !== LobbyState.WAITING_ROOM) return;
@@ -739,7 +847,7 @@ export class LobbyScene extends Phaser.Scene {
       (p) => p.id === currentPlayerId && p.isHost,
     );
 
-    let yPos = safeZone.top + safeZone.height * 0.53;
+    let yPos = safeZone.top + safeZone.height * 0.47;
     const spacing = 50 * this.metrics.uiScale;
 
     const fontConfigPlayer = this.getScaledFont(
@@ -782,7 +890,6 @@ export class LobbyScene extends Phaser.Scene {
     });
 
     const myPlayerId = this.networkManager.getPlayerId();
-    const isHost = players.some((p) => p.id === myPlayerId && p.isHost);
 
     // Show/hide bot add button and start button based on host and player count
     if (this.startButton) {
@@ -792,6 +899,14 @@ export class LobbyScene extends Phaser.Scene {
     if (this.addBotButton) {
       const canAddBot = isCurrentUserHost && players.length <= 10;
       this.addBotButton.setVisible(canAddBot);
+    }
+    // Rounds selector — host only, floor tracks player count
+    if (this.roundsLabel) {
+      // Sticky bump: never let selectedRounds fall below the current player count
+      if (this.selectedRounds < players.length) {
+        this.selectedRounds = players.length;
+      }
+      this.refreshRoundsUI(players.length, isCurrentUserHost);
     }
   }
 
@@ -941,6 +1056,11 @@ export class LobbyScene extends Phaser.Scene {
         );
       }
     });
+
+    this.networkManager.on(SocketEvent.CHAT_MESSAGE, (message: ChatMessage) => {
+          const isMe = message.playerId === this.networkManager.getPlayerId();
+          this.showChatMessage(message.playerName, message.message, isMe);
+        });
 
     this.networkManager.on(SocketEvent.GAME_STARTED, () => {
       console.log("Game starting!");
@@ -1101,6 +1221,34 @@ export class LobbyScene extends Phaser.Scene {
       },
     );
   }
+
+  private increaseRounds(): void {
+    const floor = this.lastPlayers?.length ?? GAME_CONFIG.MIN_PLAYERS;
+    if (this.selectedRounds < GAME_CONFIG.MAX_ROUNDS) {
+      this.selectedRounds++;
+      this.refreshRoundsUI(floor);
+    }
+  }
+
+  private decreaseRounds(): void {
+    const floor = this.lastPlayers?.length ?? GAME_CONFIG.MIN_PLAYERS;
+    if (this.selectedRounds > floor) {
+      this.selectedRounds--;
+      this.refreshRoundsUI(floor);
+    }
+  }
+
+  private refreshRoundsUI(floor: number, visible: boolean = true): void {
+    this.roundsText.setText(`${this.selectedRounds}`);
+    this.roundsLabel.setVisible(visible);
+    this.roundsText.setVisible(visible);
+    this.roundsLeftArrow.setVisible(
+      visible && this.selectedRounds > floor,
+    );
+    this.roundsRightArrow.setVisible(
+      visible && this.selectedRounds < GAME_CONFIG.MAX_ROUNDS,
+    );
+  }
   private createButton(
     x: number,
     y: number,
@@ -1169,6 +1317,50 @@ export class LobbyScene extends Phaser.Scene {
         duration: CONFIG.animation.hoverScale,
       });
     });
+
+    return container;
+  }
+
+  private createArrowButton(
+    text: string,
+    callback: () => void,
+  ): Phaser.GameObjects.Container {
+    const radius = Math.round(25 * this.metrics.uiScale);
+
+    const container = this.add.container(0, 0);
+
+    const bg = this.add.circle(0, 0, radius, 0x333333);
+    const arrow = this.add
+      .text(0, 0, text, {
+        fontSize: `${Math.round(24 * this.metrics.uiScale)}px`,
+        fontFamily: "Arial",
+        color: "#ffffff",
+      })
+      .setOrigin(0.5);
+
+    container.add([bg, arrow]);
+
+    const hitArea = new Phaser.Geom.Circle(0, 0, radius * 1.6);
+    container.setInteractive(hitArea, Phaser.Geom.Circle.Contains);
+    container.input!.cursor = "pointer";
+
+    container.on("pointerover", () => {
+      bg.setFillStyle(0x4caf50);
+      this.tweens.add({
+        targets: container,
+        scale: 1.1,
+        duration: CONFIG.animation.hoverScale,
+      });
+    });
+    container.on("pointerout", () => {
+      bg.setFillStyle(0x333333);
+      this.tweens.add({
+        targets: container,
+        scale: 1,
+        duration: CONFIG.animation.hoverScale,
+      });
+    });
+    container.on("pointerup", callback);
 
     return container;
   }
@@ -1397,6 +1589,7 @@ export class LobbyScene extends Phaser.Scene {
       SocketEvent.ERROR,
       SocketEvent.ROOM_LIST,
       SocketEvent.GAME_STATE_UPDATE,
+      SocketEvent.CHAT_MESSAGE,
       "connected",
       "disconnected",
       "reconnecting",
@@ -1434,7 +1627,10 @@ export class LobbyScene extends Phaser.Scene {
 
     // 4. Detach network listeners safely
     this.removeNetworkListeners(); // Or this.networkManager?.removeAllListeners() if isolated
-
+    this.chatWheel?.destroy();
+        this.chatWheel = null;
+        this.chatMessageDisplay?.destroy();
+        this.chatMessageDisplay = null;
     // 5. Deep-destroy all UI groups and their underlying children
     this.uiGroups.forEach((group) => {
       if (group && group.children) {

@@ -14,7 +14,7 @@ const WHEEL_OPTIONS = [
 ];
 
 const RADIUS = 160;
-const OPTION_RADIUS = 40;
+const OPTION_RADIUS = 45;
 const TRIGGER_RADIUS = 40;
 
 export class ChatWheel {
@@ -28,6 +28,7 @@ export class ChatWheel {
     label: string;
   }> = [];
   private isOpen: boolean = false;
+  private wheelOptions: string[] = [];
 
   // Stored handler references so we can cleanly remove them in destroy()
   private onPointerUp: () => void;
@@ -38,9 +39,11 @@ export class ChatWheel {
     x: number,
     y: number,
     networkManager: NetworkManager,
+    options?: string[],
   ) {
     this.scene = scene;
     this.networkManager = networkManager;
+    this.wheelOptions = options ?? WHEEL_OPTIONS;
 
     this.container = scene.add
       .container(x, y)
@@ -55,15 +58,15 @@ export class ChatWheel {
 
     // Arrange options in a 90° arc from straight up (-90°) to straight right (0°)
     const totalAngle = Math.PI;
-    const angleStep = totalAngle / (WHEEL_OPTIONS.length - 1);
+    const angleStep = totalAngle / (this.wheelOptions.length - 1);
 
-    WHEEL_OPTIONS.forEach((label, i) => {
-      const angle = angleStep * i + (2.5 * Math.PI) / 4;
+    this.wheelOptions.forEach((label, i) => {
+      const angle = angleStep * i + (3.3 * Math.PI) / 4;
       const ox = Math.cos(angle) * RADIUS;
       const oy = Math.sin(angle) * RADIUS;
 
       const bg = scene.add
-        .circle(ox, oy, OPTION_RADIUS, 0x000000, 0.7)
+        .circle(ox, oy, OPTION_RADIUS, 0x000000, 0.9)
         .setVisible(false);
       const text = scene.add
         .text(ox, oy, label, {

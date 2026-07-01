@@ -84,7 +84,6 @@ export class PlayerIconManager {
   private config: PlayerIconManagerConfig;
   private layoutMetrics: LayoutMetrics | null = null;
   private displayedOpponentIndex: number | null = null;
-  private contentScale: number = 1;
   private disconnectedPlayers: Set<number> = new Set();
 
   constructor(scene: Phaser.Scene, config: PlayerIconManagerConfig) {
@@ -466,14 +465,6 @@ export class PlayerIconManager {
     }
   }
 
-  /**
-   * Update a player's score display (if you add score to icons)
-   */
-  updateScore(playerIndex: number, score: number): void {
-    // Could extend to show score on icon
-    // For now, this is a placeholder for future enhancement
-  }
-
   // ===========================================================================
   // PUBLIC API - VISUAL EFFECTS
   // ===========================================================================
@@ -640,8 +631,9 @@ export class PlayerIconManager {
   /**
    * Truncate long names with ellipsis
    */
-  private truncateName(name: string, maxLength: number = 6): string {
-    if (name.length <= maxLength) return name;
-    return name.substring(0, maxLength - 1) + "…";
-  }
+   private truncateName(name: string, maxLength: number = 6): string {
+     const chars = Array.from(name); // code points, not UTF-16 units
+     if (chars.length <= maxLength) return name;
+     return chars.slice(0, maxLength - 1).join("") + "…";
+   }
 }

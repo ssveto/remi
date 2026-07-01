@@ -3,7 +3,7 @@ import { Server, Socket } from "socket.io";
 import { v4 as uuidv4 } from "uuid";
 import { RoomManager } from "./room-manager";
 import { ServerGameState } from "./models/ServerGameState";
-import { Player } from "./models/Room";
+import { Player, Room } from "./models/Room";
 import logger, {
   withCorrelation,
   getCorrelationId,
@@ -21,6 +21,7 @@ import {
   SkipMeldRequest,
   ErrorCode,
   createError,
+  GAME_CONFIG,
 } from "../../shared";
 
 import { ServerAIManager } from "./game/ServerAIManager";
@@ -42,12 +43,8 @@ import { sanitizeChatMessage, sanitizeForLog, sanitizePlayerName } from "./utils
  * Handles all Socket.io events and coordinates game logic
  */
 export class GameServer {
-  private static readonly TOTAL_ROUNDS = 10;
-  private static readonly AUTO_START_DELAY_MS = 1000;
-  private static readonly ROUND_END_DELAY_MS = 3000;
+  private static readonly ROUND_END_DELAY_MS = 2000;
   private static readonly ROUND_START_DELAY_MS = 5000;
-  private static readonly MAX_PLAYER_NAME_LENGTH = 30;
-  private static readonly MAX_CHAT_MESSAGE_LENGTH = 500;
   private static readonly SESSION_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
   private readonly actionLimiter = new RateLimiterMemory({
     points: 20,     // max game actions
@@ -238,7 +235,7 @@ export class GameServer {
       );
       socket.on(
         SocketEvent.START_GAME,
-        wrapHandler(SocketEvent.START_GAME, () => this.handleStartGame(socket)),
+        wrapHandler(SocketEvent.START_GAME, this.handleStartGame.bind(this)),
       );
       socket.on(
         SocketEvent.START_NEW_ROUND,
@@ -290,9 +287,21 @@ export class GameServer {
               );
             }
 
+            const sanitizedName = sanitizePlayerName(playerName);
+            if (!sanitizedName) {
+              socket.emit(SocketEvent.ERROR, createError(ErrorCode.INVALID_PLAYER_NAME, "Player name is required"));
+              return;
+            }
+            const room = this.roomManager.getRoom(roomId);
+
+            if (this.hasDuplicateName(room, sanitizedName, playerId)) {
+              socket.emit(SocketEvent.ERROR, createError(ErrorCode.DUPLICATE_PLAYER_NAME, "Player name already taken"));
+              return;
+            }
+
             const player: Player = {
               id: playerId,
-              name: sanitizePlayerName(playerName),
+              name: sanitizedName,
               isHost: false,
               isBot: false,
               isConnected: true,
@@ -322,8 +331,7 @@ export class GameServer {
             });
             socket
               .to(roomId)
-              .emit(SocketEvent.PLAYER_RECONNECTED, { playerId, playerName });
-            const room = this.roomManager.getRoom(roomId);
+              .emit(SocketEvent.PLAYER_RECONNECTED, { playerId, playerName: player.name });
             if (!room || !room.getPlayer(playerId)) {
               socket.emit(SocketEvent.ERROR, { message: "Rejoin failed" });
               return;
@@ -370,7 +378,14 @@ export class GameServer {
 
         // Defensive optional chaining for data payload
         const botName = data?.botName ? sanitizePlayerName(data.botName) : undefined;
-        const botDifficulty = data?.botDifficulty || "EXPERT";
+        if (botName) {
+          if (this.hasDuplicateName(room, botName, "__bot__")) { // exclude nobody
+            if (typeof callback === "function")
+              callback({ success: false, error: "Player name already taken" });
+            return;
+          }
+        }
+          const botDifficulty = data?.botDifficulty || "EXPERT";
         const result = this.roomManager.addBot(roomId, playerId, botName, botDifficulty);
 
         if (result.success && result.bot) {
@@ -594,7 +609,7 @@ export class GameServer {
     socket: Socket,
     data: CreateRoomRequest,
   ): Promise<void> {
-    const sanitizedName = this.sanitizePlayerName(data.playerName);
+    const sanitizedName = sanitizePlayerName(data.playerName);
 
     if (!sanitizedName) {
       // Reject invalid name with clear error message
@@ -690,6 +705,12 @@ export class GameServer {
         joinedAt: Date.now(),
       };
 
+      const room = this.roomManager.getRoom(data.roomId);
+      if (this.hasDuplicateName(room, sanitizedName, playerId)) {
+        this.sendError(socket, ErrorCode.DUPLICATE_PLAYER_NAME, "Player name already taken");
+        return;
+      }
+
       const result = await this.roomManager.joinRoom(
         data.roomId,
         player,
@@ -727,7 +748,7 @@ export class GameServer {
       // Notify all players in room
       this.emitToRoom(data.roomId, SocketEvent.PLAYER_JOINED, {
         playerId,
-        playerName: data.playerName,
+        playerName: sanitizedName,
       });
 
       // Send updated room state to all
@@ -738,15 +759,6 @@ export class GameServer {
         result.room!.toJSON(),
       );
       this.broadcastPublicRooms();
-
-      // Auto-start if room is full
-      if (result.room!.isFull() && !result.room!.hasStarted) {
-        this.scheduleTimer(
-          `autoStart:${data.roomId}`,
-          () => this.startGame(data.roomId),
-          GameServer.AUTO_START_DELAY_MS,
-        );
-      }
 
       logger.info(
         { playerName: sanitizeForLog(data.playerName), roomId: data.roomId },
@@ -794,7 +806,7 @@ export class GameServer {
     }
   }
 
-  private handleStartGame(socket: Socket): void {
+  private handleStartGame(socket: Socket, payload: { totalRounds?: number } = {}): void {
     const playerId = this.socketToPlayer.get(socket.id);
     if (!playerId) return;
 
@@ -813,12 +825,18 @@ export class GameServer {
     if (room.hasStarted) {
         socket.emit(SocketEvent.ERROR, createError(ErrorCode.GAME_ALREADY_STARTED));
         return;
-      }
+    }
+    const requested = payload.totalRounds ?? room.players.length;
+    const floor = room.players.length;
+    const totalRounds = Math.min(
+      Math.max(requested, floor),
+      GAME_CONFIG.MAX_ROUNDS,
+    );
 
-    this.startGame(roomId);
+    this.startGame(roomId, totalRounds);
   }
 
-  private startGame(roomId: string): void {
+  private startGame(roomId: string, totalRounds: number): void {
     const room = this.roomManager.getRoom(roomId);
     if (!room || room.hasStarted) return;
 
@@ -841,7 +859,7 @@ export class GameServer {
     const gameState = new ServerGameState(
       playerIds,
       playerNames,
-      GameServer.TOTAL_ROUNDS,
+      totalRounds,
     );
     this.gameStates.set(roomId, gameState);
 
@@ -861,14 +879,14 @@ export class GameServer {
     // Emit round started (round 1)
     this.emitToRoom(roomId, SocketEvent.ROUND_STARTED, {
       round: 1,
-      totalRounds: GameServer.TOTAL_ROUNDS,
+      totalRounds,
     });
 
     // Send initial state to each player
     this.broadcastGameState(roomId);
 
     logger.info(
-      { roomId, totalRounds: GameServer.TOTAL_ROUNDS },
+      { roomId, totalRounds },
       "Game started in room",
     );
 
@@ -1014,18 +1032,19 @@ export class GameServer {
   // ==========================================================================
 
   /**
-   * Sanitize player name - prevent injection and limits
-   */
-   private sanitizePlayerName(name: string): string {
-     return sanitizePlayerName(name); // from ../utils/sanitize
-   }
-
-  /**
    * Validate room ID format
    */
   private isValidRoomId(roomId: unknown): roomId is string {
     return (
       typeof roomId === "string" && roomId.length > 0 && roomId.length <= 50
+    );
+  }
+
+  private hasDuplicateName(room: Room | undefined, name: string, excludeId: string): boolean {
+    if (!room) return false;
+    const target = name.toLowerCase(); // NFC already applied by sanitizer
+    return room.players.some(
+      (p) => p.id !== excludeId && p.name.toLowerCase() === target,
     );
   }
 
@@ -1433,8 +1452,8 @@ export class GameServer {
 
     this.emitToRoom(data.roomId, SocketEvent.CHAT_MESSAGE, {
       playerId,
-      playerName: sanitizeForLog(player.name),
-      message: data.message,
+      playerName: player.name,
+      message,
       timestamp: Date.now(),
     });
   }

@@ -46,8 +46,10 @@ export class Deck {
       this.#drawPile.push(card);
     });
     this.#discardPile = [];
+    this.shuffle();
+
   }
-  
+
   #createDeck(): void {
     const card_suits = Object.values(CARD_SUIT);
     const joker_value: CardValue = 14;
@@ -56,7 +58,7 @@ export class Deck {
             this.#cards.push(new Card(card_suits[i] as CardSuit, j as CardValue))
         }
     }
-    
+
     this.#cards.push(new Card(card_suits[card_suits.length - 1] as CardSuit, joker_value as CardValue))
     this.#cards.push(new Card(card_suits[card_suits.length - 2] as CardSuit, joker_value as CardValue))
 

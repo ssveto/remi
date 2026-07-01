@@ -21,11 +21,6 @@ const SUIT_FRAMES: Record<string, number> = {
 
 export const HAND_LAYOUT = {
   MAX_HAND_WIDTH_RATIO: 1, // Use 90% of screen width
-  CARD_SPACING: 228, // Base spacing at 1.0 scale (will be scaled)
-  MIN_SCALE: 0.15,
-  MAX_SCALE: 0.4,
-  MAX_CARDS_IN_HAND: 15,
-  PLAYER_HAND_Y_RATIO: 0.85, // 85% down from top
   ANIMATION_DURATION: 300,
 } as const;
 
@@ -67,8 +62,6 @@ export interface SelectionValidation {
  */
 export class HandManager {
   private scene: Phaser.Scene;
-  private currentMetrics?: LayoutMetrics;
-
   // Card state
   private handSprites: CardGameObject[] = [];
   private handCards: Card[] = [];
@@ -484,9 +477,7 @@ export class HandManager {
    */
   public handleResize(metrics?: LayoutMetrics): void {
     if (this.destroyed || !this.scene?.sys?.displayList) return;
-    if (metrics) {
-      this.currentMetrics = metrics;
-    }
+
     // Recalculate and update all positions
     this.updateHandDisplay();
     this.updateHandDropZones();
@@ -703,11 +694,6 @@ export class HandManager {
 
     this.updateHandDisplay();
     this.updateHandDropZones();
-  }
-
-  private getLayoutMetricsNow(): LayoutMetrics {
-    if (this.currentMetrics) return this.currentMetrics;
-    return this.getLayoutMetrics();
   }
 
   // ===========================================================================

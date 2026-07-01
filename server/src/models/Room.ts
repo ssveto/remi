@@ -273,32 +273,17 @@ export class Room {
     };
   }
 
-  /**
-   * Check if room should be deleted.
-   *
-   * A room is eligible for deletion when:
-   *   1. It has no connected players, OR
-   *   2. (Lobby only) it has been inactive for longer than `inactiveTimeoutMs`.
-   *
-   * The inactivity timeout does NOT apply once a game has started. Started
-   * games can legitimately last 30+ minutes, and `lastActivityAt` is not
-   * bumped on every game action (only on player/host events). Without this
-   * guard, the periodic cleanup task would kill rooms mid-game.
-   */
-  shouldDelete(inactiveTimeoutMs: number = ENV.INACTIVE_ROOM_TIMEOUT): boolean {
-    // 1. Truly empty rooms are always eligible for deletion.
-    if (this.getHumanConnectedPlayerCount() === 0) {
-      return true;
-    }
 
-    // 2. A game in progress is "in use" by definition; never time it out.
-    //    It will be cleaned up explicitly when the game ends and the
-    //    remaining players leave (triggering rule #1).
+  shouldDelete(inactiveTimeoutMs: number = ENV.INACTIVE_ROOM_TIMEOUT): boolean {
+
     if (this.hasStarted) {
       return false;
     }
 
-    // 3. Lobby rooms: time them out after the configured idle window.
+    if (this.getHumanConnectedPlayerCount() === 0) {
+      return true;
+    }
+
     const inactiveDuration = Date.now() - this.lastActivityAt;
     return inactiveDuration > inactiveTimeoutMs;
   }

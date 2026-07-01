@@ -14,6 +14,7 @@ import {
   ChatMessageRequest,
   ChatMessage,
   InfoMessage,
+  GAME_CONFIG,
 } from "../../shared/";
 import {
   RoundEndedData,
@@ -343,7 +344,7 @@ export class NetworkManager extends BrowserEventEmitter {
    */
   createRoom(
     playerName: string,
-    maxPlayers: number = 6,
+    maxPlayers: number = GAME_CONFIG.MAX_PLAYERS,
     isPrivate: boolean = false,
   ): void {
     if (!this.socket) {
@@ -463,10 +464,10 @@ export class NetworkManager extends BrowserEventEmitter {
   /**
    * Start the game (host only)
    */
-  startGame(): void {
+  startGame(totalRounds: number): void {
     if (!this.socket || !this.roomId) return;
 
-    this.socket.emit(SocketEvent.START_GAME, { roomId: this.roomId });
+    this.socket.emit(SocketEvent.START_GAME, { roomId: this.roomId, totalRounds });
   }
 
   startNewRound(): void {

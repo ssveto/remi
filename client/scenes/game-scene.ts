@@ -5,8 +5,8 @@ import {
   SCENE_KEYS,
   COLORS,
   DEPTHS,
-  CARD_HEIGHT,
   ASSET_KEYS,
+  GAME_CONSTANTS,
 } from "./common";
 import { UIHelpers } from "../lib/ui-helpers";
 import { AIDifficulty } from "../lib/ai-player";
@@ -225,9 +225,12 @@ export class GameScene extends Phaser.Scene {
   setIsMyTurn(value: boolean): void {
     const changed = this.isMyTurn !== value;
     this.isMyTurn = value;
-    if (changed && this.isMyTurn && this.finishingCardSprite) {
-      this.stopFinishingCardFlash(); // clean previous state
-      this.flashFinishingCardOnce();
+    if (changed && this.isMyTurn) {
+      this.notifyTurnStart();
+      if (this.finishingCardSprite) {
+        this.stopFinishingCardFlash();
+        this.flashFinishingCardOnce();
+      }
     } else if (!this.isMyTurn) {
       this.stopFinishingCardFlash();
     }
@@ -643,7 +646,7 @@ export class GameScene extends Phaser.Scene {
       this,
       safeZone.left + safeZone.width * 0.01,
       safeZone.top + safeZone.height * 0.12,
-      "← Menu",
+      "← Meni",
       COLORS.PRIMARY,
       140,
       70,
@@ -701,7 +704,7 @@ export class GameScene extends Phaser.Scene {
 
     // Title
     this.roundTitleText = this.add
-      .text(0, 0, `Round ${this.currentRound}/${this.numRounds}`, {
+      .text(0, 0, `Runda ${this.currentRound}/${this.numRounds}`, {
         fontSize: this.currentMetrics.fontSize.small,
         fontFamily: "Arial",
         color: "#FFC107",
@@ -710,7 +713,7 @@ export class GameScene extends Phaser.Scene {
       .setOrigin(0, 0);
 
     this.standingsTitleText = this.add
-      .text(0, 35, "STANDINGS ▼", {
+      .text(0, 35, "Rezultat ▼", {
         fontSize: this.currentMetrics.fontSize.small,
         fontFamily: "Arial",
         color: "#4CAF50",
@@ -736,7 +739,7 @@ export class GameScene extends Phaser.Scene {
 
       if (this.standingsTitleText === null) return;
       this.standingsTitleText.setText(
-        this.scoreDisplayShown ? "STANDINGS ▲" : "STANDINGS ▼",
+        this.scoreDisplayShown ? "Rezultat ▲" : "Rezultat ▼",
       );
       this.updateScoreDisplay();
     });
@@ -1088,22 +1091,19 @@ export class GameScene extends Phaser.Scene {
           }
         },
       });
-
-      // const baseX = this.finishingCardSprite.x;
-      // // Shake: rapid left-right nudge, independent tween
-      // this.tweens.add({
-      //   targets: this.finishingCardSprite,
-      //   x: { from: baseX - 6, to: baseX + 6 },
-      //   duration: 100,
-      //   yoyo: true,
-      //   repeat: 1,
-      //   ease: "Sine.InOut",
-      //   onComplete: () => {
-      //     if (this.finishingCardSprite) this.finishingCardSprite.setX(baseX);
-      //     return;
-      //   },
-      // });
     });
+  }
+
+  private notifyTurnStart(): void {
+    // Sound
+    if (this.sound && this.cache.audio.exists(ASSET_KEYS.TURN_NOTIFICATION)) {
+      this.sound.play(ASSET_KEYS.TURN_NOTIFICATION, { volume: GAME_CONSTANTS.TURN_SOUND_VOLUME });
+    }
+    // Vibration (mobile only — feature-detect)
+    if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
+      try { navigator.vibrate(GAME_CONSTANTS.TURN_VIBRATE_PATTERN); }
+      catch { /* vibration not allowed — ignore */ }
+    }
   }
 
   private stopFinishingCardFlash(): void {
@@ -1316,6 +1316,15 @@ export class GameScene extends Phaser.Scene {
     this.currentRound = round;
 
     // Update the round display
+    if (this.roundTitleText) {
+      this.roundTitleText.setText(
+        `Runda ${this.currentRound}/${this.numRounds}`,
+      );
+    }
+  }
+
+  setNumRounds(rounds: number): void {
+    this.numRounds = rounds;
     if (this.roundTitleText) {
       this.roundTitleText.setText(
         `Round ${this.currentRound}/${this.numRounds}`,

@@ -19,17 +19,10 @@ export const ASSET_KEYS = {
   TITLE: "TITLE",
   CLICK_TO_START: "CLICK_TO_START",
   CARDS: "CARDS",
+  TURN_NOTIFICATION: "turn-notification",
 } as const;
 
-/**
- * Card dimensions
- */
-// export const CARD_WIDTH = 73;
-// export const CARD_HEIGHT = 104;
 
-// export const CARD_WIDTH = 219;
-// export const CARD_HEIGHT = 312;
-//
 export const CARD_WIDTH = 50;
 export const CARD_HEIGHT = 70;
 
@@ -67,4 +60,6 @@ export const GAME_CONSTANTS = {
   INITIAL_HAND_SIZE: 14,
   MIN_MELD_SIZE: 3,
   OPENING_REQUIREMENT: 51,
+  TURN_VIBRATE_PATTERN: [60, 80, 60],
+  TURN_SOUND_VOLUME: 0.6,
 } as const;
