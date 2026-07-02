@@ -792,7 +792,12 @@ export class GameServer {
             "LEAVE_ROOM: socketToPlayer mapping was stale; repaired from socket.data.playerId",
           );
         }
-      }
+    }
+
+    if (!playerId) {
+      socket.emit(SocketEvent.ERROR, createError(ErrorCode.PLAYER_NOT_FOUND));
+      return;
+    }
 
     const result = this.roomManager.leaveRoom(playerId);
 
