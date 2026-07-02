@@ -2,6 +2,7 @@
 import * as Phaser from "phaser";
 import { DEPTHS } from "../common";
 import { LayoutMetrics } from "../../lib/layout-manager";
+import { FONT_FAMILIES } from "../../lib/fonts";
 
 // =============================================================================
 // CONSTANTS
@@ -154,7 +155,7 @@ export class PlayerIconManager {
     const nameText = this.scene.add
       .text(0, 0, this.truncateName(player.name), {
         fontSize: PLAYER_ICON_CONFIG.NAME_FONT_SIZE,
-        fontFamily: "Arial",
+        fontFamily: FONT_FAMILIES.heading,
         color: "#ffffff",
         fontStyle: "bold",
       })
@@ -200,7 +201,7 @@ export class PlayerIconManager {
     const nameText = this.scene.add
       .text(0, 0, this.truncateName(player.name), {
         fontSize: PLAYER_ICON_CONFIG.NAME_FONT_SIZE,
-        fontFamily: "Arial",
+        fontFamily: FONT_FAMILIES.heading,
         color: "#ffffff",
         fontStyle: "bold",
       })
@@ -210,7 +211,7 @@ export class PlayerIconManager {
     const cardCount = this.scene.add
       .text(-50, 0, `${player.handSize}`, {
         fontSize: PLAYER_ICON_CONFIG.COUNT_FONT_SIZE,
-        fontFamily: "Arial",
+        fontFamily: FONT_FAMILIES.data,
         color: "#ffffff",
         backgroundColor: "#333333",
         padding: { x: 4, y: 2 },

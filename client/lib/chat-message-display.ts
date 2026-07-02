@@ -1,6 +1,7 @@
 //This class shows up to 3 incoming messages in the top-left. New messages slide in at the top and push older ones down. After 4 seconds a message fades out and is destroyed. If a 4th message arrives while 3 are visible, the oldest is removed immediately.
 import Phaser from "phaser";
 import { DEPTHS } from "../scenes/common";
+import { FONT_FAMILIES } from "./fonts";
 
 interface ActiveMessage {
   container: Phaser.GameObjects.Container;
@@ -29,12 +30,13 @@ export class ChatMessageDisplay {
     }
 
     const bg = this.scene.add
-      .rectangle(0, 0, 400, 50, 0x000000, 0.9)
+      .rectangle(0, 0, 400, 50, 0x000000, 1)
       .setOrigin(0, 0);
 
     const nameText = this.scene.add
       .text(10, 5, `${playerName}:`, {
         fontSize: "18px",
+        fontFamily: FONT_FAMILIES.heading,
         color: isMe ? "#4caf50" : "#ffffff",
         fontStyle: "bold",
       })
@@ -43,6 +45,7 @@ export class ChatMessageDisplay {
     const msgText = this.scene.add
       .text(90, 17, text, {
         fontSize: "20px",
+        fontFamily: FONT_FAMILIES.data,
         color: "#ffffff",
       })
       .setOrigin(0, 0);

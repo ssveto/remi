@@ -7,6 +7,7 @@ import { LayoutManager, LayoutMetrics } from "../lib/layout-manager";
 import { GAME_CONFIG } from "@shared/index";
 import { ChatWheel } from "../lib/chat-wheel";
 import { ChatMessageDisplay } from "../lib/chat-message-display";
+import { FONT_FAMILIES } from "../lib/fonts";
 
 // ============================================================================
 // CONFIGURATION - Edit these to customize appearance and layout
@@ -21,14 +22,18 @@ const CONFIG = {
 
   // Typography
   fonts: {
-    title: { size: "48px", family: "Arial", style: "bold" },
-    heading: { size: "32px", family: "Arial", style: "normal" },
-    label: { size: "24px", family: "Arial", style: "normal" },
-    body: { size: "20px", family: "Arial", style: "normal" },
-    button: { size: "28px", family: "Arial", style: "normal" },
-    smallButton: { size: "20px", family: "Arial", style: "normal" },
-    roomCode: { size: "48px", family: "Arial", style: "bold" },
-    playerName: { size: "28px", family: "Arial", style: "normal" },
+    title: { size: "48px", family: FONT_FAMILIES.heading, style: "bold" },
+    heading: { size: "32px", family: FONT_FAMILIES.heading, style: "normal" },
+    label: { size: "24px", family: FONT_FAMILIES.data, style: "normal" },
+    body: { size: "20px", family: FONT_FAMILIES.data, style: "normal" },
+    button: { size: "28px", family: FONT_FAMILIES.heading, style: "normal" },
+    smallButton: { size: "20px", family: FONT_FAMILIES.data, style: "normal" },
+    roomCode: { size: "48px", family: FONT_FAMILIES.heading, style: "bold" },
+    playerName: {
+      size: "28px",
+      family: FONT_FAMILIES.heading,
+      style: "normal",
+    },
   },
 
   // Colors
@@ -288,7 +293,7 @@ export class LobbyScene extends Phaser.Scene {
     this.backButton = this.createButton(
       safeZone.left + smallBtn.width,
       safeZone.top + smallBtn.height * 2,
-      "← Back",
+      "← Nazad",
       CONFIG.colors.buttons.back,
       "small",
     );
@@ -1340,7 +1345,7 @@ export class LobbyScene extends Phaser.Scene {
     const arrow = this.add
       .text(0, 0, text, {
         fontSize: `${Math.round(24 * this.metrics.uiScale)}px`,
-        fontFamily: "Arial",
+        fontFamily: FONT_FAMILIES.heading,
         color: "#ffffff",
       })
       .setOrigin(0.5);

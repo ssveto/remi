@@ -24,10 +24,29 @@ export class PreloadScene extends Phaser.Scene {
   public create(): void {
     const texture = this.textures.get(ASSET_KEYS.CARDS);
     texture.setFilter(Phaser.Textures.FilterMode.NEAREST);
-    const onLoaded = (window as any).onGameAssetsLoaded;
-    if (typeof onLoaded === "function") {
-      onLoaded();
-    }
-    this.scene.start(SCENE_KEYS.MENU);
+
+    // Wait for web fonts so the first Phaser text render uses the correct font.
+    // document.fonts.load() requires the @font-face rules from index.html to be
+    // in the document CSS, which they are by the time this runs.
+    const fontLoads = [
+      document.fonts.load('400 16px "Outfit"'),
+      document.fonts.load('600 16px "Outfit"'),
+      document.fonts.load('700 16px "Outfit"'),
+      document.fonts.load('400 16px "DM Sans"'),
+      document.fonts.load('500 16px "DM Sans"'),
+      document.fonts.load('700 16px "DM Sans"'),
+    ];
+
+    Promise.all(fontLoads)
+      .catch(() => {
+        // Fonts failed to load — fall back to Arial. Game still runs.
+      })
+      .finally(() => {
+        const onLoaded = (window as any).onGameAssetsLoaded;
+        if (typeof onLoaded === "function") {
+          onLoaded();
+        }
+        this.scene.start(SCENE_KEYS.MENU);
+      });
   }
 }

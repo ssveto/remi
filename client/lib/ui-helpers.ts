@@ -1,6 +1,7 @@
 // client/lib/ui-helpers.ts
 import * as Phaser from "phaser";
 import { COLORS } from "../scenes/common";
+import { FONT_FAMILIES } from "./fonts";
 
 /**
  * Helper functions for creating common UI elements
@@ -32,7 +33,7 @@ export class UIHelpers {
     const label = scene.add
       .text(0, 0, text, {
         fontSize: `${Math.floor(height * 0.4)}px`,
-        fontFamily: "Arial",
+        fontFamily: FONT_FAMILIES.heading,
         color: "#ffffff",
       })
       .setOrigin(0.5);
@@ -115,7 +116,7 @@ export class UIHelpers {
     const text = scene.add
       .text(scene.scale.width / 2, scene.scale.height - 50, message, {
         fontSize: "24px",
-        fontFamily: "Arial",
+        fontFamily: FONT_FAMILIES.data,
         color: "#ffffff",
         backgroundColor: `#${color.toString(16).padStart(6, "0")}`,
         padding: { x: 20, y: 10 },
@@ -174,7 +175,7 @@ export class UIHelpers {
     const titleText = scene.add
       .text(width / 2, height / 2 - modalHeight / 3, title, {
         fontSize: "36px",
-        fontFamily: "Arial",
+        fontFamily: FONT_FAMILIES.heading,
         color: "#ffffff",
         fontStyle: "bold",
       })
@@ -184,7 +185,7 @@ export class UIHelpers {
     const messageText = scene.add
       .text(width / 2, height / 2, message, {
         fontSize: "24px",
-        fontFamily: "Arial",
+        fontFamily: FONT_FAMILIES.data,
         color: "#cccccc",
         align: "center",
         wordWrap: { width: modalWidth - 40 },
@@ -318,7 +319,7 @@ export class UIHelpers {
     const nameText = scene.add
       .text(-width / 2 + 10, -height / 2 + 15, playerName, {
         fontSize: "24px",
-        fontFamily: "Arial",
+        fontFamily: FONT_FAMILIES.heading,
         color: isActive ? "#4CAF50" : "#ffffff",
         fontStyle: "bold",
       })
@@ -328,7 +329,7 @@ export class UIHelpers {
     const cardText = scene.add
       .text(-width / 2 + 10, 0, `🃏 ${cardCount} cards`, {
         fontSize: "18px",
-        fontFamily: "Arial",
+        fontFamily: FONT_FAMILIES.data,
         color: "#cccccc",
       })
       .setOrigin(0);
@@ -337,7 +338,7 @@ export class UIHelpers {
     const scoreText = scene.add
       .text(-width / 2 + 10, height / 2 - 15, `Score: ${score}`, {
         fontSize: "18px",
-        fontFamily: "Arial",
+        fontFamily: FONT_FAMILIES.data,
         color: score >= 0 ? "#4CAF50" : "#F44336",
       })
       .setOrigin(0, 1);

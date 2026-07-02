@@ -3,6 +3,7 @@ import * as Phaser from "phaser";
 import { SCENE_KEYS } from "./common";
 import { NetworkManager } from "../lib/network-manager";
 import { LayoutManager, LayoutMetrics } from "../lib/layout-manager";
+import { FONT_FAMILIES } from "../lib/fonts";
 
 /**
  * Main menu scene - Choose between single player and multiplayer
@@ -51,7 +52,7 @@ export class MenuScene extends Phaser.Scene {
         "REMI",
         {
           fontSize: `52px`,
-          fontFamily: "Arial",
+          fontFamily: FONT_FAMILIES.heading,
           color: "#ffffff",
           fontStyle: "bold",
         },
@@ -65,7 +66,7 @@ export class MenuScene extends Phaser.Scene {
         "Card Game",
         {
           fontSize: `22px`,
-          fontFamily: "Arial",
+          fontFamily: FONT_FAMILIES.heading,
           color: "#cccccc",
         },
       )
@@ -75,7 +76,7 @@ export class MenuScene extends Phaser.Scene {
     this.singlePlayerBtn = this.createButton(
       m.safeZone.centerX,
       m.safeZone.centerY * 0.4,
-      "🎮 Single Player",
+      "🎮 Solo",
       "#4CAF50",
     );
 
@@ -89,7 +90,7 @@ export class MenuScene extends Phaser.Scene {
     this.multiplayerBtn = this.createButton(
       m.safeZone.centerX,
       m.safeZone.centerY * 0.55,
-      "🌐 Multiplayer",
+      "🌐 Online",
       "#2196F3",
     );
 
@@ -101,7 +102,7 @@ export class MenuScene extends Phaser.Scene {
     this.settingsBtn = this.createButton(
       m.safeZone.centerX,
       m.safeZone.centerY * 0.7,
-      "⚙️ Settings",
+      "⚙️ Opcije",
       "#757575",
     ); // Removed manual scale arg to use dynamic scaling
 
@@ -112,7 +113,7 @@ export class MenuScene extends Phaser.Scene {
     this.versionText = this.add
       .text(m.safeZone.right, m.safeZone.bottom - 40, "by Sveto", {
         fontSize: `12px`,
-        fontFamily: "Arial",
+        fontFamily: FONT_FAMILIES.data,
         color: "#666666",
       })
       .setOrigin(1, 1);
@@ -213,7 +214,7 @@ export class MenuScene extends Phaser.Scene {
     const label = this.add
       .text(0, 0, text, {
         fontSize: `32px`,
-        fontFamily: "Arial",
+        fontFamily: FONT_FAMILIES.heading,
         color: "#ffffff",
       })
       .setOrigin(0.5);
@@ -278,7 +279,7 @@ export class MenuScene extends Phaser.Scene {
         "Connecting to server...",
         {
           fontSize: `24px`,
-          fontFamily: "Arial",
+          fontFamily: FONT_FAMILIES.data,
           color: "#ffffff",
         },
       )
@@ -323,7 +324,7 @@ export class MenuScene extends Phaser.Scene {
         "Settings coming soon!",
         {
           fontSize: `32px`,
-          fontFamily: "Arial",
+          fontFamily: FONT_FAMILIES.data,
           color: "#ffffff",
           backgroundColor: "#000000",
           padding: { x: 20, y: 10 },

@@ -2,6 +2,7 @@
 import Phaser from "phaser";
 import { NetworkManager } from "./network-manager";
 import { DEPTHS } from "../scenes/common";
+import { FONT_FAMILIES } from "./fonts";
 
 const WHEEL_OPTIONS = [
   "Kornjaca",
@@ -66,11 +67,12 @@ export class ChatWheel {
       const oy = Math.sin(angle) * RADIUS;
 
       const bg = scene.add
-        .circle(ox, oy, OPTION_RADIUS, 0x000000, 0.9)
+        .circle(ox, oy, OPTION_RADIUS, 0x000000, 1)
         .setVisible(false);
       const text = scene.add
         .text(ox, oy, label, {
           fontSize: "20px",
+          fontFamily: FONT_FAMILIES.data,
           color: "#ffffff",
           align: "center",
         })
@@ -131,7 +133,7 @@ export class ChatWheel {
           opt.text.setVisible(false);
         },
       });
-      opt.bg.setFillStyle(0x000000, 0.7);
+      opt.bg.setFillStyle(0x000000, 1);
     });
   }
 
@@ -167,9 +169,9 @@ export class ChatWheel {
       const dist = Math.sqrt(dx * dx + dy * dy);
       // Highlight hovered option in green
       if (dist < OPTION_RADIUS) {
-        opt.bg.setFillStyle(0x4caf50, 0.9);
+        opt.bg.setFillStyle(0x4caf50, 1);
       } else {
-        opt.bg.setFillStyle(0x000000, 0.7);
+        opt.bg.setFillStyle(0x000000, 1);
       }
     });
   }

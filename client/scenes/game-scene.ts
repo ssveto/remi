@@ -13,6 +13,7 @@ import { AIDifficulty } from "../lib/ai-player";
 import { ChatWheel } from "../lib/chat-wheel";
 import { ChatMessageDisplay } from "../lib/chat-message-display";
 import { CardData, GamePhase } from "../../shared/types/socket-events";
+import { FONT_FAMILIES } from "../lib/fonts";
 // Import managers
 import {
   HandManager,
@@ -612,7 +613,7 @@ export class GameScene extends Phaser.Scene {
     this.phaseText = this.add
       .text(safeZone.centerX, safeZone.centerY - safeZone.height * 0.17, "", {
         fontSize: this.currentMetrics.fontSize.small,
-        fontFamily: "Arial",
+        fontFamily: FONT_FAMILIES.data,
         color: "#ffffff",
       })
       .setOrigin(0.5)
@@ -621,7 +622,7 @@ export class GameScene extends Phaser.Scene {
     this.turnIndicator = this.add
       .text(safeZone.centerX, safeZone.centerY - safeZone.height * 0.21, "", {
         fontSize: this.currentMetrics.fontSize.small,
-        fontFamily: "Arial",
+        fontFamily: FONT_FAMILIES.data,
         color: "#4CAF50",
         fontStyle: "bold",
       })
@@ -631,7 +632,7 @@ export class GameScene extends Phaser.Scene {
     this.meldScoreText = this.add
       .text(safeZone.left, safeZone.top + safeZone.height * 0.04, "0", {
         fontSize: this.currentMetrics.fontSize.normal,
-        fontFamily: "Arial",
+        fontFamily: FONT_FAMILIES.data,
         color: "#ffffff",
         fontStyle: "bold",
       })
@@ -667,7 +668,7 @@ export class GameScene extends Phaser.Scene {
     const text = this.add
       .text(0, 0, "📋 Lay Melds", {
         fontSize: this.currentMetrics.fontSize.normal,
-        fontFamily: "Arial",
+        fontFamily: FONT_FAMILIES.heading,
         color: "#ffffff",
         fontStyle: "bold",
       })
@@ -704,7 +705,7 @@ export class GameScene extends Phaser.Scene {
     this.roundTitleText = this.add
       .text(0, 0, `Runda ${this.currentRound}/${this.numRounds}`, {
         fontSize: this.currentMetrics.fontSize.small,
-        fontFamily: "Arial",
+        fontFamily: FONT_FAMILIES.data,
         color: "#FFC107",
         fontStyle: "bold",
       })
@@ -713,7 +714,7 @@ export class GameScene extends Phaser.Scene {
     this.standingsTitleText = this.add
       .text(0, 35, "Rezultat ▼", {
         fontSize: this.currentMetrics.fontSize.small,
-        fontFamily: "Arial",
+        fontFamily: FONT_FAMILIES.data,
         color: "#4CAF50",
         fontStyle: "bold",
       })
@@ -787,7 +788,7 @@ export class GameScene extends Phaser.Scene {
           `${crown}${medal} ${player.name}: ${player.totalScore} pts`,
           {
             fontSize: m.fontSize.small,
-            fontFamily: "Arial",
+            fontFamily: FONT_FAMILIES.data,
             color: player.isMe
               ? "#4CAF50"
               : player.isCurrentPlayer
@@ -1149,7 +1150,7 @@ export class GameScene extends Phaser.Scene {
     const text = this.add
       .text(width / 2, height / 2, message, {
         fontSize: "28px",
-        fontFamily: "Arial",
+        fontFamily: FONT_FAMILIES.data,
         color: "#ffffff",
         align: "center",
         wordWrap: { width: width * 0.8 },
@@ -1173,7 +1174,7 @@ export class GameScene extends Phaser.Scene {
     const msg = this.add
       .text(this.scale.width / 2, this.scale.height / 2 + 100, text, {
         fontSize: "24px",
-        fontFamily: "Arial",
+        fontFamily: FONT_FAMILIES.data,
         color: "#ffffff",
         backgroundColor: "#000000",
         padding: { x: 20, y: 10 },

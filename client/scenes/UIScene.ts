@@ -1,5 +1,6 @@
 import { LayoutManager } from "../lib/layout-manager";
 import Phaser from "phaser";
+import { FONT_FAMILIES } from "../lib/fonts";
 
 export class UIScene extends Phaser.Scene {
   private fullScreenText!: Phaser.GameObjects.Text;
@@ -21,13 +22,17 @@ export class UIScene extends Phaser.Scene {
     this.scale.on("resize", this.handleResize, this);
     this.scale.on("fullscreenchange", this.onFullscreenChange, this);
     this.boundResize = () => {
-      setTimeout(() => { this.handleResize(this.scale.gameSize); }, 150);
+      setTimeout(() => {
+        this.handleResize(this.scale.gameSize);
+      }, 150);
     };
     window.addEventListener("resize", this.boundResize);
 
     // Also catch orientationchange for older devices
     this.boundOrientationChange = () => {
-      setTimeout(() => { this.handleResize(this.scale.gameSize); }, 150);
+      setTimeout(() => {
+        this.handleResize(this.scale.gameSize);
+      }, 150);
     };
     window.addEventListener("orientationchange", this.boundOrientationChange);
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, this.shutdown, this);
@@ -87,11 +92,13 @@ export class UIScene extends Phaser.Scene {
     // 1. Future-proof iOS/iPadOS detection (Zero deprecated properties)
     const isIOS =
       /iPad|iPhone|iPod/.test(navigator.userAgent) ||
-      (navigator.userAgent.includes("Macintosh") && navigator.maxTouchPoints > 1);
+      (navigator.userAgent.includes("Macintosh") &&
+        navigator.maxTouchPoints > 1);
 
     // 2. Check for standalone mode
     const isLegacyIOSStandalone = (window.navigator as any).standalone === true;
-    const isModernIOSStandalone = window.matchMedia("(display-mode: standalone)").matches && isIOS;
+    const isModernIOSStandalone =
+      window.matchMedia("(display-mode: standalone)").matches && isIOS;
 
     // Exit early if iOS is running from the Home Screen
     if (isLegacyIOSStandalone || isModernIOSStandalone) {
@@ -99,8 +106,9 @@ export class UIScene extends Phaser.Scene {
     }
 
     this.fullScreenText = this.add
-      .text(0, 0, " [Full Screen] ", {
+      .text(0, 0, " [Cijeli Ekran] ", {
         fontSize: "30px",
+        fontFamily: FONT_FAMILIES.heading,
         color: "#ffffff",
         padding: { x: 10, y: 10 },
       })
@@ -131,6 +139,7 @@ export class UIScene extends Phaser.Scene {
     const text = this.add
       .text(width / 2, height / 2, "OKRENI UREDJAJ!", {
         fontSize: "32px",
+        fontFamily: FONT_FAMILIES.heading,
         color: "#ffffff",
         align: "center",
       })
@@ -167,14 +176,15 @@ export class UIScene extends Phaser.Scene {
     }
   }
 
-
-
   shutdown(): void {
     // Remove all listeners
     this.scale.off("resize", this.handleResize, this);
     this.scale.off("fullscreenchange", this.onFullscreenChange, this);
     window.removeEventListener("resize", this.boundResize);
-    window.removeEventListener("orientationchange", this.boundOrientationChange);
+    window.removeEventListener(
+      "orientationchange",
+      this.boundOrientationChange,
+    );
     // Destroy custom objects
     if (this.orientationOverlay) this.orientationOverlay.destroy();
   }

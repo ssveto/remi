@@ -2,6 +2,7 @@ import * as Phaser from "phaser";
 import { SCENE_KEYS } from "./common";
 import { LayoutManager, LayoutMetrics } from "../lib/layout-manager";
 import { GAME_CONFIG } from "@shared/index";
+import { FONT_FAMILIES } from "../lib/fonts";
 
 /**
  * Single Player Setup Scene - Configure AI players and game rounds
@@ -262,7 +263,7 @@ export class SinglePlayerSetupScene extends Phaser.Scene {
 
   private createTitle(): void {
     this.titleText = this.add.text(0, 0, "Single Player Setup", {
-      fontFamily: "Arial",
+      fontFamily: FONT_FAMILIES.heading,
       color: this.CONFIG.colors.text,
       fontStyle: "bold",
     });
@@ -272,14 +273,14 @@ export class SinglePlayerSetupScene extends Phaser.Scene {
   private createAISelection(): void {
     this.aiLabel = this.add
       .text(0, 0, "BROJ BOTOVA:", {
-        fontFamily: "Arial",
+        fontFamily: FONT_FAMILIES.data,
         color: this.CONFIG.colors.text,
       })
       .setOrigin(0.5);
 
     this.aiText = this.add
       .text(0, 0, `${this.selectedAICount}`, {
-        fontFamily: "Arial",
+        fontFamily: FONT_FAMILIES.data,
         color: this.CONFIG.colors.accent,
         fontStyle: "bold",
       })
@@ -300,13 +301,13 @@ export class SinglePlayerSetupScene extends Phaser.Scene {
 
   private createRoundsSelection(): void {
     this.roundsLabel = this.add.text(0, 0, "BROJ RUNDI:", {
-      fontFamily: "Arial",
+      fontFamily: FONT_FAMILIES.data,
       color: this.CONFIG.colors.text,
     });
     this.roundsLabel.setOrigin(0.5);
 
     this.roundsText = this.add.text(0, 0, `${this.selectedRounds}`, {
-      fontFamily: "Arial",
+      fontFamily: FONT_FAMILIES.data,
       color: this.CONFIG.colors.accent,
       fontStyle: "bold",
     });
@@ -335,7 +336,7 @@ export class SinglePlayerSetupScene extends Phaser.Scene {
 
     const bg = this.add.circle(0, 0, radius, disabled ? 0x333333 : 0x666666);
     const arrow = this.add
-      .text(0, 0, text, { color: disabled ? "#555555" : "#ffffff" })
+      .text(0, 0, text, { fontFamily: FONT_FAMILIES.heading, color: disabled ? "#555555" : "#ffffff" })
       .setOrigin(0.5);
     container.add([bg, arrow]);
 
@@ -386,7 +387,7 @@ export class SinglePlayerSetupScene extends Phaser.Scene {
     const textObj = this.add
       .text(0, 0, label, {
         color: this.CONFIG.colors.text,
-        fontFamily: "Arial",
+        fontFamily: FONT_FAMILIES.heading,
       })
       .setOrigin(0.5);
     container.add([bg, textObj]);
@@ -434,6 +435,7 @@ export class SinglePlayerSetupScene extends Phaser.Scene {
     const metrics = this.layoutManager.getMetrics();
     const loadingText = this.add.text(0, 0, "Starting game...", {
       fontSize: `${metrics.fontSize.normal}px`,
+      fontFamily: FONT_FAMILIES.data,
       color: this.CONFIG.colors.text,
     });
     const x = metrics.safeZone.centerX;
