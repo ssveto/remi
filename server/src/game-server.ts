@@ -780,11 +780,19 @@ export class GameServer {
   }
 
   private handleLeaveRoom(socket: Socket): void {
-    const playerId = this.socketToPlayer.get(socket.id) || socket.id;
-    const roomId = this.roomManager.getRoomIdForPlayer(playerId);
-    if (!roomId) return;
+    let playerId = this.socketToPlayer.get(socket.id);
 
-    if (!playerId) return;
+    if (!playerId) {
+        const dataPlayerId = socket.data?.playerId;
+        if (dataPlayerId) {
+          playerId = dataPlayerId;
+          this.setSocketMapping(socket.id, dataPlayerId);
+          logger.warn(
+            { socketId: socket.id, playerId },
+            "LEAVE_ROOM: socketToPlayer mapping was stale; repaired from socket.data.playerId",
+          );
+        }
+      }
 
     const result = this.roomManager.leaveRoom(playerId);
 
