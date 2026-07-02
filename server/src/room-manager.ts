@@ -278,11 +278,6 @@ export class RoomManager {
     // Mark as disconnected
     player.isConnected = false;
     room.setPlayerDisconnected(playerId);
-    if (room.hasStarted && room.getHumanConnectedPlayerCount() === 0) {
-        logger.info({ roomId }, "Last human disconnected; deleting room");
-        this.deleteRoom(roomId);
-        return;
-    }
     logger.info(
       {
         roomId,
