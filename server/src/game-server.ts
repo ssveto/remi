@@ -575,6 +575,12 @@ export class GameServer {
 
     // Mark player as disconnected (grace period starts)
     this.roomManager.disconnectPlayer(playerId);
+    // If room was deleted by disconnectPlayer, skip remaining cleanup
+    if (!this.roomManager.getRoom(roomId)) {
+        this.clearSocketMapping(socket.id, playerId);
+        this.broadcastPublicRooms();
+        return;
+    }
     gameState?.setPlayerConnected(playerId, false);
 
     if (room) {

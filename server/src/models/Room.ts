@@ -276,9 +276,9 @@ export class Room {
 
 
   shouldDelete(inactiveTimeoutMs = ENV.INACTIVE_ROOM_TIMEOUT): boolean {
-    if (this.hasStarted) return false;
-    if (this.getHumanConnectedPlayerCount() === 0) return true;
-    return (Date.now() - this.lastActivityAt) > inactiveTimeoutMs;
+      if (this.getHumanConnectedPlayerCount() === 0) return true;
+      if (this.hasStarted) return false;
+      return (Date.now() - this.lastActivityAt) > inactiveTimeoutMs;
   }
 
   /**
