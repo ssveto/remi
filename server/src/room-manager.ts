@@ -16,7 +16,7 @@ export class RoomManager {
   private playerToRoom: Map<string, string> = new Map(); // playerId -> roomId
   private cleanupInterval: NodeJS.Timeout | null = null;
   private disconnectTimeouts: Map<string, NodeJS.Timeout> = new Map();
-  private readonly RECONNECTION_TIMEOUT_MS = 5 * 60 * 1000; // 5
+  private readonly RECONNECTION_TIMEOUT_MS = ENV.INACTIVE_ROOM_TIMEOUT;
   private onPlayerPermanentlyRemoved?: (
     playerId: string,
     roomId: string,
@@ -215,56 +215,55 @@ export class RoomManager {
   /**
    * Remove a player from their room
    */
-  leaveRoom(playerId: string): {
-    success: boolean;
-    roomId?: string;
-    wasHost?: boolean;
-  } {
-    const roomId = this.playerToRoom.get(playerId);
+   leaveRoom(playerId: string): { success: boolean; roomId?: string; wasHost?: boolean } {
+     const roomId = this.playerToRoom.get(playerId);
+     if (!roomId) return { success: false };
 
-    if (!roomId) {
-      return { success: false };
-    }
+     const room = this.rooms.get(roomId);
+     if (!room) {
+       this.playerToRoom.delete(playerId);
+       return { success: false };
+     }
 
-    const room = this.rooms.get(roomId);
-    if (!room) {
-      this.playerToRoom.delete(playerId);
-      return { success: false };
-    }
+     const wasHost = room.isHost(playerId);
 
-    const wasHost = room.isHost(playerId);
+     // 1. Clear connection/reconnect timeouts immediately
+     const existingTimeout = this.disconnectTimeouts.get(playerId);
+     if (existingTimeout) {
+       clearTimeout(existingTimeout);
+       this.disconnectTimeouts.delete(playerId);
+     }
 
-    const existingTimeout = this.disconnectTimeouts.get(playerId);
-    if (existingTimeout) {
-      clearTimeout(existingTimeout);
-      this.disconnectTimeouts.delete(playerId);
-    }
+     // 2. Handle mid-game AI/Slot preservation BEFORE room clean-up checks
+     if (room.hasStarted) {
+       room.setPlayerLeftVoluntarily(playerId);
+     }
 
-    if (room.hasStarted) {
-      room.setPlayerLeftVoluntarily(playerId);
-    } else {
-      room.removePlayer(playerId);
-    }
+     // 3. Drop the leaver. (For started rooms this only marks them disconnected;
+     //    the slot stays so AI can play it for the remaining humans.)
+     room.removePlayer(playerId);
+     this.playerToRoom.delete(playerId);
 
-    // Remove player from room
-    room.removePlayer(playerId);
-    this.playerToRoom.delete(playerId);
+     logger.info({ roomId, playerId, wasHost }, "Player left room");
 
-    logger.info({ roomId, playerId, wasHost }, "Player left room");
-    // Instantly clean up if the room meets deletion criteria (e.g., no connected players)
-    if (room.shouldDelete()) {
-      this.deleteRoom(roomId);
-      return { success: true, roomId, wasHost };
-    }
+     // 4. Check for Room Deletion (Now that the player is definitively disconnected/removed)
+     const activeHumansRemaining = room.players.filter(
+       (p) => !p.isBot && !p.leftVoluntarily
+     ).length;
+     if (activeHumansRemaining === 0) {
+       logger.info({ roomId }, "Last human left; deleting room");
+       this.deleteRoom(roomId);
+       return { success: true, roomId, wasHost };
+     }
 
-    // If host left, transfer host to another player
-    if (wasHost && !room.isEmpty()) {
-      room.transferHost();
-      logger.info({ roomId, newHostId: room.hostId }, "Host transferred");
-    }
+     // 5. Host transfer if needed (Guaranteed to not re-pick the leaver if room.transferHost handles it right)
+     if (wasHost && !room.isEmpty()) {
+       room.transferHost();
+       logger.info({ roomId, newHostId: room.hostId }, "Host transferred");
+     }
 
-    return { success: true, roomId, wasHost };
-  }
+     return { success: true, roomId, wasHost };
+   }
 
   disconnectPlayer(playerId: string): void {
     const roomId = this.playerToRoom.get(playerId);

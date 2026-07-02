@@ -105,6 +105,7 @@ export class Room {
       player.isConnected = true;
       this.disconnectedPlayers.delete(playerId);
       this.disconnectedAt.delete(playerId);
+      this.updateActivity();
     }
   }
 
@@ -198,7 +199,7 @@ export class Room {
     }
 
     // Find first connected player
-    const newHost = this.players.find((p) => p.isConnected);
+    const newHost = this.players.find((p) => p.isConnected && !p.isBot);
     if (!newHost) {
       return false;
     }
@@ -274,24 +275,16 @@ export class Room {
   }
 
 
-  shouldDelete(inactiveTimeoutMs: number = ENV.INACTIVE_ROOM_TIMEOUT): boolean {
-
-    if (this.hasStarted) {
-      return false;
-    }
-
-    if (this.getHumanConnectedPlayerCount() === 0) {
-      return true;
-    }
-
-    const inactiveDuration = Date.now() - this.lastActivityAt;
-    return inactiveDuration > inactiveTimeoutMs;
+  shouldDelete(inactiveTimeoutMs = ENV.INACTIVE_ROOM_TIMEOUT): boolean {
+    if (this.hasStarted) return false;
+    if (this.getHumanConnectedPlayerCount() === 0) return true;
+    return (Date.now() - this.lastActivityAt) > inactiveTimeoutMs;
   }
 
   /**
    * Update last activity timestamp
    */
-  private updateActivity(): void {
+  public updateActivity(): void {
     this.lastActivityAt = Date.now();
   }
 

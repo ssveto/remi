@@ -778,32 +778,43 @@ export class GameServer {
     if (!playerId) return;
 
     const result = this.roomManager.leaveRoom(playerId);
-    if (!result.success || !result.roomId) return;
 
-    // Leave socket room
-    socket.leave(result.roomId);
-    this.clearSocketMapping(socket.id, playerId);
+    // Guard against undefined room IDs safely (leaveRoom may return success:false
+    // with no roomId if the player wasn't tracked).
+    if (result.roomId) {
+      socket.leave(result.roomId);
+    }
+
+    this.clearSocketMapping(socket.id, playerId); // both args required
+
+    // Room may have been wiped instantly (last human left).
+    const room = result.roomId ? this.roomManager.getRoom(result.roomId) : undefined;
+    if (!room) {
+      this.broadcastPublicRooms();
+      return;
+    }
 
     logger.info(
-      { roomId: result.roomId, playerId },
+      { roomId: room.id, playerId },
       "Player permanently left the room",
     );
 
-    // Notify others
-    this.emitToRoom(result.roomId, SocketEvent.PLAYER_LEFT, { playerId });
-
+    // Notify remaining players and drop the leaver's session.
+    this.emitToRoom(room.id, SocketEvent.PLAYER_LEFT, { playerId });
     this.sessions.delete(playerId);
-    // Send updated room state
-    const room = this.roomManager.getRoom(result.roomId);
-    if (room?.hasStarted) {
 
-      this.gameStates.get(result.roomId)?.setPlayerConnected(playerId, false);
-      this.checkAndRunAITurn(result.roomId);
+    // Active game: mark the seat disconnected so AI can take it
+    // (RoomManager already flagged leftVoluntarily for started rooms).
+    if (room.hasStarted) {
+      const gameState = this.gameStates.get(room.id);
+      if (gameState) {
+        gameState.setPlayerConnected(playerId, false);
+        this.checkAndRunAITurn(room.id);
+      }
     }
-    if (room) {
-      this.emitToRoom(result.roomId, SocketEvent.ROOM_UPDATED, room.toJSON());
-      this.broadcastPublicRooms();
-    }
+
+    this.broadcastRoomUpdate(room.id);
+    this.broadcastPublicRooms();
   }
 
   private handleStartGame(socket: Socket, payload: { totalRounds?: number } = {}): void {
@@ -1487,6 +1498,8 @@ export class GameServer {
       }
 
     const gameState = this.gameStates.get(roomId);
+    this.roomManager.getRoom(roomId)?.updateActivity();
+
 
     if (!gameState) {
       socket.emit(SocketEvent.ERROR, createError(ErrorCode.GAME_NOT_STARTED));
