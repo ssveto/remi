@@ -780,7 +780,10 @@ export class GameServer {
   }
 
   private handleLeaveRoom(socket: Socket): void {
-    const playerId = this.socketToPlayer.get(socket.id);
+    const playerId = this.socketToPlayer.get(socket.id) || socket.id;
+    const roomId = this.roomManager.getRoomIdForPlayer(playerId);
+    if (!roomId) return;
+
     if (!playerId) return;
 
     const result = this.roomManager.leaveRoom(playerId);
