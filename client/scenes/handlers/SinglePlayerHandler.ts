@@ -1,4 +1,3 @@
-
 // client/scenes/handlers/
 // .ts
 import * as Phaser from "phaser";
@@ -235,12 +234,12 @@ export class SinglePlayerHandler {
     this.undo.saveSnapshot(this.logic);
     this.undoEnabled = true;
     const result = this.logic.drawFromDiscard(0);
-      if (result) {
-        const hand = this.logic.getPlayerHand(0);
-        this.discardCardDrawn = hand[hand.length - 1]; // last card = just drawn
-        this.undo.setDiscardCard(this.discardCardDrawn);
-        this.undo.setDrewFromDiscard(true);
-      }
+    if (result) {
+      const hand = this.logic.getPlayerHand(0);
+      this.discardCardDrawn = hand[hand.length - 1]; // last card = just drawn
+      this.undo.setDiscardCard(this.discardCardDrawn);
+      this.undo.setDrewFromDiscard(true);
+    }
 
     return result;
   }
@@ -307,6 +306,8 @@ export class SinglePlayerHandler {
     const success = this.logic.discardCard(0, card);
 
     if (success) {
+      cardGO.disableInteractive();
+
       // Remove from hand arrays (but don't destroy yet - we'll animate first)
       this.gameScene.handManager.removeCard(card);
 
@@ -390,53 +391,53 @@ export class SinglePlayerHandler {
   /**
    * Execute undo (if available)
    */
-   private executeUndo(): void {
-     const snap = this.undo.getSnapshot();
-     if (!this.logic || !snap) return;
+  private executeUndo(): void {
+    const snap = this.undo.getSnapshot();
+    if (!this.logic || !snap) return;
 
-     const initialMeldsCount = snap.melds.length;
-     this.gameScene.meldManager.clearMeldsAfterIndex(0, initialMeldsCount);
+    const initialMeldsCount = snap.melds.length;
+    this.gameScene.meldManager.clearMeldsAfterIndex(0, initialMeldsCount);
 
-     this.logic.restoreTurnState(snap);
+    this.logic.restoreTurnState(snap);
 
-     this.updateDiscardPileVisual();
-     const restoredHand = this.logic.getPlayerHand(0);
-     this.gameScene.handManager.setHand(restoredHand);
+    this.updateDiscardPileVisual();
+    const restoredHand = this.logic.getPlayerHand(0);
+    this.gameScene.handManager.setHand(restoredHand);
 
-     this.gameScene.time.delayedCall(300, () => {
-       const success = this.logic?.drawCard(0);
-       if (success) {
-         this.gameScene.showMessage("Drew from deck instead");
-         this.discardCardDrawn = null;
-         this.undo.clear();
-       }
-     });
-   }
+    this.gameScene.time.delayedCall(300, () => {
+      const success = this.logic?.drawCard(0);
+      if (success) {
+        this.gameScene.showMessage("Drew from deck instead");
+        this.discardCardDrawn = null;
+        this.undo.clear();
+      }
+    });
+  }
 
-   private executeFinishingCardUndo(): void {
-     const snap = this.undo.getSnapshot();
-     if (!this.logic || !snap) return;
+  private executeFinishingCardUndo(): void {
+    const snap = this.undo.getSnapshot();
+    if (!this.logic || !snap) return;
 
-     const initialMeldsCount = snap.melds.length;
-     this.gameScene.meldManager.clearMeldsAfterIndex(0, initialMeldsCount);
+    const initialMeldsCount = snap.melds.length;
+    this.gameScene.meldManager.clearMeldsAfterIndex(0, initialMeldsCount);
 
-     const finishingCardToRestore = snap.finishingCard;
-     this.logic.restoreTurnState(snap);
+    const finishingCardToRestore = snap.finishingCard;
+    this.logic.restoreTurnState(snap);
 
-     const restoredHand = this.logic.getPlayerHand(0);
-     this.gameScene.handManager.setHand(restoredHand);
+    const restoredHand = this.logic.getPlayerHand(0);
+    this.gameScene.handManager.setHand(restoredHand);
 
-     if (finishingCardToRestore && this.gameScene.finishingCardSprite) {
-       this.gameScene.finishingCardSprite.setVisible(true);
-     }
+    if (finishingCardToRestore && this.gameScene.finishingCardSprite) {
+      this.gameScene.finishingCardSprite.setVisible(true);
+    }
 
-     this.gameScene.time.delayedCall(300, () => {
-       this.logic?.drawCard(0);
-       this.gameScene.showMessage("Drew from deck instead");
-       this.undo.clear();
-       this.undoEnabled = false;
-     });
-   }
+    this.gameScene.time.delayedCall(300, () => {
+      this.logic?.drawCard(0);
+      this.gameScene.showMessage("Drew from deck instead");
+      this.undo.clear();
+      this.undoEnabled = false;
+    });
+  }
 
   /**
    * Check if undo is available
@@ -988,7 +989,12 @@ export class SinglePlayerHandler {
     const numPlayers = this.logic.getState().numPlayers;
     for (let i = 0; i < numPlayers; i++) {
       const melds = this.logic.getPlayerMelds(i);
-      if (melds.some(meld => meld.some(c => c.id === this.discardCardDrawn!.id))) return true;
+      if (
+        melds.some((meld) =>
+          meld.some((c) => c.id === this.discardCardDrawn!.id),
+        )
+      )
+        return true;
     }
     return false;
   }

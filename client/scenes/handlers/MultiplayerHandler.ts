@@ -238,7 +238,6 @@ export class MultiplayerHandler {
       }
     }
 
-
     this.isActionPending = true;
     this.pendingActionVersion = (this.currentServerState?.version ?? 0) + 1;
 
@@ -272,8 +271,10 @@ export class MultiplayerHandler {
 
     this.tookFinishingCard = false;
     this.networkManager.drawFromDiscard();
-    this.gameScene.showMessage("Ako si pogrijesio, izbaci bilo koju kartu da ponovo vuces!", 7000);
-
+    this.gameScene.showMessage(
+      "Ako si pogrijesio, izbaci bilo koju kartu da ponovo vuces!",
+      7000,
+    );
   }
 
   handleFinishingCardClick(): void {
@@ -307,8 +308,10 @@ export class MultiplayerHandler {
     this.drewFromDiscardId = null;
     this.drawnCardUsedInMeld = false;
     this.networkManager.takeFinishingCard();
-    this.gameScene.showMessage("Ako si pogrijesio, izbaci bilo koju kartu da ponovo vuces!", 7000);
-
+    this.gameScene.showMessage(
+      "Ako si pogrijesio, izbaci bilo koju kartu da ponovo vuces!",
+      7000,
+    );
   }
 
   handleDiscard(card: Card, cardGO: CardGameObject): boolean {
@@ -388,7 +391,7 @@ export class MultiplayerHandler {
           () => {
             this.isDiscardInProgress = false;
             this.isActionPending = false;
-            this.pendingActionVersion = null
+            this.pendingActionVersion = null;
             this.clearActionTimeout();
             this.gameScene.showMessage("Odloži sve karte da završiš igru!");
           },
@@ -420,6 +423,7 @@ export class MultiplayerHandler {
     };
 
     // Optimistic update
+    cardGO.disableInteractive();
     this.gameScene.handManager.removeCard(card);
     this.gameScene.handManager.updateHandDisplay();
     this.gameScene.handManager.updateHandDropZones();
@@ -605,8 +609,8 @@ export class MultiplayerHandler {
     this.networkManager.skipMeld();
   }
 
-  leaveRoom(): void {
-    this.networkManager.leaveRoom();
+  async leaveRoom(): Promise<void> {
+    await this.networkManager.leaveRoom();
   }
 
   disconnect(): void {
@@ -657,20 +661,16 @@ export class MultiplayerHandler {
     const validMelds = validMeldGroups
       .map((meldGroup) =>
         meldGroup
-          .map(
-            (cd) =>
-              selectedCards.find(
-                (c) => ((c as any).serverId || c.id) === cd.id,
-              )!,
+          .map((cd) =>
+            selectedCards.find((c) => ((c as any).serverId || c.id) === cd.id)!,
           )
           .filter(Boolean),
       )
       .filter((meld) => meld.length >= 3);
 
     const invalidCards = invalidCardData
-      .map(
-        (cd) =>
-          selectedCards.find((c) => ((c as any).serverId || c.id) === cd.id)!,
+      .map((cd) =>
+        selectedCards.find((c) => ((c as any).serverId || c.id) === cd.id)!,
       )
       .filter(Boolean);
 
@@ -769,7 +769,7 @@ export class MultiplayerHandler {
         this.resetDrawTracking();
         this.specialDrawReset = true;
         this.isActionPending = false;
-        this.pendingActionVersion = null
+        this.pendingActionVersion = null;
         this.clearActionTimeout();
       },
     );
@@ -803,7 +803,6 @@ export class MultiplayerHandler {
         `Reconnecting... (attempt ${attemptNumber})`,
       );
     });
-
 
     this.networkManager.on("reconnected", () => {
       console.log("🔄 MultiplayerHandler: socket reconnected");
@@ -874,13 +873,13 @@ export class MultiplayerHandler {
     if (this.isActionPending && state.version !== undefined) {
       if (state.version >= this.pendingActionVersion!) {
         this.isActionPending = false;
-        this.pendingActionVersion = null
+        this.pendingActionVersion = null;
         this.clearActionTimeout();
       }
       // else: still waiting for our action's response — don't release
     } else {
       this.isActionPending = false;
-      this.pendingActionVersion = null
+      this.pendingActionVersion = null;
       this.clearActionTimeout();
     }
 
@@ -895,9 +894,8 @@ export class MultiplayerHandler {
     }
 
     if (state.totalRounds !== undefined) {
-          this.gameScene.setNumRounds(state.totalRounds);
+      this.gameScene.setNumRounds(state.totalRounds);
     }
-
 
     if (state.currentRound !== undefined) {
       this.currentRound = state.currentRound;
@@ -985,7 +983,6 @@ export class MultiplayerHandler {
       this.drewFromDiscardId = state.discardCardDrawnId || null;
     }
 
-
     // Track card count changes for other players
     if (previousState) {
       state.players.forEach((player, index) => {
@@ -1023,7 +1020,6 @@ export class MultiplayerHandler {
     if (data.totalRounds !== undefined) {
       this.gameScene.setNumRounds?.(data.totalRounds);
     }
-
 
     this.currentRound = data.round;
     this.gameScene.setCurrentRound?.(this.currentRound);
@@ -1277,7 +1273,7 @@ export class MultiplayerHandler {
   private handleError(error: any): void {
     console.error("❌ Network error:", error);
     this.isActionPending = false;
-    this.pendingActionVersion = null
+    this.pendingActionVersion = null;
     this.resyncPending = false;
     if (this.resyncTimeoutId) {
       clearTimeout(this.resyncTimeoutId);
@@ -1353,7 +1349,7 @@ export class MultiplayerHandler {
     this.actionTimeoutId = setTimeout(() => {
       if (this.isActionPending) {
         this.isActionPending = false;
-        this.pendingActionVersion = null
+        this.pendingActionVersion = null;
         this.resyncPending = true;
         this.gameScene.showMessage("Action timed out – please retry", 3000);
         this.networkManager.getGameState();
@@ -1376,6 +1372,7 @@ export class MultiplayerHandler {
     const origY = cardGO.getData("origY") as number;
 
     if (origX !== undefined && origY !== undefined) {
+      this.gameScene.tweens.killTweensOf(cardGO);
       this.gameScene.tweens.add({
         targets: cardGO,
         x: origX,

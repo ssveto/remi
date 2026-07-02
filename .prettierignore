@@ -1,0 +1,23 @@
+# Dependencies
+node_modules/
+
+# Build output (confirmed: client/dist, server/dist, shared/dist)
+dist/
+build/
+coverage/
+out/
+
+# Lock files — don't reformat
+package-lock.json
+yarn.lock
+*.lock
+
+# Generated / minified
+*.min.js
+*.min.css
+
+# Logs
+*.log
+
+# Git
+.git/

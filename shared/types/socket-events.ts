@@ -3,7 +3,6 @@
  * Socket.io event definitions and payload types.
  *
  * IMPORTANT: This file imports types from other files.
- * Do NOT redefine CardData, GamePhase, PlayerInfo, etc. here!
  */
 
 import type { CardData } from "./card-data.types";
@@ -112,6 +111,16 @@ export interface RejoinRoomRequest {
   playerId: string;
   playerName: string;
   sessionToken: string;
+}
+
+export interface LeaveRoomRequest {
+  roomId: string;
+}
+
+export interface LeaveRoomResponse {
+  success: boolean;
+  roomId?: string;
+  error?: string;
 }
 
 export interface RoundStartedData {

@@ -45,9 +45,13 @@ export const ENV = {
     10,
   ), // 5 min
   INACTIVE_ROOM_TIMEOUT: parseInt(
-    process.env.INACTIVE_ROOM_TIMEOUT || "1800000",
-    10,
-  ), // 30 min
+      process.env.INACTIVE_ROOM_TIMEOUT || "1800000",
+      10,
+    ), // 30 min — idle threshold for not-started rooms
+    RECONNECTION_GRACE_MS: parseInt(
+      process.env.RECONNECTION_GRACE_MS || "1800000",
+      10,
+    ), // 30 min — per-player reconnection grace before permanent removal
 
   LOG_FILE_PATH: resolveLogPath(process.env.LOG_FILE_PATH),
   LOG_ROTATE_SIZE: process.env.LOG_ROTATE_SIZE || "10m",

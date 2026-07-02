@@ -182,6 +182,14 @@ export class RemiGameStateAdapter {
     }
   }
 
+  forceMeldPhase(playerIndex: number): void {
+    const state = this.gameState as any;
+    if (state && state.phase !== "MELD") {
+      state.phase = "MELD";
+      logger.warn({ playerIndex }, "Adapter forced MELD phase");
+    }
+  }
+
   forceNextTurn(): void {
     const state = this.gameState as any;
     if (!state) return;

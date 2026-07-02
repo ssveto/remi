@@ -183,6 +183,10 @@ export class Room {
     return this.players.filter((p) => p.isConnected && !p.isBot).length;
   }
 
+  getActiveHumanCount(): number {
+      return this.players.filter((p) => !p.isBot && !p.leftVoluntarily).length;
+    }
+
   /**
    * Check if a player is the host
    */
@@ -276,9 +280,10 @@ export class Room {
 
 
   shouldDelete(inactiveTimeoutMs = ENV.INACTIVE_ROOM_TIMEOUT): boolean {
-      if (this.getHumanConnectedPlayerCount() === 0) return true;
-      if (this.hasStarted) return false;
-      return (Date.now() - this.lastActivityAt) > inactiveTimeoutMs;
+    if (this.getActiveHumanCount() === 0) return true;
+        if (this.hasStarted) return false;
+        return (Date.now() - this.lastActivityAt) > inactiveTimeoutMs;
+
   }
 
   /**

@@ -145,13 +145,11 @@ export class DragDropManager {
       this.discardDropZone.setSize(expandedW, expandedH);
       this.discardDropZone.setRectangleDropZone(expandedW, expandedH);
     }
-
   }
   createDiscardDropZone(config: DiscardZoneConfig): void {
     const width = config.width ?? CARD_WIDTH + DROP_ZONE_CONFIG.EXPANSION * 3;
     const height =
       config.height ?? CARD_HEIGHT + DROP_ZONE_CONFIG.EXPANSION * 2.5;
-
 
     // Create drop zone
     this.discardDropZone = this.scene.add
@@ -164,7 +162,6 @@ export class DragDropManager {
     if (this.discardDropZone) {
       this.discardDropZone.setPosition(x, y);
     }
-
   }
 
   /**
@@ -214,6 +211,7 @@ export class DragDropManager {
     const origY = cardGO.getData("origY") as number;
 
     if (animate) {
+      this.scene.tweens.killTweensOf(cardGO);
       this.scene.tweens.add({
         targets: cardGO,
         x: origX,
@@ -275,7 +273,6 @@ export class DragDropManager {
       this.discardDropZone.destroy();
       this.discardDropZone = null;
     }
-
   }
 
   resetForNewRound(): void {
@@ -300,6 +297,7 @@ export class DragDropManager {
   ): void {
     if (!this.isDragEnabled) return;
 
+    this.scene.tweens.killTweensOf(gameObject);
     // Store original position for snap-back
     gameObject.setData("origX", gameObject.x);
     gameObject.setData("origY", gameObject.y);
@@ -349,19 +347,24 @@ export class DragDropManager {
 
     const zoneType = dropZone.getData("zoneType") as ZoneType;
 
-    switch (zoneType) {
-      case "CARDS_IN_HAND":
-        this.handleDropOnHand(gameObject, dropZone);
-        break;
-      case "DISCARD":
-        this.handleDropOnDiscard(gameObject);
-        break;
-      case "MELD_TABLE":
-        this.handleDropOnMeld(gameObject, dropZone);
-        break;
-      default:
-        // Unknown zone type - snap back
-        this.snapBack(gameObject);
+    try {
+      switch (zoneType) {
+        case "CARDS_IN_HAND":
+          this.handleDropOnHand(gameObject, dropZone);
+          break;
+        case "DISCARD":
+          this.handleDropOnDiscard(gameObject);
+          break;
+        case "MELD_TABLE":
+          this.handleDropOnMeld(gameObject, dropZone);
+          break;
+        default:
+          // Unknown zone type - snap back
+          this.snapBack(gameObject);
+      }
+    } catch (err) {
+      console.error("Drop handler failed", err);
+      this.snapBack(gameObject);
     }
   }
 

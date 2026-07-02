@@ -30,13 +30,19 @@ import { RateLimiterMemory } from "rate-limiter-memory";
 
 import type {
   CreateRoomRequest,
+  LeaveRoomRequest,
+  LeaveRoomResponse,
   RejoinRoomRequest,
   RoundEndedData,
   RoundStartedData,
   StartNewRoundRequest,
 } from "../../shared/types/socket-events";
 import { RemiGameStateAdapter } from "./game/RemiGameStateAdapter";
-import { sanitizeChatMessage, sanitizeForLog, sanitizePlayerName } from "./utils/sanitize";
+import {
+  sanitizeChatMessage,
+  sanitizeForLog,
+  sanitizePlayerName,
+} from "./utils/sanitize";
 
 /**
  * Main game server class
@@ -47,8 +53,8 @@ export class GameServer {
   private static readonly ROUND_START_DELAY_MS = 5000;
   private static readonly SESSION_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
   private readonly actionLimiter = new RateLimiterMemory({
-    points: 20,     // max game actions
-    duration: 5,    // per 5 seconds per socket
+    points: 20, // max game actions
+    duration: 5, // per 5 seconds per socket
   });
   private roomManager: RoomManager;
   private gameStates: Map<string, ServerGameState> = new Map();
@@ -69,15 +75,17 @@ export class GameServer {
   private activeTimers: Map<string, NodeJS.Timeout> = new Map();
 
   constructor(private io: Server) {
-
-    setInterval(() => {
-      const now = Date.now();
-      for (const [playerId, session] of this.sessions) {
-        if (now - session.issuedAt > GameServer.SESSION_TTL_MS) {
-          this.sessions.delete(playerId);
+    setInterval(
+      () => {
+        const now = Date.now();
+        for (const [playerId, session] of this.sessions) {
+          if (now - session.issuedAt > GameServer.SESSION_TTL_MS) {
+            this.sessions.delete(playerId);
+          }
         }
-      }
-    }, 60 * 60 * 1000); // hourly
+      },
+      60 * 60 * 1000,
+    ); // hourly
     this.roomManager = new RoomManager((playerId, roomId) => {
       this.sessions.delete(playerId);
       const room = this.roomManager.getRoom(roomId);
@@ -108,16 +116,20 @@ export class GameServer {
       }
 
       if (room) {
-          for (const player of room.players) {
-            const socketId = this.playerToSocket.get(player.id);
-            if (socketId) {
-              this.clearSocketMapping(socketId, player.id);
-            }
-            this.sessions.delete(player.id);
+        for (const player of room.players) {
+          const socketId = this.playerToSocket.get(player.id);
+          if (socketId) {
+            this.clearSocketMapping(socketId, player.id);
           }
+          this.sessions.delete(player.id);
+        }
       }
       logger.info(
-        { roomId, socketMapSize: this.socketToPlayer.size, playerMapSize: this.playerToSocket.size },
+        {
+          roomId,
+          socketMapSize: this.socketToPlayer.size,
+          playerMapSize: this.playerToSocket.size,
+        },
         "[GameServer] Cleaned up game state for deleted room",
       );
       this.broadcastPublicRooms();
@@ -159,11 +171,11 @@ export class GameServer {
             );
 
             try {
-                 await this.actionLimiter.consume(socket.id);
-               } catch {
-                 logger.warn({ socketId: socket.id }, "Rate limit exceeded");
-                 return;
-               }
+              await this.actionLimiter.consume(socket.id);
+            } catch {
+              logger.warn({ socketId: socket.id }, "Rate limit exceeded");
+              return;
+            }
 
             try {
               // 3. Fire the actual handler code
@@ -189,11 +201,17 @@ export class GameServer {
       ) => {
         return (data: T, callback?: (...args: any[]) => void) => {
           withCorrelation(socket.id, async () => {
-            logger.debug({ event, socketId: socket.id, data }, `INCOMING ${event}`);
+            logger.debug(
+              { event, socketId: socket.id, data },
+              `INCOMING ${event}`,
+            );
             try {
               await this.actionLimiter.consume(socket.id);
             } catch {
-              callback?.({ success: false, error: "Too many actions — slow down" });
+              callback?.({
+                success: false,
+                error: "Too many actions — slow down",
+              });
               return;
             }
             try {
@@ -231,7 +249,11 @@ export class GameServer {
       );
       socket.on(
         SocketEvent.LEAVE_ROOM,
-        wrapHandler(SocketEvent.LEAVE_ROOM, () => this.handleLeaveRoom(socket)),
+        wrapHandlerCallback(
+          SocketEvent.LEAVE_ROOM,
+          (socket, data: LeaveRoomRequest, callback) =>
+            this.handleLeaveRoom(socket, data, callback),
+        ),
       );
       socket.on(
         SocketEvent.START_GAME,
@@ -260,7 +282,12 @@ export class GameServer {
           (socket, data: RejoinRoomRequest) => {
             const { roomId, playerId, playerName, sessionToken } = data;
             logger.info(
-              { roomId, playerId, playerName: sanitizeForLog(data.playerName), socketId: socket.id },
+              {
+                roomId,
+                playerId,
+                playerName: sanitizeForLog(data.playerName),
+                socketId: socket.id,
+              },
               "REJOIN_ROOM requested",
             );
 
@@ -289,13 +316,25 @@ export class GameServer {
 
             const sanitizedName = sanitizePlayerName(playerName);
             if (!sanitizedName) {
-              socket.emit(SocketEvent.ERROR, createError(ErrorCode.INVALID_PLAYER_NAME, "Player name is required"));
+              socket.emit(
+                SocketEvent.ERROR,
+                createError(
+                  ErrorCode.INVALID_PLAYER_NAME,
+                  "Player name is required",
+                ),
+              );
               return;
             }
             const room = this.roomManager.getRoom(roomId);
 
             if (this.hasDuplicateName(room, sanitizedName, playerId)) {
-              socket.emit(SocketEvent.ERROR, createError(ErrorCode.DUPLICATE_PLAYER_NAME, "Player name already taken"));
+              socket.emit(
+                SocketEvent.ERROR,
+                createError(
+                  ErrorCode.DUPLICATE_PLAYER_NAME,
+                  "Player name already taken",
+                ),
+              );
               return;
             }
 
@@ -329,9 +368,10 @@ export class GameServer {
               playerId,
               sessionToken: newSessionToken,
             });
-            socket
-              .to(roomId)
-              .emit(SocketEvent.PLAYER_RECONNECTED, { playerId, playerName: player.name });
+            socket.to(roomId).emit(SocketEvent.PLAYER_RECONNECTED, {
+              playerId,
+              playerName: player.name,
+            });
             if (!room || !room.getPlayer(playerId)) {
               socket.emit(SocketEvent.ERROR, { message: "Rejoin failed" });
               return;
@@ -356,81 +396,100 @@ export class GameServer {
 
       socket.on(
         SocketEvent.ADD_BOT,
-        wrapHandlerCallback(SocketEvent.ADD_BOT, async (socket, data, callback) => {
-          const playerId = socket.data.playerId;
-        if (!playerId) {
-          callback?.({ success: false, error: "Player not authenticated" });
-          return;
-        }
+        wrapHandlerCallback(
+          SocketEvent.ADD_BOT,
+          async (socket, data, callback) => {
+            const playerId = socket.data.playerId;
+            if (!playerId) {
+              callback?.({ success: false, error: "Player not authenticated" });
+              return;
+            }
 
-        // 2. Derive the room from the player's current room (authoritative)
-        const roomId = this.roomManager.getRoomIdForPlayer(playerId);
-        if (!roomId) {
-          callback?.({ success: false, error: "Player is not in a room" });
-          return;
-        }
+            // 2. Derive the room from the player's current room (authoritative)
+            const roomId = this.roomManager.getRoomIdForPlayer(playerId);
+            if (!roomId) {
+              callback?.({ success: false, error: "Player is not in a room" });
+              return;
+            }
 
-        const room = this.roomManager.getRoom(roomId);
-        if (!room?.isHost(playerId)) {
-          callback?.({ success: false, error: "Only host can add bots" });
-          return;
-        }
+            const room = this.roomManager.getRoom(roomId);
+            if (!room?.isHost(playerId)) {
+              callback?.({ success: false, error: "Only host can add bots" });
+              return;
+            }
 
-        // Defensive optional chaining for data payload
-        const botName = data?.botName ? sanitizePlayerName(data.botName) : undefined;
-        if (botName) {
-          if (this.hasDuplicateName(room, botName, "__bot__")) { // exclude nobody
-            if (typeof callback === "function")
-              callback({ success: false, error: "Player name already taken" });
-            return;
-          }
-        }
-          const botDifficulty = data?.botDifficulty || "EXPERT";
-        const result = this.roomManager.addBot(roomId, playerId, botName, botDifficulty);
+            // Defensive optional chaining for data payload
+            const botName = data?.botName
+              ? sanitizePlayerName(data.botName)
+              : undefined;
+            if (botName) {
+              if (this.hasDuplicateName(room, botName, "__bot__")) {
+                // exclude nobody
+                if (typeof callback === "function")
+                  callback({
+                    success: false,
+                    error: "Player name already taken",
+                  });
+                return;
+              }
+            }
+            const botDifficulty = data?.botDifficulty || "EXPERT";
+            const result = this.roomManager.addBot(
+              roomId,
+              playerId,
+              botName,
+              botDifficulty,
+            );
 
-        if (result.success && result.bot) {
-          this.broadcastRoomUpdate(roomId);
-          this.broadcastPublicRooms();
-          if (typeof callback === "function")
-            callback({ success: true, bot: result.bot });
-        } else {
-          if (typeof callback === "function")
-            callback({ success: false, error: result.error });
-        }
-        }));
+            if (result.success && result.bot) {
+              this.broadcastRoomUpdate(roomId);
+              this.broadcastPublicRooms();
+              if (typeof callback === "function")
+                callback({ success: true, bot: result.bot });
+            } else {
+              if (typeof callback === "function")
+                callback({ success: false, error: result.error });
+            }
+          },
+        ),
+      );
 
       socket.on(
         SocketEvent.REMOVE_BOT,
-        wrapHandlerCallback(SocketEvent.REMOVE_BOT, async (socket, data, callback) => {
-          const playerId = socket.data.playerId;
-        if (!playerId) {
-          callback?.({ success: false, error: "Not authenticated" });
-          return;
-        }
-        const roomId = this.roomManager.getRoomIdForPlayer(playerId);
-        if (!roomId) {
-          callback?.({ success: false, error: "Not in a room" });
-          return;
-        }
-        // Defensive check for botId property
-        const botId = data?.botId;
-        if (!botId) {
-          if (typeof callback === "function")
-            callback({ success: false, error: "Missing bot ID" });
-          return;
-        }
+        wrapHandlerCallback(
+          SocketEvent.REMOVE_BOT,
+          async (socket, data, callback) => {
+            const playerId = socket.data.playerId;
+            if (!playerId) {
+              callback?.({ success: false, error: "Not authenticated" });
+              return;
+            }
+            const roomId = this.roomManager.getRoomIdForPlayer(playerId);
+            if (!roomId) {
+              callback?.({ success: false, error: "Not in a room" });
+              return;
+            }
+            // Defensive check for botId property
+            const botId = data?.botId;
+            if (!botId) {
+              if (typeof callback === "function")
+                callback({ success: false, error: "Missing bot ID" });
+              return;
+            }
 
-        const result = this.roomManager.removeBot(roomId, playerId, botId);
+            const result = this.roomManager.removeBot(roomId, playerId, botId);
 
-        if (result.success) {
-          this.broadcastRoomUpdate(roomId);
-          this.broadcastPublicRooms();
-          if (typeof callback === "function") callback({ success: true });
-        } else {
-          if (typeof callback === "function")
-            callback({ success: false, error: result.error });
-        }
-      }));
+            if (result.success) {
+              this.broadcastRoomUpdate(roomId);
+              this.broadcastPublicRooms();
+              if (typeof callback === "function") callback({ success: true });
+            } else {
+              if (typeof callback === "function")
+                callback({ success: false, error: result.error });
+            }
+          },
+        ),
+      );
 
       socket.on(
         SocketEvent.GET_GAME_STATE,
@@ -577,9 +636,9 @@ export class GameServer {
     this.roomManager.disconnectPlayer(playerId);
     // If room was deleted by disconnectPlayer, skip remaining cleanup
     if (!this.roomManager.getRoom(roomId)) {
-        this.clearSocketMapping(socket.id, playerId);
-        this.broadcastPublicRooms();
-        return;
+      this.clearSocketMapping(socket.id, playerId);
+      this.broadcastPublicRooms();
+      return;
     }
     gameState?.setPlayerConnected(playerId, false);
 
@@ -592,7 +651,6 @@ export class GameServer {
       });
       this.broadcastRoomUpdate(roomId);
       this.broadcastPublicRooms();
-
     }
 
     this.scheduleTimer(
@@ -713,7 +771,11 @@ export class GameServer {
 
       const room = this.roomManager.getRoom(data.roomId);
       if (this.hasDuplicateName(room, sanitizedName, playerId)) {
-        this.sendError(socket, ErrorCode.DUPLICATE_PLAYER_NAME, "Player name already taken");
+        this.sendError(
+          socket,
+          ErrorCode.DUPLICATE_PLAYER_NAME,
+          "Player name already taken",
+        );
         return;
       }
 
@@ -779,23 +841,28 @@ export class GameServer {
     }
   }
 
-  private handleLeaveRoom(socket: Socket): void {
+  private handleLeaveRoom(
+    socket: Socket,
+    data: LeaveRoomRequest,
+    callback?: (res: LeaveRoomResponse) => void,
+  ): void {
     let playerId = this.socketToPlayer.get(socket.id);
 
     if (!playerId) {
-        const dataPlayerId = socket.data?.playerId;
-        if (dataPlayerId) {
-          playerId = dataPlayerId;
-          this.setSocketMapping(socket.id, dataPlayerId);
-          logger.warn(
-            { socketId: socket.id, playerId },
-            "LEAVE_ROOM: socketToPlayer mapping was stale; repaired from socket.data.playerId",
-          );
-        }
+      const dataPlayerId = socket.data?.playerId;
+      if (dataPlayerId) {
+        playerId = dataPlayerId;
+        this.setSocketMapping(socket.id, dataPlayerId);
+        logger.warn(
+          { socketId: socket.id, playerId },
+          "LEAVE_ROOM: socketToPlayer mapping was stale; repaired from socket.data.playerId",
+        );
+      }
     }
 
     if (!playerId) {
       socket.emit(SocketEvent.ERROR, createError(ErrorCode.PLAYER_NOT_FOUND));
+      callback?.({ success: false, error: "Player not found" });
       return;
     }
 
@@ -810,9 +877,12 @@ export class GameServer {
     this.clearSocketMapping(socket.id, playerId); // both args required
 
     // Room may have been wiped instantly (last human left).
-    const room = result.roomId ? this.roomManager.getRoom(result.roomId) : undefined;
+    const room = result.roomId
+      ? this.roomManager.getRoom(result.roomId)
+      : undefined;
     if (!room) {
       this.broadcastPublicRooms();
+      callback?.({ success: true, roomId: result.roomId });
       return;
     }
 
@@ -837,9 +907,13 @@ export class GameServer {
 
     this.broadcastRoomUpdate(room.id);
     this.broadcastPublicRooms();
+    callback?.({ success: true, roomId: room.id });
   }
 
-  private handleStartGame(socket: Socket, payload: { totalRounds?: number } = {}): void {
+  private handleStartGame(
+    socket: Socket,
+    payload: { totalRounds?: number } = {},
+  ): void {
     const playerId = this.socketToPlayer.get(socket.id);
     if (!playerId) return;
 
@@ -856,8 +930,11 @@ export class GameServer {
     }
 
     if (room.hasStarted) {
-        socket.emit(SocketEvent.ERROR, createError(ErrorCode.GAME_ALREADY_STARTED));
-        return;
+      socket.emit(
+        SocketEvent.ERROR,
+        createError(ErrorCode.GAME_ALREADY_STARTED),
+      );
+      return;
     }
     const requested = payload.totalRounds ?? room.players.length;
     const floor = room.players.length;
@@ -889,11 +966,7 @@ export class GameServer {
     // Create game state with total rounds
     const playerIds = room.players.map((p) => p.id);
     const playerNames = new Map(room.players.map((p) => [p.id, p.name]));
-    const gameState = new ServerGameState(
-      playerIds,
-      playerNames,
-      totalRounds,
-    );
+    const gameState = new ServerGameState(playerIds, playerNames, totalRounds);
     this.gameStates.set(roomId, gameState);
 
     const aiManager = new ServerAIManager();
@@ -918,10 +991,7 @@ export class GameServer {
     // Send initial state to each player
     this.broadcastGameState(roomId);
 
-    logger.info(
-      { roomId, totalRounds },
-      "Game started in room",
-    );
+    logger.info({ roomId, totalRounds }, "Game started in room");
 
     this.checkAndRunAITurn(roomId);
   }
@@ -999,14 +1069,17 @@ export class GameServer {
         const nextPlayer = room?.players.find((p) => p.id === nextId);
         if (nextPlayer && room.shouldAIControlPlayer(nextPlayer.id)) {
           if (room.getHumanConnectedPlayerCount() === 0) {
-              logger.info({ roomId }, "[BOT] No humans connected — stopping AI loop");
-            } else {
-              logger.debug(
-                { roomId },
-                "[AI] Next player needs AI takeover, continuing turn chain",
-              );
-              this.checkAndRunAITurn(roomId);
-            }
+            logger.info(
+              { roomId },
+              "[BOT] No humans connected — stopping AI loop",
+            );
+          } else {
+            logger.debug(
+              { roomId },
+              "[AI] Next player needs AI takeover, continuing turn chain",
+            );
+            this.checkAndRunAITurn(roomId);
+          }
         }
       })
       .catch((err) => {
@@ -1073,7 +1146,11 @@ export class GameServer {
     );
   }
 
-  private hasDuplicateName(room: Room | undefined, name: string, excludeId: string): boolean {
+  private hasDuplicateName(
+    room: Room | undefined,
+    name: string,
+    excludeId: string,
+  ): boolean {
     if (!room) return false;
     const target = name.toLowerCase(); // NFC already applied by sanitizer
     return room.players.some(
@@ -1117,6 +1194,11 @@ export class GameServer {
 
     // Broadcast updated state
     this.broadcastGameState(data.roomId);
+    const aiManager = this.aiManagers.get(data.roomId);
+    if (aiManager) {
+      const actorIndex = gameState.playerOrderIds.indexOf(playerId);
+      aiManager.notifyOpponentAction(actorIndex, "draw_deck");
+    }
   }
 
   private handleDrawFromDiscard(socket: Socket, data: DrawCardRequest): void {
@@ -1131,6 +1213,11 @@ export class GameServer {
     }
 
     this.broadcastGameState(data.roomId);
+    const aiManager = this.aiManagers.get(data.roomId);
+    if (aiManager) {
+      const actorIndex = gameState.playerOrderIds.indexOf(playerId);
+      aiManager.notifyOpponentAction(actorIndex, "pick_discard", result.card);
+    }
   }
 
   private handleTakeFinishingCard(socket: Socket, data: DrawCardRequest): void {
@@ -1156,6 +1243,12 @@ export class GameServer {
     if (!result.success) {
       socket.emit(SocketEvent.ERROR, result.error);
       return;
+    }
+
+    const aiManager = this.aiManagers.get(data.roomId);
+    if (aiManager) {
+      const actorIndex = gameState.playerOrderIds.indexOf(playerId);
+      aiManager.notifyOpponentAction(actorIndex, "discard", result.card);
     }
 
     // Check for round end (not necessarily game end)
@@ -1357,6 +1450,7 @@ export class GameServer {
     const { playerId, gameState } = this.getGameContext(socket, data.roomId);
     if (!playerId || !gameState) return;
 
+    const wasOpened = gameState.hasPlayerOpened(playerId);
     const result = gameState.layMelds(playerId, data.melds);
 
     if (!result.success) {
@@ -1365,6 +1459,20 @@ export class GameServer {
     }
 
     this.broadcastGameState(data.roomId);
+
+    const aiManager = this.aiManagers.get(data.roomId);
+    if (aiManager) {
+      const actorIndex = gameState.playerOrderIds.indexOf(playerId);
+      aiManager.notifyOpponentAction(
+        actorIndex,
+        "lay_melds",
+        undefined,
+        result.melds,
+      );
+      if (!wasOpened) {
+        aiManager.notifyOpponentAction(actorIndex, "open");
+      }
+    }
   }
 
   /**
@@ -1514,14 +1622,16 @@ export class GameServer {
     }
 
     const actualRoomId = this.roomManager.getRoomIdForPlayer(playerId);
-      if (!actualRoomId || actualRoomId !== roomId) {
-        socket.emit(SocketEvent.ERROR, createError(ErrorCode.UNAUTHORIZED, "Not a member of this room"));
-        return { playerId: null, gameState: null };
-      }
+    if (!actualRoomId || actualRoomId !== roomId) {
+      socket.emit(
+        SocketEvent.ERROR,
+        createError(ErrorCode.UNAUTHORIZED, "Not a member of this room"),
+      );
+      return { playerId: null, gameState: null };
+    }
 
     const gameState = this.gameStates.get(roomId);
     this.roomManager.getRoom(roomId)?.updateActivity();
-
 
     if (!gameState) {
       socket.emit(SocketEvent.ERROR, createError(ErrorCode.GAME_NOT_STARTED));
@@ -1565,7 +1675,7 @@ export class GameServer {
     this.io.to(roomId).emit(SocketEvent.ROOM_UPDATED, room.toJSON());
   }
   private broadcastPublicRooms(): void {
-      this.io.emit(SocketEvent.ROOM_LIST, this.roomManager.getPublicRooms());
+    this.io.emit(SocketEvent.ROOM_LIST, this.roomManager.getPublicRooms());
   }
 
   private setSocketMapping(socketId: string, playerId: string): void {

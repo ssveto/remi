@@ -39,6 +39,9 @@ export interface IRemiGame {
   /** Overrides internal turn counters to jump directly to the next player's turn */
   forceNextTurn?(): void;
 
+  /** Overrides internal state to force the phase to 'MELD' (recovery) */
+  forceMeldPhase?(playerIndex: number): void;
+
   validateMelds(
     playerIndex: number,
     selectedCards: Card[],

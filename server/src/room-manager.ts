@@ -16,7 +16,7 @@ export class RoomManager {
   private playerToRoom: Map<string, string> = new Map(); // playerId -> roomId
   private cleanupInterval: NodeJS.Timeout | null = null;
   private disconnectTimeouts: Map<string, NodeJS.Timeout> = new Map();
-  private readonly RECONNECTION_TIMEOUT_MS = ENV.INACTIVE_ROOM_TIMEOUT;
+  private readonly RECONNECTION_TIMEOUT_MS = ENV.RECONNECTION_GRACE_MS;
   private onPlayerPermanentlyRemoved?: (
     playerId: string,
     roomId: string,
@@ -247,9 +247,7 @@ export class RoomManager {
      logger.info({ roomId, playerId, wasHost }, "Player left room");
 
      // 4. Check for Room Deletion (Now that the player is definitively disconnected/removed)
-     const activeHumansRemaining = room.players.filter(
-       (p) => !p.isBot && !p.leftVoluntarily
-     ).length;
+     const activeHumansRemaining = room.getActiveHumanCount();
      if (activeHumansRemaining === 0) {
        logger.info({ roomId }, "Last human left; deleting room");
        this.deleteRoom(roomId);

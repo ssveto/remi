@@ -103,19 +103,18 @@ export class NetworkManager extends BrowserEventEmitter {
   private lastGameState: GameStateUpdate | null = null;
   private sessionToken: string | null = localStorage.getItem("sessionToken");
 
-
   constructor() {
     super();
   }
 
-
   /**
    * Connect to the game server
    */
-   async connect(serverUrl?: string): Promise<void> {
-    const url = serverUrl || import.meta.env.VITE_SERVER_URL || window.location.origin;
+  async connect(serverUrl?: string): Promise<void> {
+    const url =
+      serverUrl || import.meta.env.VITE_SERVER_URL || window.location.origin;
     if (this.socket?.connected) {
-          return;
+      return;
     }
     if (this.socket) {
       this.socket.removeAllListeners();
@@ -133,8 +132,8 @@ export class NetworkManager extends BrowserEventEmitter {
     });
     this.socket = socket;
     return new Promise((resolve, reject) => {
-     let settled = false;
-     const timeout = setTimeout(() => {
+      let settled = false;
+      const timeout = setTimeout(() => {
         if (!settled) {
           settled = true;
           reject(new Error("Connection timeout — server unreachable"));
@@ -149,7 +148,7 @@ export class NetworkManager extends BrowserEventEmitter {
           this.reconnectAttempts = 0;
           this.emit("connected"); // only on first connect
           resolve();
-          } else {
+        } else {
           // subsequent reconnects — let socket.io.on("reconnect") handle it
           this.isConnected = true;
           this.reconnectAttempts = 0;
@@ -171,7 +170,6 @@ export class NetworkManager extends BrowserEventEmitter {
         debug("🔌 Disconnected:", reason);
         this.isConnected = false;
         this.emit("disconnected", reason);
-
       });
 
       socket.io.on("reconnect", (attemptNumber: number) => {
@@ -211,7 +209,7 @@ export class NetworkManager extends BrowserEventEmitter {
       localStorage.setItem("playerId", data.playerId);
       if (this.playerName) localStorage.setItem("playerName", this.playerName);
       localStorage.setItem("sessionToken", data.sessionToken || "");
-      this.sessionToken = data.sessionToken || '';
+      this.sessionToken = data.sessionToken || "";
       this.emit(SocketEvent.ROOM_CREATED, data);
     });
 
@@ -229,7 +227,7 @@ export class NetworkManager extends BrowserEventEmitter {
       localStorage.setItem("currentRoomId", data.roomId);
       localStorage.setItem("playerId", data.playerId);
       if (this.playerName) localStorage.setItem("playerName", this.playerName);
-      this.sessionToken = data.sessionToken || '';
+      this.sessionToken = data.sessionToken || "";
       this.emit(SocketEvent.ROOM_JOINED, data);
     });
 
@@ -403,12 +401,7 @@ export class NetworkManager extends BrowserEventEmitter {
       socketConnected: this.socket?.connected,
     });
 
-    if (
-      savedRoomId &&
-      savedPlayerId &&
-      savedPlayerName &&
-      this.socket
-    ) {
+    if (savedRoomId && savedPlayerId && savedPlayerName && this.socket) {
       debug("🔄 Rejoining previous room:", savedRoomId);
       this.socket.emit(SocketEvent.REJOIN_ROOM, {
         roomId: savedRoomId,
@@ -421,8 +414,7 @@ export class NetworkManager extends BrowserEventEmitter {
   /**
    * Leave the current room
    */
-  leaveRoom(): void {
-
+  async leaveRoom(): Promise<void> {
     if (!this.roomId) {
       console.warn("leaveRoom called but no roomId set");
       localStorage.removeItem("currentRoomId");
@@ -432,8 +424,22 @@ export class NetworkManager extends BrowserEventEmitter {
     }
     if (!this.socket) return;
 
-    // Then leave
-    this.socket.emit(SocketEvent.LEAVE_ROOM, { roomId: this.roomId });
+    const roomId = this.roomId;
+
+    // Wait for the server to acknowledge LEAVE_ROOM before we let the
+    // caller tear down the socket. Falls back after 2s so a dead server
+    // doesn't hang the UI.
+    await new Promise<void>((resolve) => {
+      let settled = false;
+      const finish = () => {
+        if (!settled) {
+          settled = true;
+          resolve();
+        }
+      };
+      this.socket!.emit(SocketEvent.LEAVE_ROOM, { roomId }, () => finish());
+      setTimeout(finish, 2000);
+    });
 
     localStorage.removeItem("currentRoomId");
     localStorage.removeItem("playerId");
@@ -467,7 +473,10 @@ export class NetworkManager extends BrowserEventEmitter {
   startGame(totalRounds: number): void {
     if (!this.socket || !this.roomId) return;
 
-    this.socket.emit(SocketEvent.START_GAME, { roomId: this.roomId, totalRounds });
+    this.socket.emit(SocketEvent.START_GAME, {
+      roomId: this.roomId,
+      totalRounds,
+    });
   }
 
   startNewRound(): void {
@@ -685,7 +694,6 @@ export class NetworkManager extends BrowserEventEmitter {
     this.isConnected = false;
     this.lastGameState = null;
   }
-
 
   // =============================================================================
   // GETTERS

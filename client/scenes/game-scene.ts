@@ -146,7 +146,6 @@ export class GameScene extends Phaser.Scene {
   }
 
   create(): void {
-
     this.layoutManager = new LayoutManager(this.scale.width, this.scale.height);
     this.currentMetrics = this.layoutManager.getMetrics();
 
@@ -168,10 +167,9 @@ export class GameScene extends Phaser.Scene {
     this.createScoreDisplay();
 
     this.updateLayout(this.scale);
-        this.events.once(Phaser.Scenes.Events.SHUTDOWN, this.shutdown, this);
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, this.shutdown, this);
     // Listen for resize events
     this.scale.on("resize", this.updateLayout, this);
-
   }
 
   shutdown(): void {
@@ -856,7 +854,7 @@ export class GameScene extends Phaser.Scene {
         safeZone.centerX - safeZone.width * 0.2,
         safeZone.centerY - safeZone.height * 0.05,
         BASE_CARD_WIDTH * 2,
-        BASE_CARD_HEIGHT * 1.5
+        BASE_CARD_HEIGHT * 1.5,
       )
       .setInteractive({ useHandCursor: true })
       .setOrigin(0.5, 0.5);
@@ -893,9 +891,7 @@ export class GameScene extends Phaser.Scene {
       .setOrigin(0.5, 0.5);
 
     this.discardPileSprite.setInteractive({ useHandCursor: true });
-    this.discardPileSprite.on("pointerup", () =>
-      this.handleDiscardPileClick(),
-    );
+    this.discardPileSprite.on("pointerup", () => this.handleDiscardPileClick());
   }
 
   createFinishingCardDisplay(): void {
@@ -1097,12 +1093,20 @@ export class GameScene extends Phaser.Scene {
   private notifyTurnStart(): void {
     // Sound
     if (this.sound && this.cache.audio.exists(ASSET_KEYS.TURN_NOTIFICATION)) {
-      this.sound.play(ASSET_KEYS.TURN_NOTIFICATION, { volume: GAME_CONSTANTS.TURN_SOUND_VOLUME });
+      this.sound.play(ASSET_KEYS.TURN_NOTIFICATION, {
+        volume: GAME_CONSTANTS.TURN_SOUND_VOLUME,
+      });
     }
     // Vibration (mobile only — feature-detect)
-    if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
-      try { navigator.vibrate(GAME_CONSTANTS.TURN_VIBRATE_PATTERN); }
-      catch { /* vibration not allowed — ignore */ }
+    if (
+      typeof navigator !== "undefined" &&
+      typeof navigator.vibrate === "function"
+    ) {
+      try {
+        navigator.vibrate(GAME_CONSTANTS.TURN_VIBRATE_PATTERN);
+      } catch {
+        /* vibration not allowed — ignore */
+      }
     }
   }
 
@@ -1195,12 +1199,14 @@ export class GameScene extends Phaser.Scene {
     cardGO.setPosition(cardGO.getData("origX"), cardGO.getData("origY"));
     this.undoDialog?.destroy();
 
-    UIHelpers.createModal(this, "⚠️ Obavezna upotreba karte",
+    UIHelpers.createModal(
+      this,
+      "⚠️ Obavezna upotreba karte",
       "Kartu uzetu sa stola moraš i da iskoristiš!\n\nPoništi potez i vuci kartu iz špila?",
       [
         { text: "DA! (Poništi)", callback: onUndo, color: COLORS.SUCCESS },
         { text: "NE!", callback: onCancel, color: COLORS.ERROR },
-      ]
+      ],
     );
   }
 
@@ -1214,13 +1220,14 @@ export class GameScene extends Phaser.Scene {
     // Destroy existing dialog if any
     this.undoDialog?.destroy();
 
-
-    UIHelpers.createModal(this, "⚠️ Završetak partije",
+    UIHelpers.createModal(
+      this,
+      "⚠️ Završetak partije",
       "S obzirom da si uzeo specijalnu kartu, moraš i završiti igru sada!\n\nPoništi potez i vuci kartu iz špila?",
       [
         { text: "DA! (Poništi)", callback: onUndo, color: COLORS.SUCCESS },
         { text: "NE!", callback: onCancel, color: COLORS.ERROR },
-      ]
+      ],
     );
   }
 
@@ -1292,8 +1299,8 @@ export class GameScene extends Phaser.Scene {
       { text: "Stay", callback: () => {}, color: COLORS.SECONDARY },
       {
         text: "Leave",
-        callback: () => {
-          this.multiplayerHandler?.leaveRoom();
+        callback: async () => {
+          await this.multiplayerHandler?.leaveRoom();
           this.multiplayerHandler?.disconnect();
           this.scene.stop(SCENE_KEYS.GAME);
           this.scene.start(SCENE_KEYS.MENU);
@@ -1333,84 +1340,84 @@ export class GameScene extends Phaser.Scene {
   }
 
   public showFinalResults(results: any): void {
-      const { winner, totalScores } = results;
+    const { winner, totalScores } = results;
 
-      // Normalize winner to a display name
-      const winnerName =
-        typeof winner === "object"
-          ? winner.name
-          : winner === 0
-            ? "You"
-            : `Bot ${winner}`;
+    // Normalize winner to a display name
+    const winnerName =
+      typeof winner === "object"
+        ? winner.name
+        : winner === 0
+          ? "You"
+          : `Bot ${winner}`;
 
-      // Normalize scores to a uniform array: { id, name, score }[]
-      let scores: { id: number | string; name: string; score: number }[];
+    // Normalize scores to a uniform array: { id, name, score }[]
+    let scores: { id: number | string; name: string; score: number }[];
 
-      if (Array.isArray(totalScores)) {
-        // Multiplayer: array of { playerId, playerName, finalScore, deadwood }
-        scores = totalScores.map((s: any) => ({
-          id: s.playerId,
-          name: s.playerName,
-          score: s.finalScore,
-        }));
-      } else if (totalScores instanceof Map) {
-        // Single-player: Map<playerIndex, cumulativeScore>
-        scores = Array.from(totalScores.entries()).map(([id, score]) => ({
-          id,
-          name: id === 0 ? "You" : `Bot ${id}`,
-          score,
-        }));
-      } else {
-        scores = [];
-      }
-
-      // Sort ascending — lower score wins in Remi (winner gets -40 per round)
-      const sortedScores = scores.sort((a, b) => a.score - b.score);
-
-      let message = `FINAL STANDINGS:\n`;
-
-      sortedScores.forEach((player, index) => {
-        const rank = index + 1;
-        const medal =
-          rank === 1 ? "🥇" : rank === 2 ? "🥈" : rank === 3 ? "🥉" : `${rank}.`;
-        message += `${medal} ${player.name}: ${player.score} points\n`;
-      });
-
-      UIHelpers.createModal(this, "Game Complete!", message, [
-        {
-          text: "Back to Menu",
-          callback: () => {
-            this.scene.start(SCENE_KEYS.MENU);
-          },
-          color: COLORS.PRIMARY,
-        },
-        {
-          text: "Play Again",
-          callback: () => {
-              this.totalScores.clear();
-              this.currentRound = 1;
-
-              if (this.isMultiplayer) {
-                  this.multiplayerHandler?.leaveRoom();
-                  this.multiplayerHandler?.disconnect();
-                  this.scene.stop(SCENE_KEYS.GAME);
-                  this.scene.start(SCENE_KEYS.MENU);
-              } else {
-                  this.singlePlayerHandler?.destroy();
-                  // Clean up old visual state before starting new game
-                  this.handManager.clearHand();
-                  this.meldManager.clearAllMelds();
-                  this.meldManager.hideOpponentMelds();
-                  this.destroyDrawPile();
-                  this.destroyDiscardPile();
-                  this.destroyFinishingCard();
-                  this.setupSinglePlayerMode();
-              }
-          },
-          color: COLORS.SUCCESS,
-        },
-      ]);
+    if (Array.isArray(totalScores)) {
+      // Multiplayer: array of { playerId, playerName, finalScore, deadwood }
+      scores = totalScores.map((s: any) => ({
+        id: s.playerId,
+        name: s.playerName,
+        score: s.finalScore,
+      }));
+    } else if (totalScores instanceof Map) {
+      // Single-player: Map<playerIndex, cumulativeScore>
+      scores = Array.from(totalScores.entries()).map(([id, score]) => ({
+        id,
+        name: id === 0 ? "You" : `Bot ${id}`,
+        score,
+      }));
+    } else {
+      scores = [];
     }
+
+    // Sort ascending — lower score wins in Remi (winner gets -40 per round)
+    const sortedScores = scores.sort((a, b) => a.score - b.score);
+
+    let message = `FINAL STANDINGS:\n`;
+
+    sortedScores.forEach((player, index) => {
+      const rank = index + 1;
+      const medal =
+        rank === 1 ? "🥇" : rank === 2 ? "🥈" : rank === 3 ? "🥉" : `${rank}.`;
+      message += `${medal} ${player.name}: ${player.score} points\n`;
+    });
+
+    UIHelpers.createModal(this, "Game Complete!", message, [
+      {
+        text: "Back to Menu",
+        callback: () => {
+          this.scene.start(SCENE_KEYS.MENU);
+        },
+        color: COLORS.PRIMARY,
+      },
+      {
+        text: "Play Again",
+        callback: async () => {
+          this.totalScores.clear();
+          this.currentRound = 1;
+
+          if (this.isMultiplayer) {
+            await this.multiplayerHandler?.leaveRoom();
+            this.multiplayerHandler?.disconnect();
+            this.scene.stop(SCENE_KEYS.GAME);
+            this.scene.start(SCENE_KEYS.MENU);
+          } else {
+            this.singlePlayerHandler?.destroy();
+            // Clean up old visual state before starting new game
+            this.handManager.clearHand();
+            this.meldManager.clearAllMelds();
+            this.meldManager.hideOpponentMelds();
+            this.destroyDrawPile();
+            this.destroyDiscardPile();
+            this.destroyFinishingCard();
+            this.setupSinglePlayerMode();
+          }
+        },
+        color: COLORS.SUCCESS,
+      },
+    ]);
+  }
   showChatMessage(
     playerName: string,
     message: string,

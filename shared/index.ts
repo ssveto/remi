@@ -10,6 +10,8 @@ export { SocketEvent, EmoteType } from "./types/socket-events";
 export type {
   CreateRoomRequest,
   JoinRoomRequest,
+  LeaveRoomRequest,
+  LeaveRoomResponse,
   DrawCardRequest,
   DrawFromDiscardRequest,
   TakeFinishingCardRequest,

@@ -3,9 +3,10 @@ import { IRemiGame } from "./interfaceRemi";
 import { MeldValidator } from "../validation/meld-validator";
 import { cardsToCardData } from "../types/card-data.types";
 
-const yieldToEventLoop = typeof setImmediate !== 'undefined'
-  ? () => new Promise<void>(resolve => setImmediate(resolve))
-  : () => new Promise<void>(resolve => setTimeout(resolve, 0));
+const yieldToEventLoop =
+  typeof setImmediate !== "undefined"
+    ? () => new Promise<void>((resolve) => setImmediate(resolve))
+    : () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
 export enum AIDifficulty {
   EASY = "EASY",
@@ -82,7 +83,10 @@ export class AIPlayer {
   // PUBLIC API
   // ===========================================================================
 
-  public async shouldDrawFromDiscard(logic: IRemiGame, playerIndex: number): Promise<boolean> {
+  public async shouldDrawFromDiscard(
+    logic: IRemiGame,
+    playerIndex: number,
+  ): Promise<boolean> {
     try {
       const state = logic.getState();
       if (state.turnNumber < state.numPlayers) return false;
@@ -108,7 +112,6 @@ export class AIPlayer {
         solution,
         hasOpened,
         simulatedHand,
-        playerIndex,
       );
 
       if (meldsToLay.length === 0) {
@@ -120,16 +123,7 @@ export class AIPlayer {
         meld.some((card) => card.id === topDiscard.id),
       );
 
-      const cardsInMelds = meldsToLay.flat();
-      const cardsAfterMelds = simulatedHand.filter(
-        (c) => !cardsInMelds.some((mc) => mc.id === c.id),
-      );
-      const discardCardIsTheFinalDiscard =
-        solution.canGoOut &&
-        cardsAfterMelds.length === 1 &&
-        cardsAfterMelds[0].id === topDiscard.id;
-
-      if (!discardCardIsInMelds && !discardCardIsTheFinalDiscard) {
+      if (!discardCardIsInMelds) {
         return false;
       }
 
@@ -170,7 +164,7 @@ export class AIPlayer {
         );
         const improvement = solution.totalScore - currentSolution.totalScore;
 
-        return improvement >= 3;
+        return improvement >= 2;
       }
 
       // Medium/Easy
@@ -253,7 +247,11 @@ export class AIPlayer {
         this.solutionCache.clear();
       }
 
-      const solution = await this.solveHandWithValidation(hand, logic, playerIndex);
+      const solution = await this.solveHandWithValidation(
+        hand,
+        logic,
+        playerIndex,
+      );
 
       // DEBUG LOGGING
       console.log(
@@ -271,12 +269,7 @@ export class AIPlayer {
       if (!hasOpened && state.turnNumber < state.numPlayers) {
         meldsToLay = [];
       } else {
-        meldsToLay = this.determineMeldsToLay(
-          solution,
-          hasOpened,
-          hand,
-          playerIndex,
-        );
+        meldsToLay = this.determineMeldsToLay(solution, hasOpened, hand);
       }
 
       console.log(
@@ -824,7 +817,6 @@ export class AIPlayer {
     solution: HandSolution,
     hasOpened: boolean,
     hand: Card[],
-    playerIndex: number,
   ): Card[][] {
     let meldsToLay: Card[][] = [];
     const totalScore = solution.totalScore;
@@ -880,15 +872,7 @@ export class AIPlayer {
           }
           // Very close to winning (2-3 cards, low deadwood) - MAYBE hold back
           else if (remainingDeadwood <= 15 && remainingAfterMelds.length <= 3) {
-            // Only hold back 30% of the time for unpredictability
-            if (Math.random() < 0.3) {
-              console.log(
-                `[AI ${playerIndex}] Holding back - close to winning`,
-              );
-              meldsToLay = [];
-            } else {
-              meldsToLay = solution.melds;
-            }
+            meldsToLay = solution.melds;
           }
           // DEFAULT: If we have 51+ points, OPEN!
           else {
@@ -973,7 +957,11 @@ export class AIPlayer {
     const cached = this.solutionCache.get(cacheKey);
     if (cached) return cached;
 
-    const candidates = await this.findAllValidCandidates(hand, logic, playerIndex);
+    const candidates = await this.findAllValidCandidates(
+      hand,
+      logic,
+      playerIndex,
+    );
 
     candidates.sort((a, b) => {
       if (Math.abs(b.efficiency - a.efficiency) > 0.5) {
@@ -1387,7 +1375,7 @@ export class AIPlayer {
   // ===========================================================================
 
   private isValidSet(cards: Card[]): boolean {
-    const jokerCount = cards.filter(c => this.isJoker(c)).length;
+    const jokerCount = cards.filter((c) => this.isJoker(c)).length;
     if (jokerCount > 1) return false;
     if (cards.length < 3) return false;
 

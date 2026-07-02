@@ -28,7 +28,7 @@ export class MenuScene extends Phaser.Scene {
 
     this.scene.launch("UIScene");
 
-        this.events.once(Phaser.Scenes.Events.SHUTDOWN, this.shutdown, this);
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, this.shutdown, this);
 
     this.scale.on("resize", this.handleResize, this);
   }
@@ -80,7 +80,7 @@ export class MenuScene extends Phaser.Scene {
     );
 
     // this.singlePlayerBtn.on("pointerup", () => {
-      // this.startSinglePlayerSetup();
+    // this.startSinglePlayerSetup();
     // });
     this.singlePlayerBtn.disableInteractive();
     this.singlePlayerBtn.setAlpha(0.5);
@@ -295,11 +295,11 @@ export class MenuScene extends Phaser.Scene {
         loadingText.destroy();
 
         const manager = this.networkManager;
-          this.networkManager = null;
+        this.networkManager = null;
 
-          this.scene.start(SCENE_KEYS.LOBBY, {
-              networkManager: manager,  // pass to lobby, alive and connected
-          });
+        this.scene.start(SCENE_KEYS.LOBBY, {
+          networkManager: manager, // pass to lobby, alive and connected
+        });
       })
       .catch((error) => {
         console.error("Failed to connect:", error);
