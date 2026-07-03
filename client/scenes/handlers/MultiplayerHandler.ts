@@ -1041,6 +1041,13 @@ export class MultiplayerHandler {
     this.isActionPending = false;
     this.clearActionTimeout();
     this.pendingActionVersion = null;
+    // Clear any resync state carried over from the previous round
+    this.resyncPending = false;
+    if (this.resyncTimeoutId) {
+      clearTimeout(this.resyncTimeoutId);
+      this.resyncTimeoutId = null;
+    }
+    this.actionRejected = false;
 
     this.gameScene.destroyDrawPile();
     this.gameScene.destroyDiscardPile();
@@ -1274,6 +1281,7 @@ export class MultiplayerHandler {
     console.error("❌ Network error:", error);
     this.isActionPending = false;
     this.pendingActionVersion = null;
+    this.clearActionTimeout();
     this.resyncPending = false;
     if (this.resyncTimeoutId) {
       clearTimeout(this.resyncTimeoutId);
@@ -1355,6 +1363,16 @@ export class MultiplayerHandler {
         this.networkManager.getGameState();
         this.specialDrawReset = true;
         console.warn("⚠️ Action timeout – lock released");
+        // Safety net: if the resync request is lost or arrives stale,
+        // release resyncPending after 5s so the player isn't stuck forever.
+        if (this.resyncTimeoutId) clearTimeout(this.resyncTimeoutId);
+        this.resyncTimeoutId = setTimeout(() => {
+          this.resyncTimeoutId = null;
+          if (this.resyncPending) {
+            console.warn("⚠️ Resync safety timeout fired — releasing lock");
+            this.resyncPending = false;
+          }
+        }, 5000);
       }
       this.actionTimeoutId = null;
     }, 5000); // 5 seconds

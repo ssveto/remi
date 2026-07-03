@@ -1,5 +1,6 @@
 // client/lib/network-manager.ts
 import { io, Socket } from "socket.io-client";
+import { EventEmitter } from "eventemitter3";
 import {
   SocketEvent,
   CreateRoomRequest,
@@ -21,79 +22,15 @@ import {
   RoundStartedData,
 } from "../../shared/types/socket-events";
 
-const debug = import.meta.env.DEV
+const debug = (import.meta as any).env?.DEV
   ? (...args: unknown[]) => console.log(...args)
   : () => {};
-// =============================================================================
-// BROWSER-COMPATIBLE EVENT EMITTER
-// =============================================================================
-
-type EventCallback = (...args: any[]) => void;
-
-class BrowserEventEmitter {
-  private events: Map<string, EventCallback[]> = new Map();
-
-  on(event: string, callback: EventCallback): this {
-    if (!this.events.has(event)) {
-      this.events.set(event, []);
-    }
-    this.events.get(event)!.push(callback);
-    return this;
-  }
-
-  off(event: string, callback: EventCallback): this {
-    const callbacks = this.events.get(event);
-    if (callbacks) {
-      const index = callbacks.indexOf(callback);
-      if (index !== -1) {
-        callbacks.splice(index, 1);
-      }
-    }
-    return this;
-  }
-
-  emit(event: string, ...args: any[]): boolean {
-    const callbacks = this.events.get(event);
-    if (callbacks && callbacks.length > 0) {
-      callbacks.forEach((callback) => {
-        try {
-          callback(...args);
-        } catch (error) {
-          console.error(`Error in event handler for "${event}":`, error);
-        }
-      });
-      return true;
-    }
-    return false;
-  }
-
-  once(event: string, callback: EventCallback): this {
-    const onceWrapper = (...args: any[]) => {
-      this.off(event, onceWrapper);
-      callback(...args);
-    };
-    return this.on(event, onceWrapper);
-  }
-
-  removeAllListeners(event?: string): this {
-    if (event) {
-      this.events.delete(event);
-    } else {
-      this.events.clear();
-    }
-    return this;
-  }
-
-  listenerCount(event: string): number {
-    return this.events.get(event)?.length || 0;
-  }
-}
 
 // =============================================================================
 // NETWORK MANAGER
 // =============================================================================
 
-export class NetworkManager extends BrowserEventEmitter {
+export class NetworkManager extends EventEmitter {
   private socket: Socket | null = null;
   private roomId: string | null = localStorage.getItem("currentRoomId");
   private playerId: string | null = localStorage.getItem("playerId");
@@ -103,8 +40,29 @@ export class NetworkManager extends BrowserEventEmitter {
   private lastGameState: GameStateUpdate | null = null;
   private sessionToken: string | null = localStorage.getItem("sessionToken");
 
-  constructor() {
-    super();
+  emit(event: string | symbol, ...args: any[]): boolean {
+    const fns = this.listeners(event);
+    if (!fns.length) return false;
+    for (const fn of fns) {
+      try {
+        fn(...args);
+      } catch (e) {
+        console.error(`Error in handler for "${String(event)}":`, e);
+      }
+    }
+    return true;
+  }
+
+  once(
+    event: string | symbol,
+    fn: (...args: any[]) => void,
+    context?: any,
+  ): this {
+    const wrapper = (...args: any[]) => {
+      this.off(event, wrapper as any);
+      fn.apply(context, args);
+    };
+    return this.on(event, wrapper, context);
   }
 
   /**

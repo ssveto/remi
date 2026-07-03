@@ -1024,14 +1024,6 @@ export class GameServer {
       logger.error({ roomId }, "Room not found");
       return;
     }
-    // const currentPlayer = room?.players.find((p) => p.id === currentPlayerId);
-    // if (!currentPlayer || !room?.shouldAIControlPlayer(currentPlayer.id)) {
-    //   logger.debug(
-    //     { roomId },
-    //     "[AI] Current player does not need AI takeover, skipping",
-    //   );
-    //   return;
-    // }
 
     const aiManager = this.aiManagers.get(roomId);
     if (!aiManager) {
@@ -1356,7 +1348,23 @@ export class GameServer {
    */
   private startNewRound(roomId: string): void {
     const gameState = this.gameStates.get(roomId);
-    if (!gameState) return;
+    if (!gameState) {
+      logger.error(
+        { roomId },
+        "startNewRound: no gameState — clients stranded",
+      );
+      this.clearTimer(`roundEnd:${roomId}`);
+      this.io
+        .to(roomId)
+        .emit(
+          SocketEvent.ERROR,
+          createError(
+            ErrorCode.GAME_NOT_STARTED,
+            "Round could not start — please restart the room",
+          ),
+        );
+      return;
+    }
 
     try {
       gameState.startNewRound();
@@ -1419,6 +1427,15 @@ export class GameServer {
     // Check if game has started
     if (!room.hasStarted) {
       socket.emit(SocketEvent.ERROR, createError(ErrorCode.GAME_NOT_STARTED));
+      return;
+    }
+    const gameState = this.gameStates.get(data.roomId);
+    if (!gameState) {
+      socket.emit(SocketEvent.ERROR, createError(ErrorCode.INVALID_GAME_STATE));
+      return;
+    }
+    if (!gameState.isRoundOver().roundOver) {
+      socket.emit(SocketEvent.ERROR, createError(ErrorCode.INVALID_GAME_STATE));
       return;
     }
     this.clearTimer(`roundEnd:${data.roomId}`);

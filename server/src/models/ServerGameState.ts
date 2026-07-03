@@ -504,7 +504,6 @@ export class ServerGameState {
       .map((c, i) => ({ c, i }))
       .filter((x) => x.c.suit === "JOKER_RED" || x.c.suit === "JOKER_BLACK");
 
-
     for (const { c: joker, i: jokerIndex } of jokerIndices) {
       // Check if this card can replace this joker
       if (!this.doesCardReplaceJoker(card, joker, meld)) continue;
@@ -513,7 +512,11 @@ export class ServerGameState {
 
       // Validate handIndex exists FIRST
       const handIndex = hand.findIndex((c) => c.id === cardId);
-      if (handIndex === -1) return { success: false, error: createError(ErrorCode.CARD_NOT_IN_HAND) };
+      if (handIndex === -1)
+        return {
+          success: false,
+          error: createError(ErrorCode.CARD_NOT_IN_HAND),
+        };
 
       // Execute replacement: put card where joker was
       meld[jokerIndex] = card;
@@ -636,7 +639,8 @@ export class ServerGameState {
     // Get card from hand
     const hand = this.getPlayerHand(playerId);
     const cardIndex = hand.findIndex((c) => c.id === cardId);
-    if (cardIndex === -1) return { success: false, error: createError(ErrorCode.CARD_NOT_IN_HAND) };
+    if (cardIndex === -1)
+      return { success: false, error: createError(ErrorCode.CARD_NOT_IN_HAND) };
     const [card] = hand.splice(cardIndex, 1);
 
     // Add to discard pile
@@ -825,8 +829,14 @@ export class ServerGameState {
    * Set player connection status
    */
   setPlayerConnected(playerId: string, connected: boolean): void {
+    const changed = this.playerConnected.get(playerId) !== connected;
     this.playerConnected.set(playerId, connected);
-    this.incrementVersion();
+    // Only bump version when it actually matters (reconnect, which is
+    // broadcast). On disconnect no broadcast follows, so the bump would
+    // silently advance the authoritative counter without any client seeing it.
+    if (changed && connected) {
+      this.incrementVersion();
+    }
   }
 
   // ==========================================================================
@@ -882,32 +892,33 @@ export class ServerGameState {
    * Get internal state format (for validators)
    * This uses the ValidatableGameState interface
    */
-   private getInternalState() {
-     return {
-       currentPlayerIndex: this.currentPlayerIndex,
-       currentPlayerId: this.getCurrentPlayerId(),
-       phase: this.phase,
-       turnNumber: this.turnNumber,
-       players: this.playerOrder.map((id) => ({
-         id,
-         name: this.playerNames.get(id) || "Unknown",
-         handSize: this.getPlayerHand(id).length,
-         hand: [...this.getPlayerHand(id)],
-         melds: this.getPlayerMelds(id).map(meld => [...meld]),
-         hasOpened: this.playersOpened.has(id),
-         isConnected: this.playerConnected.get(id) ?? true,
-         score: this.calculatePlayerScore(id),
-       })),
-       drawPileSize: this.drawPile.length,
-       discardPileTop: this.discardPile.length > 0
-         ? { ...this.discardPile[this.discardPile.length - 1] }
-         : null,
-       finishingCard: this.finishingCard ? { ...this.finishingCard } : null,
-       finishingCardDrawn: this.finishingCardDrawn,
-       gameStartedAt: this.gameStartedAt,
-       lastActionAt: Date.now(),
-     };
-   }
+  private getInternalState() {
+    return {
+      currentPlayerIndex: this.currentPlayerIndex,
+      currentPlayerId: this.getCurrentPlayerId(),
+      phase: this.phase,
+      turnNumber: this.turnNumber,
+      players: this.playerOrder.map((id) => ({
+        id,
+        name: this.playerNames.get(id) || "Unknown",
+        handSize: this.getPlayerHand(id).length,
+        hand: [...this.getPlayerHand(id)],
+        melds: this.getPlayerMelds(id).map((meld) => [...meld]),
+        hasOpened: this.playersOpened.has(id),
+        isConnected: this.playerConnected.get(id) ?? true,
+        score: this.calculatePlayerScore(id),
+      })),
+      drawPileSize: this.drawPile.length,
+      discardPileTop:
+        this.discardPile.length > 0
+          ? { ...this.discardPile[this.discardPile.length - 1] }
+          : null,
+      finishingCard: this.finishingCard ? { ...this.finishingCard } : null,
+      finishingCardDrawn: this.finishingCardDrawn,
+      gameStartedAt: this.gameStartedAt,
+      lastActionAt: Date.now(),
+    };
+  }
 
   /**
    * Get player state for client (PlayerState format - no hand)
