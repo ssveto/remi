@@ -104,6 +104,7 @@ export class GameScene extends Phaser.Scene {
   private connectionOverlay: Phaser.GameObjects.Container | null = null;
   private chatWheel: ChatWheel | null = null;
   private chatMessageDisplay: ChatMessageDisplay | null = null;
+  private roundEndBanner?: Phaser.GameObjects.Text;
 
   // -------------------------------------------------------------------------
   // State (public for handlers)
@@ -1341,7 +1342,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   public showFinalResults(results: any): void {
-    const totalScores = results;
+    const { totalScores } = results;
 
     // Normalize scores to a uniform array: { id, name, score }[]
     let scores: { id: number | string; name: string; score: number }[];
@@ -1509,6 +1510,74 @@ export class GameScene extends Phaser.Scene {
         });
       },
     });
+  }
+
+  showRoundEndBanner(winnerName: string): void {
+    // Defensive: clear any banner that's still animating
+    if (this.roundEndBanner) {
+      this.roundEndBanner.destroy();
+      this.roundEndBanner = undefined;
+    }
+
+    const cam = this.cameras.main;
+    const W = cam.width;
+    const H = cam.height;
+
+    const banner = this.add
+      .text(W / 2, H / 2, `${winnerName} odnosi ovu rundu!`, {
+        fontFamily: FONT_FAMILIES.heading,
+        fontSize: "70px",
+        color: "#ffd700",
+        fontStyle: "bold",
+        stroke: "#000000",
+        strokeThickness: 16,
+        shadow: {
+          offsetX: 0,
+          offsetY: 8,
+          color: "#000000",
+          blur: 12,
+          fill: true,
+        },
+      })
+      .setOrigin(0.5, 0.5)
+      .setScale(0)
+      .setDepth(Number.MAX_SAFE_INTEGER);
+
+    this.roundEndBanner = banner;
+
+    // Pop-in scale tween (matches triggerVictoryCelebration style)
+    this.tweens.add({
+      targets: banner,
+      scale: { from: 0, to: 1 },
+      duration: 300,
+      ease: "Back.out",
+      easeParams: [1.5],
+    });
+
+    // Hold ~2.5s, then fade out so the banner is gone before
+    // the next round's "Round N started!" toast appears.
+    this.time.delayedCall(2500, () => {
+      this.tweens.add({
+        targets: banner,
+        alpha: { from: 1, to: 0 },
+        scale: { from: banner.scale, to: 0.6 },
+        duration: 500,
+        ease: "Power2",
+        onComplete: () => {
+          banner.destroy();
+          if (this.roundEndBanner === banner) {
+            this.roundEndBanner = undefined;
+          }
+        },
+      });
+    });
+  }
+
+  hideRoundEndBanner(): void {
+    if (this.roundEndBanner) {
+      this.roundEndBanner.destroy();
+      this.roundEndBanner = undefined;
+    }
   }
 
   showChatMessage(

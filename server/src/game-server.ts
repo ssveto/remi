@@ -49,8 +49,8 @@ import {
  * Handles all Socket.io events and coordinates game logic
  */
 export class GameServer {
-  private static readonly ROUND_END_DELAY_MS = 2000;
-  private static readonly ROUND_START_DELAY_MS = 5000;
+  private static readonly ROUND_END_DELAY_MS = 500;
+  private static readonly ROUND_START_DELAY_MS = 3000;
   private static readonly SESSION_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
   private readonly actionLimiter = new RateLimiterMemory({
     points: 20, // max game actions

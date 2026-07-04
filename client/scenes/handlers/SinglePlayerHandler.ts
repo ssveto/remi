@@ -63,6 +63,8 @@ export interface GameSceneInterface {
   setCurrentRound: (round: number) => void;
   //showRoundResults: (results: RoundResults) => void;
   showFinalResults: (results: FinalResults) => void;
+  showRoundEndBanner?(winnerName: string): void;
+  hideRoundEndBanner?(): void;
   triggerVictoryCelebration: () => void;
   updateScoreDisplay?: () => void;
   getTotalScores: () => Map<number | string, number>; // ADD THIS LINE
@@ -853,12 +855,8 @@ export class SinglePlayerHandler {
 
     if (this.currentRound <= this.totalRounds) {
       // Show message about next round
-      this.gameScene.showMessage(
-        `Round ${this.currentRound - 1} complete! ${
-          winner === 0 ? "You won!" : `Player ${winner + 1} won!`
-        }`,
-        2500,
-      );
+      const winnerName = winner === 0 ? "Igrac" : `Bot ${winner + 1}`;
+      this.gameScene.showRoundEndBanner?.(winnerName);
 
       // Wait a moment, then start next round
       this.gameScene.time.delayedCall(3000, () => {
@@ -866,6 +864,7 @@ export class SinglePlayerHandler {
           `🎮 Starting round ${this.currentRound} of ${this.totalRounds}`,
         );
         this.gameScene.setCurrentRound(this.currentRound);
+        this.gameScene.hideRoundEndBanner?.();
 
         // Reset logic for new round - ONLY called here after delay!
         this.resetForNewRound();

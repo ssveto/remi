@@ -50,6 +50,8 @@ export interface MultiplayerSceneInterface {
   showRoundResults?: (results: any) => void;
   getTotalScores: () => Map<string | number, number>;
   showFinalResults?: (results: any) => void;
+  showRoundEndBanner?(winnerName: string): void;
+  hideRoundEndBanner?(): void;
   triggerVictoryCelebration: () => void;
   updateScores: () => void;
   showChatMessage: (playerName: string, message: string, isMe: boolean) => void;
@@ -126,8 +128,8 @@ export class MultiplayerHandler {
   private previousHandIds: Set<string> = new Set();
 
   private currentRound: number = 1;
-  // private totalRounds: number = 10;
-  //
+  private totalRounds: number = 10;
+
   private actionTimeoutId: ReturnType<typeof setTimeout> | null = null;
   private resyncTimeoutId: ReturnType<typeof setTimeout> | null = null;
 
@@ -897,6 +899,7 @@ export class MultiplayerHandler {
     }
 
     if (state.totalRounds !== undefined) {
+      this.totalRounds = state.totalRounds;
       this.gameScene.setNumRounds(state.totalRounds);
     }
 
@@ -1018,9 +1021,12 @@ export class MultiplayerHandler {
   }
 
   private handleRoundStarted(data: RoundStartedData): void {
+    this.gameScene.hideRoundEndBanner?.();
+
     this.lastProcessedVersion = 0;
 
     if (data.totalRounds !== undefined) {
+      this.totalRounds = data.totalRounds;
       this.gameScene.setNumRounds?.(data.totalRounds);
     }
 
@@ -1072,19 +1078,11 @@ export class MultiplayerHandler {
       });
     }
 
-    if (typeof this.gameScene.showRoundResults === "function") {
-      this.gameScene.showRoundResults?.({
-        round,
-        winner: winner.id,
-        scores: roundScores,
-        cumulativeScores,
-      });
-    } else {
-      const isWinner = winner.id === this.myPlayerId;
-      this.gameScene.showMessage(
-        `${winner.name} won round ${round}! ${isWinner ? "🎉" : "😔"}`,
-        3000,
-      );
+    // Only show the between-round banner on intermediate rounds.
+    // On the final round, handleGameOver → triggerVictoryCelebration
+    // already takes over the screen.
+    if (round < this.totalRounds) {
+      this.gameScene.showRoundEndBanner?.(winner.name);
     }
   }
 
@@ -1262,10 +1260,8 @@ export class MultiplayerHandler {
   // ===========================================================================
 
   private handleGameOver(result: any): void {
-    const isWinner: boolean = result.winner?.id === this.myPlayerId;
-    if (isWinner) {
-      this.gameScene.triggerVictoryCelebration();
-    }
+    const liveId = this.networkManager?.getPlayerId?.();
+    const isWinner: boolean = result.winner?.id === (liveId ?? this.myPlayerId);
 
     const finalResults = {
       winner: result.winner,
@@ -1275,13 +1271,10 @@ export class MultiplayerHandler {
 
     if (typeof this.gameScene.showFinalResults === "function") {
       this.gameScene.showFinalResults?.(finalResults);
-    } else {
-      const isWinner = result.winner.id === this.myPlayerId;
-      const message = isWinner
-        ? `🏆 You won the game! Final score: ${result.winner.score}`
-        : `🏆 ${result.winner.name} won the game!`;
+    }
 
-      this.gameScene.showMessage(message, 5000);
+    if (isWinner) {
+      this.gameScene.triggerVictoryCelebration();
     }
   }
 
