@@ -1184,24 +1184,88 @@ export class ServerGameState {
     }
   }
 
-  private dealInitialHands(): void {
-    for (let i = 0; i < GAME_CONFIG.INITIAL_HAND_SIZE; i++) {
-      for (const playerId of this.playerOrder) {
-        const card = this.drawPile.pop()!;
-        card.isFaceUp = true;
-        this.getPlayerHand(playerId).push(card);
+  private shouldReshuffleHand(hand: CardData[]): boolean {
+    const counts = new Map<string, number>();
+    let distinctPairsCount = 0;
+
+    for (const card of hand) {
+      if (card.suit === "JOKER_RED" || card.suit === "JOKER_BLACK") continue;
+
+      const key = `${card.suit}|${card.value}`;
+      const newCount = (counts.get(key) ?? 0) + 1;
+      counts.set(key, newCount);
+
+      // CONDITION 1: A single card type appears 3 or more times
+      if (newCount >= 3) {
+        return true;
+      }
+
+      // CONDITION 2: Keep track of distinct pairs
+      // The moment a card hits exactly 2, we found another unique pair
+      if (newCount === 2) {
+        distinctPairsCount++;
+        if (distinctPairsCount >= 3) {
+          return true;
+        }
       }
     }
 
-    logger.debug(
-      {
-        gameId: this.gameId,
-        initialHandSize: GAME_CONFIG.INITIAL_HAND_SIZE,
-      },
-      "🃏 Initial hands dealt to all active players",
-    );
+    return false;
   }
 
+  private dealInitialHands(): void {
+    const MAX_ATTEMPTS = 20;
+    let attempt = 0;
+    let handsNeedReshuffle = false;
+
+    do {
+      // 1. Return any dealt cards back to the draw pile
+      for (const playerId of this.playerOrder) {
+        const hand = this.getPlayerHand(playerId);
+        if (hand.length > 0) {
+          this.drawPile.push(...hand);
+          hand.length = 0;
+        }
+      }
+
+      this.shuffleDeck();
+
+      // 2. Deal round-robin style
+      for (let i = 0; i < GAME_CONFIG.INITIAL_HAND_SIZE; i++) {
+        for (const playerId of this.playerOrder) {
+          const card = this.drawPile.pop()!;
+          card.isFaceUp = true; // visible to the owning player, draggable on client
+          this.getPlayerHand(playerId).push(card);
+        }
+      }
+
+      attempt++;
+
+      // 3. Check if ANY player triggers a reshuffle condition
+      handsNeedReshuffle = this.playerOrder.some((id) =>
+        this.shouldReshuffleHand(this.getPlayerHand(id)),
+      );
+    } while (attempt < MAX_ATTEMPTS && handsNeedReshuffle);
+
+    // --- Logging and Guardrails ---
+
+    if (attempt >= MAX_ATTEMPTS && handsNeedReshuffle) {
+      logger.error(
+        { gameId: this.gameId, maxAttempts: MAX_ATTEMPTS },
+        "🚨 Reached max deal attempts; game starting with a potentially invalid hand configuration.",
+      );
+    } else if (attempt > 1) {
+      logger.info(
+        { gameId: this.gameId, attempts: attempt },
+        "🔀 Initial hands re-dealt due to duplicate-card check",
+      );
+    }
+
+    logger.debug(
+      { gameId: this.gameId, initialHandSize: GAME_CONFIG.INITIAL_HAND_SIZE },
+      "🃏 Initial hands successfully dealt to all active players",
+    );
+  }
   private selectFinishingCard(): void {
     // Find a non-joker card
     const nonJokers = this.drawPile.filter(
