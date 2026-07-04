@@ -303,7 +303,7 @@ export class LobbyScene extends Phaser.Scene {
     const titleFont = this.getScaledFont(CONFIG.fonts.title, this.metrics);
     const titleY = safeZone.top + safeZone.height * 0.15;
     this.titleText = this.add
-      .text(safeZone.centerX, titleY, "Multiplayer Lobby", {
+      .text(safeZone.centerX, titleY, "Lobi", {
         fontSize: titleFont.fontSize,
         fontFamily: titleFont.fontFamily,
         color: CONFIG.colors.text.primary,
@@ -434,7 +434,7 @@ export class LobbyScene extends Phaser.Scene {
     const createBtn = this.createButton(
       layout.x,
       layout.nextY(),
-      "🎮 Create Room",
+      "🎮 Kreiraj sobu",
       CONFIG.colors.buttons.create,
       "large",
     );
@@ -445,7 +445,7 @@ export class LobbyScene extends Phaser.Scene {
     const joinBtn = this.createButton(
       layout.x,
       layout.nextY(),
-      "🚪 Join Room",
+      "🚪 Pridruži se sobi",
       CONFIG.colors.buttons.join,
       "large",
     );
@@ -456,7 +456,7 @@ export class LobbyScene extends Phaser.Scene {
     const browseBtn = this.createButton(
       layout.x,
       layout.nextY(),
-      "📋 Browse Public Rooms",
+      "📋 Pretraži sobe",
       CONFIG.colors.buttons.browse,
       "large",
     );
@@ -482,7 +482,7 @@ export class LobbyScene extends Phaser.Scene {
     const label = this.createLabel(
       layout.x,
       layout.nextY(),
-      "Enter your name:",
+      "Unesite vaše ime:",
     );
     this.addToGroup(group, label);
 
@@ -491,7 +491,7 @@ export class LobbyScene extends Phaser.Scene {
       layout.x,
       inputY,
       "playerNameInput",
-      "Your Name",
+      "Vaše ime",
       GAME_CONFIG.PLAYER_NAME_MAX_LENGTH,
       CONFIG.colors.buttons.create,
     );
@@ -501,7 +501,7 @@ export class LobbyScene extends Phaser.Scene {
     const privacyLabel = this.createLabel(
       layout.x,
       layout.nextY(),
-      "Room Visibility:",
+      "Vidljivost sobe:",
     );
     this.addToGroup(group, privacyLabel);
 
@@ -513,7 +513,7 @@ export class LobbyScene extends Phaser.Scene {
     <input type="checkbox" id="isPublicCheckbox" style="width: ${
       15 * this.metrics.uiScale
     }px; height: ${15 * this.metrics.uiScale}px; margin-right: 10px;">
-    <label for="isPublicCheckbox">Make Room Private</label>
+    <label for="isPublicCheckbox">Učini sobu privatnom</label>
   </div>
 `);
     this.addToGroup(group, privacyToggle);
@@ -522,7 +522,7 @@ export class LobbyScene extends Phaser.Scene {
     const confirmBtn = this.createButton(
       layout.x,
       layout.nextY(),
-      "Create Room",
+      "Kreiraj sobu",
       CONFIG.colors.buttons.create,
       "large",
     );
@@ -578,7 +578,7 @@ export class LobbyScene extends Phaser.Scene {
     const roomLabel = this.createLabel(
       layout.x - safeZone.width * 0.1,
       layout.nextY(),
-      "Enter Room Code:",
+      "Unesite kod sobe:",
     );
     this.addToGroup(group, roomLabel);
 
@@ -599,7 +599,7 @@ export class LobbyScene extends Phaser.Scene {
     const nameLabel = this.createLabel(
       layout.x + safeZone.width * 0.1,
       layout.currentY,
-      "Your Name:",
+      "Vaše ime:",
     );
 
     this.addToGroup(group, nameLabel);
@@ -609,7 +609,7 @@ export class LobbyScene extends Phaser.Scene {
       layout.x + safeZone.width * 0.1,
       roomInputY,
       "playerNameJoinInput",
-      "Your Name",
+      "Vaše ime",
       GAME_CONFIG.PLAYER_NAME_MAX_LENGTH,
       CONFIG.colors.buttons.join,
     );
@@ -619,7 +619,7 @@ export class LobbyScene extends Phaser.Scene {
     const joinBtn = this.createButton(
       layout.x,
       layout.nextY(),
-      "Join Room",
+      "Pridruži se sobi",
       CONFIG.colors.buttons.join,
       "large",
     );
@@ -678,7 +678,7 @@ export class LobbyScene extends Phaser.Scene {
       .text(
         safeZone.centerX,
         safeZone.top + safeZone.height * 0.25,
-        `Room: ${this.currentRoomId}`,
+        `Soba: ${this.currentRoomId}`,
         {
           fontSize: fontConfigRoom.fontSize,
           fontFamily: fontConfigRoom.fontFamily,
@@ -694,7 +694,7 @@ export class LobbyScene extends Phaser.Scene {
       .text(
         safeZone.centerX,
         safeZone.top + safeZone.height * 0.3,
-        "Share this code with friends!",
+        "Podijelite ovaj kod sa prijateljima!",
         {
           fontSize: fontConfigBody.fontSize,
           fontFamily: fontConfigBody.fontFamily,
@@ -707,14 +707,14 @@ export class LobbyScene extends Phaser.Scene {
     const copyBtn = this.createButton(
       safeZone.centerX,
       safeZone.top + safeZone.height * 0.35,
-      "📋 Copy Code",
+      "📋 Kopiraj kod",
       CONFIG.colors.buttons.browse,
       "small",
     );
     copyBtn.on("pointerup", () => {
       if (this.currentRoomId) {
         navigator.clipboard.writeText(this.currentRoomId);
-        this.showMessage("Code copied!", 1500);
+        this.showMessage("Kod je kopiran!", 1500);
       }
     });
     this.addToGroup(group, copyBtn);
@@ -727,7 +727,7 @@ export class LobbyScene extends Phaser.Scene {
       .text(
         safeZone.centerX,
         safeZone.top + safeZone.height * 0.41,
-        "Players:",
+        "Igrači:",
         {
           fontSize: fontConfigHeading.fontSize,
           fontFamily: fontConfigHeading.fontFamily,
@@ -740,7 +740,7 @@ export class LobbyScene extends Phaser.Scene {
     this.startButton = this.createButton(
       safeZone.right - safeZone.width * 0.2,
       safeZone.bottom - safeZone.height * 0.1,
-      "▶️ Start Game",
+      "▶️ Pokreni igru",
       CONFIG.colors.buttons.start,
       "large",
     );
@@ -753,7 +753,7 @@ export class LobbyScene extends Phaser.Scene {
     this.addBotButton = this.createButton(
       safeZone.right - safeZone.width * 0.3,
       safeZone.centerY, // above the start button
-      "🤖 Add Bot",
+      "🤖 Dodaj bota",
       CONFIG.colors.buttons.browse, // purple, or a new color
       "small",
       150,
@@ -940,7 +940,7 @@ export class LobbyScene extends Phaser.Scene {
       this.metrics,
     );
     const title = this.add
-      .text(layout.x, layout.nextY(), "Available Public Rooms", {
+      .text(layout.x, layout.nextY(), "Dostupne sobe", {
         fontSize: fontConfigTitle.fontSize,
         fontFamily: fontConfigTitle.fontFamily,
         color: CONFIG.colors.text.primary,
@@ -952,7 +952,7 @@ export class LobbyScene extends Phaser.Scene {
     const label = this.createLabel(
       layout.x,
       layout.nextY(),
-      "Enter your name:",
+      "Unesite vaše ime:",
     );
     this.addToGroup(group, label);
 
@@ -961,7 +961,7 @@ export class LobbyScene extends Phaser.Scene {
       layout.x,
       inputY,
       "publicPlayerNameInput",
-      "Your Name",
+      "Vaše ime",
       20,
       CONFIG.colors.buttons.browse,
     );
@@ -1413,7 +1413,7 @@ export class LobbyScene extends Phaser.Scene {
     if (rooms.length === 0) {
       const fontConfig = this.getScaledFont(CONFIG.fonts.body, this.metrics);
       const noRooms = this.add
-        .text(safeZone.centerX, safeZone.centerY, "No public rooms found.", {
+        .text(safeZone.centerX, safeZone.centerY, "Nema dostupnih soba.", {
           fontSize: fontConfig.fontSize,
           fontFamily: fontConfig.fontFamily,
           color: CONFIG.colors.text.primary,

@@ -536,7 +536,7 @@ export class GameScene extends Phaser.Scene {
 
   private handleDrawPileClick(): void {
     if (!this.isMyTurn || this.currentPhase !== GamePhase.DRAW) {
-      this.showMessage("Cannot draw now");
+      this.showMessage("Ne mozes vuci kartu trenutno");
       return;
     }
 
@@ -549,7 +549,7 @@ export class GameScene extends Phaser.Scene {
 
   private handleDiscardPileClick(): void {
     if (!this.isMyTurn || this.currentPhase !== GamePhase.DRAW) {
-      this.showMessage("Cannot draw from discard now");
+      this.showMessage("Ne mozes uzeti ovu kartu");
       return;
     }
 
@@ -591,7 +591,7 @@ export class GameScene extends Phaser.Scene {
       : (this.singlePlayerHandler?.hasPlayerOpened(playerIndex) ?? false);
 
     if (!hasMelds) {
-      this.showMessage(`Player ${playerIndex + 1} has no melds yet`);
+      this.showMessage(`Igrac ${playerIndex + 1} se nije jos otvorio`);
       return;
     }
 
@@ -666,7 +666,7 @@ export class GameScene extends Phaser.Scene {
       )
       .setStrokeStyle(3, 0xffffff);
     const text = this.add
-      .text(0, 0, "📋 Lay Melds", {
+      .text(0, 0, "📋 Izbaci karte", {
         fontSize: this.currentMetrics.fontSize.normal,
         fontFamily: FONT_FAMILIES.heading,
         color: "#ffffff",
@@ -1264,7 +1264,7 @@ export class GameScene extends Phaser.Scene {
 
         players.push({
           id: i,
-          name: i === 0 ? "You" : `Bot ${i}`, // Bot numbering starts from 1 for AI
+          name: i === 0 ? "Ti" : `Bot ${i}`, // Bot numbering starts from 1 for AI
           handSize:
             state.handSizes && state.handSizes[i] ? state.handSizes[i] : 0,
           hasOpened:
@@ -1284,7 +1284,7 @@ export class GameScene extends Phaser.Scene {
     for (let i = 0; i < this.numPlayers; i++) {
       fallbackPlayers.push({
         id: i,
-        name: i === 0 ? "You" : `Bot ${i}`,
+        name: i === 0 ? "Ti" : `Bot ${i}`,
         handSize: 0,
         hasOpened: false,
         isCurrentPlayer: i === 0,
@@ -1296,7 +1296,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   private handleBackToMenu(): void {
-    UIHelpers.createModal(this, "Leave Game?", "Are you sure?", [
+    UIHelpers.createModal(this, "Napusti igru?", "Jesi siguran?", [
       { text: "Stay", callback: () => {}, color: COLORS.SECONDARY },
       {
         text: "Leave",
@@ -1335,21 +1335,13 @@ export class GameScene extends Phaser.Scene {
     this.numRounds = rounds;
     if (this.roundTitleText) {
       this.roundTitleText.setText(
-        `Round ${this.currentRound}/${this.numRounds}`,
+        `Runda ${this.currentRound}/${this.numRounds}`,
       );
     }
   }
 
   public showFinalResults(results: any): void {
-    const { winner, totalScores } = results;
-
-    // Normalize winner to a display name
-    const winnerName =
-      typeof winner === "object"
-        ? winner.name
-        : winner === 0
-          ? "You"
-          : `Bot ${winner}`;
+    const totalScores = results;
 
     // Normalize scores to a uniform array: { id, name, score }[]
     let scores: { id: number | string; name: string; score: number }[];
@@ -1365,7 +1357,7 @@ export class GameScene extends Phaser.Scene {
       // Single-player: Map<playerIndex, cumulativeScore>
       scores = Array.from(totalScores.entries()).map(([id, score]) => ({
         id,
-        name: id === 0 ? "You" : `Bot ${id}`,
+        name: id === 0 ? "Ti" : `Bot ${id}`,
         score,
       }));
     } else {
@@ -1375,34 +1367,40 @@ export class GameScene extends Phaser.Scene {
     // Sort ascending — lower score wins in Remi (winner gets -40 per round)
     const sortedScores = scores.sort((a, b) => a.score - b.score);
 
-    let message = `FINAL STANDINGS:\n`;
+    let message = "";
 
     sortedScores.forEach((player, index) => {
       const rank = index + 1;
       const medal =
         rank === 1 ? "🥇" : rank === 2 ? "🥈" : rank === 3 ? "🥉" : `${rank}.`;
-      message += `${medal} ${player.name}: ${player.score} points\n`;
+      message += `${medal} ${player.name}: ${player.score} poena\n`;
     });
 
-    UIHelpers.createModal(this, "Game Complete!", message, [
+    UIHelpers.createModal(this, "Igra zavrsena!", message, [
       {
-        text: "Back to Menu",
-        callback: () => {
+        text: "Nazad na pocetni meni",
+        callback: async () => {
+          if (this.isMultiplayer) {
+            await this.multiplayerHandler?.leaveRoom();
+            this.multiplayerHandler?.disconnect();
+          }
+          this.scene.stop(SCENE_KEYS.GAME);
           this.scene.start(SCENE_KEYS.MENU);
         },
         color: COLORS.PRIMARY,
       },
       {
-        text: "Play Again",
+        text: "Igraj opet",
         callback: async () => {
           this.totalScores.clear();
           this.currentRound = 1;
 
           if (this.isMultiplayer) {
-            await this.multiplayerHandler?.leaveRoom();
-            this.multiplayerHandler?.disconnect();
+            const networkManager = this.networkManager;
             this.scene.stop(SCENE_KEYS.GAME);
-            this.scene.start(SCENE_KEYS.MENU);
+            this.scene.start(SCENE_KEYS.LOBBY, {
+              networkManager: networkManager!,
+            });
           } else {
             this.singlePlayerHandler?.destroy();
             // Clean up old visual state before starting new game

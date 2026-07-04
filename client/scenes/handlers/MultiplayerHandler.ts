@@ -291,7 +291,7 @@ export class MultiplayerHandler {
     const myIndex = this.getMyPlayerIndex();
     if (this.hasPlayerOpened(myIndex)) {
       this.gameScene.showMessage(
-        "You can't take the finishing card if you already have melds!",
+        "Ne mozes uzeti ovu kartu ukoliko si se vec otvorio!",
       );
       return;
     }
@@ -495,7 +495,7 @@ export class MultiplayerHandler {
     );
 
     if (!canAdd.valid) {
-      this.gameScene.showMessage(canAdd.error || "Cannot add to meld");
+      this.gameScene.showMessage(canAdd.error || "Nije moguce dodati tu kartu");
       this.snapBackCard(cardGO);
       return false;
     }
@@ -519,12 +519,12 @@ export class MultiplayerHandler {
    */
   handleLayMelds(selectedCards: Card[]): boolean {
     if (this.isActionPending) {
-      this.gameScene.showMessage("Please wait, action in progress...");
+      this.gameScene.showMessage("Sacekaj, potez u toku...");
       return false;
     }
 
     if (this.resyncPending) {
-      this.gameScene.showMessage("Re‑syncing, please wait...");
+      this.gameScene.showMessage("Re‑syncing, molim sacekaj...");
       return false;
     }
 
@@ -549,7 +549,9 @@ export class MultiplayerHandler {
     // Check must keep one card for discard
     const handSize = this.gameScene.handManager.getHandCards().length;
     if (handSize === selectedCards.length) {
-      this.gameScene.showMessage("Must keep at least one card to discard");
+      this.gameScene.showMessage(
+        "Moras izbaciti posljednju kartu kako bi pobijedio",
+      );
       return false;
     }
 
@@ -584,16 +586,16 @@ export class MultiplayerHandler {
 
   handleSkipMeld(): void {
     if (this.isActionPending) {
-      this.gameScene.showMessage("Please wait, action in progress...");
+      this.gameScene.showMessage("Sacekaj, potez u toku...");
       return;
     }
 
     if (this.resyncPending) {
-      this.gameScene.showMessage("Re‑syncing, please wait...");
+      this.gameScene.showMessage("Re‑syncing, molim sacekaj...");
       return;
     }
     if (!this.gameScene.isMyTurn) {
-      this.gameScene.showMessage("Not your turn");
+      this.gameScene.showMessage("Nije tvoj red");
       return;
     }
 
@@ -1010,7 +1012,7 @@ export class MultiplayerHandler {
         clearTimeout(this.resyncTimeoutId);
         this.resyncTimeoutId = null;
       }
-      this.gameScene.showMessage("Re‑sync complete.", 2000);
+      this.gameScene.showMessage("Re‑sync gotov.", 2000);
     }
   }
 

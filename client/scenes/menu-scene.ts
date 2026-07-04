@@ -318,18 +318,13 @@ export class MenuScene extends Phaser.Scene {
     console.log("Settings clicked");
 
     const message = this.add
-      .text(
-        this.scale.width / 2,
-        this.scale.height / 2,
-        "Settings coming soon!",
-        {
-          fontSize: `32px`,
-          fontFamily: FONT_FAMILIES.data,
-          color: "#ffffff",
-          backgroundColor: "#000000",
-          padding: { x: 20, y: 10 },
-        },
-      )
+      .text(this.scale.width / 2, this.scale.height / 2, "Uskoro!", {
+        fontSize: `32px`,
+        fontFamily: FONT_FAMILIES.data,
+        color: "#ffffff",
+        backgroundColor: "#000000",
+        padding: { x: 20, y: 10 },
+      })
       .setOrigin(0.5)
       .setDepth(1000);
 

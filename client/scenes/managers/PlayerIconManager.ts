@@ -9,9 +9,17 @@ import { FONT_FAMILIES } from "../../lib/fonts";
 // =============================================================================
 
 export const PLAYER_ICON_CONFIG = {
-  SPACING: 85,
-  CIRCLE_RADIUS: 35,
+  SPACING: 90,
+  CIRCLE_RADIUS: 37,
   INDICATOR_RADIUS: 6,
+
+  // Halo
+  INNER_RADIUS_OFFSET: 2,
+
+  HALO: {
+    WARNING: { color: 0xffaa00, cycleMs: 1200, scalePeak: 1.1 },
+    PANIC: { color: 0xff3333, cycleMs: 600, scalePeak: 1.15 },
+  } as const,
 
   // Colors
   CIRCLE_FILL: 0x666666,
@@ -24,6 +32,8 @@ export const PLAYER_ICON_CONFIG = {
   NAME_FONT_SIZE: "16px",
   COUNT_FONT_SIZE: "14px",
 } as const;
+
+//const HALO_DEBUG_STATE: TensionState = "WARNING";
 
 // =============================================================================
 // TYPES
@@ -39,11 +49,15 @@ export interface PlayerDisplayInfo {
   score?: number;
 }
 
+export type TensionState = "SAFE" | "WARNING" | "PANIC";
+
 export interface SelfPlayerIcon {
   playerIndex: number;
   container: Phaser.GameObjects.Container;
   circle: Phaser.GameObjects.Arc;
   nameText: Phaser.GameObjects.Text;
+  innerGlow: Phaser.GameObjects.Arc;
+  haloState: TensionState;
 }
 
 export interface PlayerIcon {
@@ -54,6 +68,8 @@ export interface PlayerIcon {
   cardCount: Phaser.GameObjects.Text;
   meldIndicator: Phaser.GameObjects.Arc;
   viewIndicator: Phaser.GameObjects.Image;
+  innerGlow: Phaser.GameObjects.Arc;
+  haloState: TensionState;
 }
 
 export interface PlayerIconManagerConfig {
@@ -141,6 +157,7 @@ export class PlayerIconManager {
     x: number,
     y: number,
   ): SelfPlayerIcon {
+    const innerGlow = this.createInnerGlow();
     const circle = this.scene.add
       .circle(
         0,
@@ -166,7 +183,11 @@ export class PlayerIconManager {
       this.setCurrentPlayerStyle(circle, true);
     }
 
-    const container = this.scene.add.container(x, y, [circle, nameText]);
+    const container = this.scene.add.container(x, y, [
+      circle,
+      innerGlow,
+      nameText,
+    ]);
     container.setDepth(DEPTHS.UI);
 
     return {
@@ -174,6 +195,8 @@ export class PlayerIconManager {
       container,
       circle,
       nameText,
+      innerGlow,
+      haloState: "SAFE",
     };
   }
 
@@ -186,6 +209,7 @@ export class PlayerIconManager {
     x: number,
     y: number,
   ): PlayerIcon {
+    const innerGlow = this.createInnerGlow();
     // Circle avatar
     const circle = this.scene.add
       .circle(
@@ -238,6 +262,7 @@ export class PlayerIconManager {
     // Container for all elements
     const container = this.scene.add.container(x, y, [
       circle,
+      innerGlow,
       nameText,
       cardCount,
       meldIndicator,
@@ -275,38 +300,10 @@ export class PlayerIconManager {
       cardCount,
       meldIndicator,
       viewIndicator,
+      innerGlow,
+      haloState: "SAFE",
     };
   }
-
-  // updateLayout(metrics?: LayoutMetrics): void {
-  //   if (this.playerIcons.size === 0) return;
-
-  //   if (metrics) {
-  //     this.layoutMetrics = metrics;
-  //   }
-
-  //   if (!this.layoutMetrics || this.playerIcons.size === 0) return;
-
-  //   const { safeZone, uiScale } = this.layoutMetrics;
-
-  //   // Example: Place icons on the right side, vertically centered-ish
-  //   // You can adjust these anchors to suit your design (e.g. top right corner)
-  //   const anchorX = safeZone.right - safeZone.width * 0.01; // 5% margin from right
-  //   const anchorY = safeZone.top + safeZone.height * 0.21; // 5% margin from top
-
-  //   let iconIndex = 0;
-  //   this.playerIcons.forEach((icon) => {
-  //     // Calculate Y based on index
-  //     const y = anchorY + iconIndex * PLAYER_ICON_CONFIG.SPACING * uiScale;
-
-  //     icon.container.setScale(uiScale);
-
-  //     // Animate or set position
-  //     icon.container.setPosition(anchorX, y);
-
-  //     iconIndex++;
-  //   });
-  // }
 
   updateLayout(metrics?: LayoutMetrics): void {
     if (metrics) this.layoutMetrics = metrics;
@@ -316,7 +313,7 @@ export class PlayerIconManager {
 
     const { safeZone, uiScale } = this.layoutMetrics;
     const anchorX = safeZone.right - safeZone.width * 0.01;
-    const anchorY = safeZone.top + safeZone.height * 0.21;
+    const anchorY = safeZone.top + safeZone.height * 0.15;
 
     const players = this.config.getPlayersInfo();
     let iconIndex = 0;
@@ -353,6 +350,10 @@ export class PlayerIconManager {
             this.selfIcon.circle,
             player.isCurrentPlayer,
           );
+          this.applyHaloState(
+            this.selfIcon,
+            this.resolveTensionState(player.handSize),
+          );
         }
         return;
       }
@@ -382,6 +383,7 @@ export class PlayerIconManager {
 
     // Update current player highlight
     this.setCurrentPlayerStyle(icon.circle, player.isCurrentPlayer);
+    this.applyHaloState(icon, this.resolveTensionState(player.handSize));
   }
 
   /**
@@ -396,6 +398,7 @@ export class PlayerIconManager {
     if (!icon) return;
 
     icon.cardCount.setText(`${player.handSize}`);
+    this.applyHaloState(icon, this.resolveTensionState(player.handSize));
   }
 
   /**
@@ -588,9 +591,54 @@ export class PlayerIconManager {
     const icon = this.playerIcons.get(playerIndex);
     if (!icon) return;
 
+    this.scene.tweens.killTweensOf(icon.innerGlow);
     icon.circle.removeAllListeners();
     icon.container.destroy();
     this.playerIcons.delete(playerIndex);
+  }
+
+  private resolveTensionState(handSize: number): TensionState {
+    //if (HALO_DEBUG_STATE !== "SAFE") return HALO_DEBUG_STATE; // TEMP DEBUG
+    if (handSize === 1) return "PANIC";
+    if (handSize === 2) return "WARNING";
+    return "SAFE";
+  }
+  private createInnerGlow(): Phaser.GameObjects.Arc {
+    return this.scene.add.circle(
+      0,
+      0,
+      PLAYER_ICON_CONFIG.CIRCLE_RADIUS - PLAYER_ICON_CONFIG.INNER_RADIUS_OFFSET,
+      0x000000,
+      0,
+    );
+  }
+
+  private applyHaloState(
+    target: { innerGlow: Phaser.GameObjects.Arc; haloState: TensionState },
+    state: TensionState,
+  ): void {
+    if (target.haloState === state) return;
+    target.haloState = state;
+
+    this.scene.tweens.killTweensOf(target.innerGlow);
+
+    if (state === "SAFE") {
+      target.innerGlow.setAlpha(0);
+      return;
+    }
+
+    const { color, cycleMs } = PLAYER_ICON_CONFIG.HALO[state];
+    target.innerGlow.setFillStyle(color);
+    target.innerGlow.setAlpha(0.15);
+
+    this.scene.tweens.add({
+      targets: target.innerGlow,
+      alpha: { from: 0.15, to: 0.65 },
+      duration: cycleMs / 2,
+      yoyo: true,
+      repeat: -1,
+      ease: "Sine.easeInOut",
+    });
   }
 
   /**
@@ -598,11 +646,13 @@ export class PlayerIconManager {
    */
   destroy(): void {
     this.playerIcons.forEach((icon) => {
+      this.scene.tweens.killTweensOf(icon.innerGlow);
       icon.circle.removeAllListeners();
       icon.container.destroy();
     });
     this.playerIcons.clear();
     if (this.selfIcon) {
+      this.scene.tweens.killTweensOf(this.selfIcon.innerGlow);
       this.selfIcon.circle.removeAllListeners();
       this.selfIcon.container.destroy();
       this.selfIcon = null;
@@ -632,9 +682,9 @@ export class PlayerIconManager {
   /**
    * Truncate long names with ellipsis
    */
-   private truncateName(name: string, maxLength: number = 6): string {
-     const chars = Array.from(name); // code points, not UTF-16 units
-     if (chars.length <= maxLength) return name;
-     return chars.slice(0, maxLength - 1).join("") + "…";
-   }
+  private truncateName(name: string, maxLength: number = 6): string {
+    const chars = Array.from(name); // code points, not UTF-16 units
+    if (chars.length <= maxLength) return name;
+    return chars.slice(0, maxLength - 1).join("") + "…";
+  }
 }
