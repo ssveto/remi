@@ -479,11 +479,7 @@ export class LobbyScene extends Phaser.Scene {
       this.metrics.uiScale,
     );
 
-    const label = this.createLabel(
-      layout.x,
-      layout.nextY(),
-      "Unesite vaše ime:",
-    );
+    const label = this.createLabel(layout.x, layout.nextY(), "Unesi ime:");
     this.addToGroup(group, label);
 
     const inputY = layout.currentY + 50 * this.metrics.uiScale; // Scale spacing too
@@ -491,7 +487,7 @@ export class LobbyScene extends Phaser.Scene {
       layout.x,
       inputY,
       "playerNameInput",
-      "Vaše ime",
+      "Ime",
       GAME_CONFIG.PLAYER_NAME_MAX_LENGTH,
       CONFIG.colors.buttons.create,
     );
@@ -578,7 +574,7 @@ export class LobbyScene extends Phaser.Scene {
     const roomLabel = this.createLabel(
       layout.x - safeZone.width * 0.1,
       layout.nextY(),
-      "Unesite kod sobe:",
+      "Unesi kod sobe:",
     );
     this.addToGroup(group, roomLabel);
 
@@ -599,7 +595,7 @@ export class LobbyScene extends Phaser.Scene {
     const nameLabel = this.createLabel(
       layout.x + safeZone.width * 0.1,
       layout.currentY,
-      "Vaše ime:",
+      "Ime:",
     );
 
     this.addToGroup(group, nameLabel);
@@ -609,7 +605,7 @@ export class LobbyScene extends Phaser.Scene {
       layout.x + safeZone.width * 0.1,
       roomInputY,
       "playerNameJoinInput",
-      "Vaše ime",
+      "Ime",
       GAME_CONFIG.PLAYER_NAME_MAX_LENGTH,
       CONFIG.colors.buttons.join,
     );
@@ -949,11 +945,7 @@ export class LobbyScene extends Phaser.Scene {
       .setOrigin(0.5);
     this.addToGroup(group, title);
 
-    const label = this.createLabel(
-      layout.x,
-      layout.nextY(),
-      "Unesite vaše ime:",
-    );
+    const label = this.createLabel(layout.x, layout.nextY(), "Unesi ime:");
     this.addToGroup(group, label);
 
     const inputY = layout.currentY + 50 * this.metrics.uiScale;
@@ -961,7 +953,7 @@ export class LobbyScene extends Phaser.Scene {
       layout.x,
       inputY,
       "publicPlayerNameInput",
-      "Vaše ime",
+      "Ime",
       20,
       CONFIG.colors.buttons.browse,
     );
