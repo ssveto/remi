@@ -63,7 +63,7 @@ export class MenuScene extends Phaser.Scene {
       .text(
         m.safeZone.centerX,
         m.safeZone.top + m.safeZone.height * 0.2,
-        "Card Game",
+        "Igra sa kartama",
         {
           fontSize: `22px`,
           fontFamily: FONT_FAMILIES.heading,
