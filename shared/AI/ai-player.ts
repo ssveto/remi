@@ -114,17 +114,26 @@ export class AIPlayer {
         simulatedHand,
       );
 
-      if (meldsToLay.length === 0) {
-        return false;
-      }
-
-      // Check if discard card is used
+      // Check if discard card is used in new melds
       const discardCardIsInMelds = meldsToLay.some((meld) =>
         meld.some((card) => card.id === topDiscard.id),
       );
 
       if (!discardCardIsInMelds) {
-        return false;
+        // If opened, also check if the card can be added to existing table melds
+        if (hasOpened) {
+          const allTableMelds = this.getAllTableMelds(logic, state);
+          const canAddToTableMeld = allTableMelds.some((tableMeld) =>
+            this.canAddCardToMeld(topDiscard, tableMeld.cards),
+          );
+          if (!canAddToTableMeld) {
+            return false;
+          }
+          // Card can be added to a table meld — worth picking up
+          // (the drewFromDiscard constraint will be satisfied via addToMeld)
+        } else {
+          return false;
+        }
       }
 
       // Check 51-point requirement
@@ -156,7 +165,7 @@ export class AIPlayer {
           if (wouldHelp) return true;
         }
 
-        // Score improvement check (simplified - no Monte Carlo blocking)
+        // Score improvement check — lower threshold when draw pile is low
         const currentSolution = await this.solveHandWithValidation(
           hand,
           logic,
@@ -164,7 +173,11 @@ export class AIPlayer {
         );
         const improvement = solution.totalScore - currentSolution.totalScore;
 
-        return improvement >= 2;
+        // When draw pile is low, be more aggressive (any useful card is worth picking up)
+        const drawPileSize = state.drawPileSize ?? 50;
+        const threshold = drawPileSize < 10 ? 0 : 2;
+
+        return improvement >= threshold;
       }
 
       // Medium/Easy
@@ -591,7 +604,7 @@ export class AIPlayer {
 
           // Dead cards (can't form any meld) should be discarded
           if (this.isDeadCard(card, fullHand)) {
-            score -= 50; // Dead cards should be discarded = LOWER score
+            score -= 80; // Dead cards should be discarded = LOWER score
           }
         }
 
@@ -1163,6 +1176,10 @@ export class AIPlayer {
     if (candidate.totalScore > current.totalScore + 5) return true;
     if (current.totalScore > candidate.totalScore + 5) return false;
     if (Math.abs(candidate.totalScore - current.totalScore) <= 5) {
+      // Prioritize fewer remaining cards (closer to winning)
+      if (candidate.remainingCards.length !== current.remainingCards.length) {
+        return candidate.remainingCards.length < current.remainingCards.length;
+      }
       return candidate.deadwoodValue < current.deadwoodValue;
     }
     return candidate.totalScore > current.totalScore;
