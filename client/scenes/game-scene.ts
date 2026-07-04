@@ -1378,7 +1378,7 @@ export class GameScene extends Phaser.Scene {
 
     UIHelpers.createModal(this, "Igra zavrsena!", message, [
       {
-        text: "Nazad na pocetni meni",
+        text: "Izadji",
         callback: async () => {
           if (this.isMultiplayer) {
             await this.multiplayerHandler?.leaveRoom();
