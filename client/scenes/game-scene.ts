@@ -1524,7 +1524,7 @@ export class GameScene extends Phaser.Scene {
     const H = cam.height;
 
     const banner = this.add
-      .text(W / 2, H / 2, `${winnerName} odnosi ovu rundu!`, {
+      .text(W / 2, H / 2, `Bravo, ${winnerName}! Ova runda je tvoja!`, {
         fontFamily: FONT_FAMILIES.heading,
         fontSize: "70px",
         color: "#ffd700",
