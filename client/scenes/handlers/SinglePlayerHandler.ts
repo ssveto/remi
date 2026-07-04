@@ -63,6 +63,7 @@ export interface GameSceneInterface {
   setCurrentRound: (round: number) => void;
   //showRoundResults: (results: RoundResults) => void;
   showFinalResults: (results: FinalResults) => void;
+  triggerVictoryCelebration: () => void;
   updateScoreDisplay?: () => void;
   getTotalScores: () => Map<number | string, number>; // ADD THIS LINE
 
@@ -872,6 +873,10 @@ export class SinglePlayerHandler {
     } else {
       // Game is completely over - show final results
       this.gameScene.showMessage("Game Over!", 3000);
+
+      if (winner === 0) {
+        this.gameScene.triggerVictoryCelebration();
+      }
 
       const finalResults = {
         winner,

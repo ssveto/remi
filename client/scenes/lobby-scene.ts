@@ -690,7 +690,7 @@ export class LobbyScene extends Phaser.Scene {
       .text(
         safeZone.centerX,
         safeZone.top + safeZone.height * 0.3,
-        "Podijelite ovaj kod sa prijateljima!",
+        "Podijeli ovaj kod sa prijateljima!",
         {
           fontSize: fontConfigBody.fontSize,
           fontFamily: fontConfigBody.fontFamily,

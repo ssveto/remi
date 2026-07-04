@@ -1297,9 +1297,9 @@ export class GameScene extends Phaser.Scene {
 
   private handleBackToMenu(): void {
     UIHelpers.createModal(this, "Napusti igru?", "Jesi siguran?", [
-      { text: "Stay", callback: () => {}, color: COLORS.SECONDARY },
+      { text: "Ostani", callback: () => {}, color: COLORS.SECONDARY },
       {
-        text: "Leave",
+        text: "Napusti",
         callback: async () => {
           await this.multiplayerHandler?.leaveRoom();
           this.multiplayerHandler?.disconnect();
@@ -1417,6 +1417,100 @@ export class GameScene extends Phaser.Scene {
       },
     ]);
   }
+  public triggerVictoryCelebration(): void {
+    // Purely visual. Caller is responsible for the winner-only gate.
+    const scene = this;
+    const cam = scene.cameras.main;
+    const W = cam.width;
+    const H = cam.height;
+
+    // -- 2) Zero-asset confetti texture (generated once, reused) --
+    if (!scene.textures.exists("confetti")) {
+      const gfx = scene.make.graphics({ x: 0, y: 0 }, false);
+      gfx.fillStyle(0xffffff, 1);
+      gfx.fillRect(0, 0, 8, 16);
+      gfx.generateTexture("confetti", 8, 16);
+      gfx.destroy();
+    }
+
+    // Vibrant cycle: gold, hot-pink, cyan, purple, orange.
+    const colors = [0xffd700, 0xff1493, 0x00ffff, 0x9b59b6, 0xff8c00];
+
+    const emitter = scene.add.particles(0, -20, "confetti", {
+      x: { min: 0, max: W }, // spans full canvas width
+      y: -20, // rain from just above the top edge
+      lifespan: 3000,
+      frequency: 40,
+      speedY: { min: 120, max: 360 },
+      speedX: { min: -60, max: 60 },
+      gravityY: 80,
+      rotate: { start: -720, end: 720, ease: "Linear" },
+      scale: { start: 1, end: 0.5 }, // shrink slightly over time
+      alpha: { start: 1, end: 0.85 },
+      tint: colors.length, // cycle through the array
+      emitting: true,
+    });
+    emitter.setDepth(Number.MAX_SAFE_INTEGER);
+
+    scene.time.delayedCall(7000, () => {
+      emitter.stop(); // no new particles
+      scene.tweens.killTweensOf(victory); // freeze the looping pulse
+      scene.tweens.add({
+        targets: victory,
+        alpha: { from: 1, to: 0 },
+        scale: { from: victory.scale, to: 0.6 }, // subtle shrink on the way out
+        duration: 400,
+        ease: "Sine.InOut",
+        onComplete: () => {
+          victory.destroy();
+          emitter.destroy(); // optional: free the GPU resources
+        },
+      });
+    });
+
+    // -- 3) Juicy "VICTORY!" text (centered, premium style) --
+    const victory = scene.add
+      .text(W / 2, H / 2, "Pobjeda!", {
+        fontFamily: FONT_FAMILIES.heading, // reuse repo's font token
+        fontSize: "100px",
+        color: "#ffd700",
+        fontStyle: "bold",
+        stroke: "#000000",
+        strokeThickness: 16,
+        shadow: {
+          offsetX: 0,
+          offsetY: 8,
+          color: "#000000",
+          blur: 12,
+          fill: true,
+        },
+      })
+      .setOrigin(0.5, 0.5)
+      .setScale(0)
+      .setDepth(Number.MAX_SAFE_INTEGER);
+
+    // -- 4a) Pop-in tween: Back.easeOut with overshoot, slight rotation --
+    scene.tweens.add({
+      targets: victory,
+      scale: { from: 0, to: 1 },
+      angle: { from: -15, to: 0 },
+      duration: 700,
+      ease: "Back.out",
+      easeParams: [1.8], // overshoot amount → heavy bounce
+      onComplete: () => {
+        // -- 4b) Looping gentle pulse (yoyo) --
+        scene.tweens.add({
+          targets: victory,
+          scale: { from: 1, to: 1.1 },
+          duration: 800,
+          yoyo: true,
+          repeat: -1,
+          ease: "Sine.InOut",
+        });
+      },
+    });
+  }
+
   showChatMessage(
     playerName: string,
     message: string,

@@ -50,6 +50,7 @@ export interface MultiplayerSceneInterface {
   showRoundResults?: (results: any) => void;
   getTotalScores: () => Map<string | number, number>;
   showFinalResults?: (results: any) => void;
+  triggerVictoryCelebration: () => void;
   updateScores: () => void;
   showChatMessage: (playerName: string, message: string, isMe: boolean) => void;
 
@@ -1261,6 +1262,11 @@ export class MultiplayerHandler {
   // ===========================================================================
 
   private handleGameOver(result: any): void {
+    const isWinner: boolean = result.winner?.id === this.myPlayerId;
+    if (isWinner) {
+      this.gameScene.triggerVictoryCelebration();
+    }
+
     const finalResults = {
       winner: result.winner,
       totalScores: result.finalScores || [],
