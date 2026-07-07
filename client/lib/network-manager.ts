@@ -686,4 +686,7 @@ export class NetworkManager extends EventEmitter {
   getLastGameState(): GameStateUpdate | null {
     return this.lastGameState;
   }
+  clearGameState(): void {
+    this.lastGameState = null;
+  }
 }

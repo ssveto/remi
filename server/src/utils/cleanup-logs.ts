@@ -1,5 +1,5 @@
 // server/src/utils/cleanup-logs.ts
-import { readdir, stat, unlink } from "fs/promises";
+import { readdir, stat, unlink, mkdir } from "fs/promises";
 import { join } from "path";
 import logger from "./logger";
 import * as path from "path";
@@ -10,7 +10,16 @@ const MAX_AGE_MS = ENV.LOG_RETENTION_DAYS * 24 * 60 * 60 * 1000;
 
 export async function cleanupOldLogs(): Promise<void> {
   try {
-    const files = await readdir(LOG_DIR);
+    let files: string[];
+    try {
+      files = await readdir(LOG_DIR);
+    } catch (err: any) {
+      if (err.code === "ENOENT") {
+        await mkdir(LOG_DIR, { recursive: true });
+        return; // nothing to clean
+      }
+      throw err;
+    }
     const now = Date.now();
     let deletedCount = 0;
 

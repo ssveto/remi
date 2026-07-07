@@ -1057,11 +1057,17 @@ export class ServerGameState {
       };
     });
 
+    const gameWinnerId = this.playerOrder.reduce((best, current) => {
+      const bestScore = this.cumulativeScores.get(best) ?? Infinity;
+      const currentScore = this.cumulativeScores.get(current) ?? Infinity;
+      return currentScore < bestScore ? current : best;
+    });
+
     return {
       winner: {
-        id: winnerId,
+        id: gameWinnerId,
         name: this.playerNames.get(winnerId) || "Unknown",
-        score: this.cumulativeScores.get(winnerId) || 0,
+        score: this.cumulativeScores.get(gameWinnerId) || 0,
       },
       finalScores,
       roundResults: this.getRoundResults(),

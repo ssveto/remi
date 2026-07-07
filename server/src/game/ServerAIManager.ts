@@ -2,8 +2,12 @@
 import { IRemiGame } from "../../../shared/AI/interfaceRemi";
 import { AIPlayer, AIDifficulty } from "../../../shared/AI/ai-player";
 import { Card } from "../../../shared/AI/card";
-import type { CardData } from "../../../shared/types/card-data.types";
+import {
+  cardsToCardData,
+  type CardData,
+} from "../../../shared/types/card-data.types";
 import logger from "../utils/logger";
+import { MeldValidator } from "../../../shared/index";
 
 // Extend the interface locally or globally to support emergency recovery methods cleanly
 export interface IRecoverableRemiGame extends IRemiGame {
@@ -24,7 +28,7 @@ export class ServerAIManager {
   constructor(config?: Partial<ServerAIConfig>) {
     this.config = {
       difficulty: config?.difficulty ?? AIDifficulty.EXPERT,
-      thinkDelay: config?.thinkDelay ?? 500,
+      thinkDelay: config?.thinkDelay ?? 0,
       randomness: config?.randomness ?? 0.05,
     };
   }
@@ -79,6 +83,7 @@ export class ServerAIManager {
     const handSizeBeforeDraw = remi.getPlayerHand(playerIndex).length;
 
     let drawSuccess = false;
+    let drawnCardId: string | null = null;
 
     if (handSizeBeforeDraw >= 15) {
       // Recovery: previous turn ended without discarding. Skip draw, go to meld/discard.
@@ -96,6 +101,9 @@ export class ServerAIManager {
       if (await ai.shouldDrawFromDiscard(remi, playerIndex)) {
         logger.debug({ playerIndex }, "AI drawing from discard");
         drawSuccess = remi.drawFromDiscard(playerIndex);
+        if (drawSuccess && topDiscardBeforeDraw) {
+          drawnCardId = topDiscardBeforeDraw.id;
+        }
         if (drawSuccess && topDiscardBeforeDraw) {
           this.notifyOpponentAction(playerIndex, "pick_discard", {
             id: topDiscardBeforeDraw.id,
@@ -183,6 +191,75 @@ export class ServerAIManager {
           "AI meld validation failed, skipping melds",
         );
         plan.meldsToLay = [];
+        plan.cardsToAddToMelds = [];
+      }
+    }
+
+    if (drawnCardId) {
+      const planMelds = plan.meldsToLay ?? [];
+      const planAdditions = plan.cardsToAddToMelds ?? [];
+      const usedCardIds = new Set<string>([
+        ...planMelds.flatMap((m) => m.map((c) => c.id)),
+        ...planAdditions.map((a) => a.card.id),
+      ]);
+
+      if (!usedCardIds.has(drawnCardId)) {
+        const drawnCard = remi
+          .getPlayerHand(playerIndex)
+          .find((c) => c.id === drawnCardId);
+
+        if (drawnCard) {
+          const drawnCardData = cardsToCardData([drawnCard])[0];
+          const state = remi.getState();
+          const hasOpened = remi.hasPlayerOpened(playerIndex);
+          // Opening this turn enables lay-offs because layDownMelds runs
+          // before the additions loop sets hasOpened[player] = true
+          const isOpeningThisTurn = planMelds.length > 0;
+          const legallyAllowedToLayOff = hasOpened || isOpeningThisTurn;
+
+          let injected = false;
+
+          if (legallyAllowedToLayOff) {
+            for (
+              let owner = 0;
+              owner < state.numPlayers && !injected;
+              owner++
+            ) {
+              const ownerMelds = remi.getPlayerMelds(owner);
+              for (let mIdx = 0; mIdx < ownerMelds.length; mIdx++) {
+                const meldData = cardsToCardData(ownerMelds[mIdx]);
+                if (MeldValidator.canAddToMeld(drawnCardData, meldData)) {
+                  plan.cardsToAddToMelds = [
+                    ...(plan.cardsToAddToMelds ?? []),
+                    { card: drawnCard, meldOwner: owner, meldIndex: mIdx },
+                  ];
+                  logger.warn(
+                    {
+                      playerIndex,
+                      drawnCardId,
+                      meldOwner: owner,
+                      meldIndex: mIdx,
+                    },
+                    "AI plan missing discard-drawn card; injected into table meld",
+                  );
+                  injected = true;
+                  break;
+                }
+              }
+            }
+            if (!injected) {
+              logger.error(
+                { playerIndex, drawnCardId },
+                "AI drew from discard but no table meld accepts the card; turn will be skipped",
+              );
+            }
+          } else {
+            logger.error(
+              { playerIndex, drawnCardId },
+              "AI drew from discard but cannot lay off (not opened and not opening this turn)",
+            );
+          }
+        }
       }
     }
 

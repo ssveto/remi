@@ -10,7 +10,7 @@ import { FONT_FAMILIES } from "../../lib/fonts";
 
 export const PLAYER_ICON_CONFIG = {
   SPACING: 90,
-  CIRCLE_RADIUS: 37,
+  CIRCLE_RADIUS: 40,
   INDICATOR_RADIUS: 6,
 
   // Halo

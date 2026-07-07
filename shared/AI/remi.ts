@@ -60,6 +60,8 @@ export class Remi {
   #finishingCard: Card | null = null;
   #finishingCardDrawn: boolean = false;
   #turnNumber: number = 0;
+  #drewFromDiscard: boolean = false;
+  #discardCardDrawnId: string | null = null;
 
   constructor() {}
 
@@ -75,6 +77,10 @@ export class Remi {
     this.#currentPlayer = 0;
     this.#phase = GamePhase.DRAW;
     this.#turnNumber = 0;
+
+    this.#drewFromDiscard = false;
+    this.#discardCardDrawnId = null;
+    this.#finishingCardDrawn = false;
 
     this.#deck = new Deck(getNumDecks(numPlayers));
     this.#playerHands = [];
@@ -131,7 +137,6 @@ export class Remi {
   public hasDrawnFinishingCard(): boolean {
     return this.#finishingCardDrawn;
   }
-
 
   #createValidatableState(): ValidatableGameState {
     const state = this.getState();
@@ -254,6 +259,8 @@ export class Remi {
         this.#deck.discardPile.push(restored);
       }
     }
+    this.#drewFromDiscard = false;
+    this.#discardCardDrawnId = null;
     this.#phase = snapshot.phase;
     this.#finishingCardDrawn = false;
   }
@@ -271,6 +278,9 @@ export class Remi {
     card.flip();
     this.#playerHands[playerIndex].push(card);
 
+    this.#drewFromDiscard = true;
+    this.#discardCardDrawnId = card.id;
+
     this.#events.emit({
       type: GameEventType.CARD_DRAWN_FROM_DISCARD,
       timestamp: Date.now(),
@@ -284,7 +294,7 @@ export class Remi {
   }
 
   public takeFinishingCard(playerIndex: number): boolean {
-     if (this.#finishingCardDrawn) return false
+    if (this.#finishingCardDrawn) return false;
     const gameState = this.#createValidatableState();
     const playerId = `player_${playerIndex}`;
 
@@ -375,6 +385,14 @@ export class Remi {
     });
     this.#playerMelds[playerIndex].push(...melds);
 
+    const drawnCardUsedInMelds = melds.some((meld) =>
+      meld.some((c) => c.id === this.#discardCardDrawnId),
+    );
+    if (drawnCardUsedInMelds) {
+      this.#drewFromDiscard = false;
+      this.#discardCardDrawnId = null;
+    }
+
     // Update opened status
     if (!hasOpened) {
       this.#playersHaveOpened[playerIndex] = true;
@@ -399,8 +417,6 @@ export class Remi {
     meldOwner: number,
     meldIndex: number,
   ): boolean {
-
-
     const hand = this.#playerHands[playerIndex];
     const meld = this.#playerMelds[meldOwner]?.[meldIndex];
     if (!meld) return false;
@@ -412,7 +428,6 @@ export class Remi {
 
     // Check 2: Current player
     if (playerIndex !== this.#currentPlayer) {
-
       return false;
     }
 
@@ -421,12 +436,6 @@ export class Remi {
       !this.#playersHaveOpened[playerIndex] ||
       !this.#playersHaveOpened[meldOwner]
     ) {
-
-      return false;
-    }
-
-    // Check 4: Meld exists
-    if (!meld) {
       return false;
     }
 
@@ -459,6 +468,10 @@ export class Remi {
         replacedJoker: joker,
       });
 
+      if (this.#drewFromDiscard && card.id === this.#discardCardDrawnId) {
+        this.#drewFromDiscard = false;
+        this.#discardCardDrawnId = null;
+      }
       return true;
     }
 
@@ -469,17 +482,19 @@ export class Remi {
 
     const position = ValidationBridge.canAddToMeld(card, meld, hand);
 
-
-
     // Check 6: ValidationBridge check
     if (!position) {
-       return false;
+      return false;
     }
     // No joker replacement - just add the card normally
     const idx = hand.indexOf(card);
     hand.splice(idx, 1);
     if (position === "start") meld.unshift(card);
     else meld.push(card);
+    if (this.#drewFromDiscard && card.id === this.#discardCardDrawnId) {
+      this.#drewFromDiscard = false;
+      this.#discardCardDrawnId = null;
+    }
     // Emit
     this.#events.emit({
       type: GameEventType.CARD_ADDED_TO_MELD,
@@ -502,6 +517,10 @@ export class Remi {
     const hand = this.#playerHands[playerIndex];
     const handData = hand.map((c) => cardsToCardData([c])[0]);
 
+    if (this.#drewFromDiscard) {
+      return false;
+    }
+
     const validation = MoveValidator.canDiscard(
       playerId,
       card.id,
@@ -509,7 +528,6 @@ export class Remi {
       handData,
     );
     if (!validation.valid) {
-      console.log("Discard validation failed:", validation.error);
       return false;
     }
     const idx = hand.indexOf(card);
@@ -583,7 +601,6 @@ export class Remi {
     return this.#playerMelds[playerIndex]?.map((meld) => [...meld]) || [];
   }
 
-
   public hasPlayerOpened(playerIndex: number): boolean {
     return this.#playersHaveOpened[playerIndex] || false;
   }
@@ -602,6 +619,9 @@ export class Remi {
     const previousPlayer = this.#currentPlayer;
     this.#currentPlayer = (this.#currentPlayer + 1) % this.#numPlayers;
     this.#turnNumber++;
+
+    this.#drewFromDiscard = false;
+    this.#discardCardDrawnId = null;
 
     this.#events.emit({
       type: GameEventType.TURN_ENDED,
@@ -623,7 +643,8 @@ export class Remi {
   private endGame(winner: number): void {
     this.setPhase(GamePhase.GAME_OVER);
 
-    // Reset discard tracking for next turn
+    this.#drewFromDiscard = false;
+    this.#discardCardDrawnId = null;
     this.#finishingCardDrawn = false;
 
     // Calculate final scores (simplified)

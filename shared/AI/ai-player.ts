@@ -119,24 +119,51 @@ export class AIPlayer {
         meld.some((card) => card.id === topDiscard.id),
       );
 
-      if (!discardCardIsInMelds) {
-        // If opened, also check if the card can be added to existing table melds
-        if (hasOpened) {
-          const allTableMelds = this.getAllTableMelds(logic, state);
-          const canAddToTableMeld = allTableMelds.some((tableMeld) =>
-            this.canAddCardToMeld(topDiscard, tableMeld.cards),
-          );
-          if (!canAddToTableMeld) {
-            return false;
+      // If not in new melds, check if it can be added to existing table melds
+      let canAddToTableMeld = false;
+      if (hasOpened && !discardCardIsInMelds) {
+        const allTableMelds = this.getAllTableMelds(logic, state);
+        canAddToTableMeld = allTableMelds.some((tableMeld) =>
+          this.canAddCardToMeld(topDiscard, tableMeld.cards),
+        );
+      }
+
+      // Reject if card won't be used: neither in new melds, nor addable to table
+      if (!discardCardIsInMelds && !canAddToTableMeld) {
+        return false;
+      }
+
+      const meldedCardIds = new Set(
+        meldsToLay.flatMap((m) => m.map((c) => c.id)),
+      );
+      const remainingAfterMelds = simulatedHand.filter(
+        (c) => !meldedCardIds.has(c.id),
+      );
+
+      if (
+        remainingAfterMelds.length === 0 &&
+        discardCardIsInMelds &&
+        meldsToLay.length > 0
+      ) {
+        let lowestMeldIndex = 0;
+        let lowestScore = Infinity;
+        meldsToLay.forEach((meld, idx) => {
+          const score = this.calcScore(meld);
+          if (score < lowestScore) {
+            lowestScore = score;
+            lowestMeldIndex = idx;
           }
-          // Card can be added to a table meld — worth picking up
-          // (the drewFromDiscard constraint will be satisfied via addToMeld)
-        } else {
+        });
+        const drawnStillInRemaining = meldsToLay.some(
+          (meld, idx) =>
+            idx !== lowestMeldIndex && meld.some((c) => c.id === topDiscard.id),
+        );
+        if (!drawnStillInRemaining) {
           return false;
         }
       }
 
-      // Check 51-point requirement
+      // Check 51-point requirement (unopened players only)
       if (!hasOpened) {
         const totalScore = meldsToLay.reduce(
           (sum, meld) => sum + this.calcScore(meld),
@@ -145,6 +172,12 @@ export class AIPlayer {
         if (totalScore < 51) {
           return false;
         }
+      }
+
+      // Fix 4b: For opened players adding to an existing table meld,
+      // skip strategic evaluation — it can't measure this case.
+      if (hasOpened && canAddToTableMeld) {
+        return true;
       }
 
       // Strategic evaluation
@@ -266,11 +299,6 @@ export class AIPlayer {
         playerIndex,
       );
 
-      // DEBUG LOGGING
-      console.log(
-        `[AI ${playerIndex}] Turn ${this.turnNumber}: hand=${hand.length} cards, hasOpened=${hasOpened}, solution.totalScore=${solution.totalScore}, solution.melds=${solution.melds.length}, canGoOut=${solution.canGoOut}`,
-      );
-
       let meldsToLay: Card[][] = [];
       const cardsToAddToMelds: Array<{
         card: Card;
@@ -284,10 +312,6 @@ export class AIPlayer {
       } else {
         meldsToLay = this.determineMeldsToLay(solution, hasOpened, hand);
       }
-
-      console.log(
-        `[AI ${playerIndex}] Decision: laying ${meldsToLay.length} melds (total score: ${meldsToLay.reduce((sum, m) => sum + this.calcScore(m), 0)})`,
-      );
 
       // Order cards properly
       meldsToLay = meldsToLay.map((meld) =>
@@ -336,6 +360,26 @@ export class AIPlayer {
         (c) => !usedCardIds.has(c.id),
       );
 
+      // Cards that could extend a laid meld for an open opponent
+      const dangerousDiscardIds = new Set<string>();
+      const anyOpponentOpen = Array.from(
+        { length: state.numPlayers },
+        (_, i) => i !== playerIndex && logic.hasPlayerOpened(i),
+      ).some(Boolean);
+
+      if (anyOpponentOpen) {
+        for (let i = 0; i < state.numPlayers; i++) {
+          const melds = logic.getPlayerMelds(i);
+          for (const meld of melds) {
+            for (const card of cardsAvailableToDiscard) {
+              if (this.canAddCardToMeld(card, meld)) {
+                dangerousDiscardIds.add(card.id);
+              }
+            }
+          }
+        }
+      }
+
       let cardToDiscard: Card;
       if (cardsAvailableToDiscard.length === 0) {
         if (meldsToLay.length > 0) {
@@ -349,14 +393,11 @@ export class AIPlayer {
         cardToDiscard = this.selectBestDiscardAdvanced(
           cardsAvailableToDiscard,
           hand,
+          dangerousDiscardIds,
         );
       }
 
       this.trackSeenCard(cardToDiscard);
-
-      console.log(
-        `[AI ${playerIndex}] Discarding: ${cardToDiscard.suit} ${cardToDiscard.value}`,
-      );
 
       return { meldsToLay, cardToDiscard, cardsToAddToMelds };
     } catch (error) {
@@ -551,7 +592,11 @@ export class AIPlayer {
   // DISCARD SELECTION
   // ===========================================================================
 
-  public selectBestDiscardAdvanced(cards: Card[], fullHand: Card[]): Card {
+  public selectBestDiscardAdvanced(
+    cards: Card[],
+    fullHand: Card[],
+    dangerousDiscardIds?: Set<string>,
+  ): Card {
     try {
       if (cards.length === 0) {
         throw new Error("No cards available to discard");
@@ -587,6 +632,9 @@ export class AIPlayer {
         // Future potential (ADD to score to protect cards with potential)
         const potential = this.evaluateFuturePotential(card, fullHand);
         score += potential * 2;
+        if (dangerousDiscardIds?.has(card.id)) {
+          score += 60; // open opponent could pick and add to meld
+        }
 
         // Expert/Hard: Opponent denial
         if (
@@ -716,9 +764,7 @@ export class AIPlayer {
       if (maxCardsToAdd === 0) return [];
 
       const allTableMelds = this.getAllTableMelds(logic, state);
-      console.log(
-        `[AI ${playerIndex}] findOptimalMeldAdditions: allTableMelds.length=${allTableMelds.length}, availableForAdding.length=${availableForAdding.length}, maxCardsToAdd=${maxCardsToAdd}`,
-      );
+
       const possibleAdditions: Array<{
         card: Card;
         meldOwner: number;
@@ -735,9 +781,6 @@ export class AIPlayer {
               playerIndex,
             );
             if (value > 0) {
-              console.log(
-                `[AI ${playerIndex}] candidate: card=${card.suit}-${card.value} -> meld owner=${meld.owner} idx=${meld.index}, value=${value}`,
-              );
               possibleAdditions.push({
                 card,
                 meldOwner: meld.owner,

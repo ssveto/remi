@@ -1,6 +1,7 @@
 # Logs
 server/logs/
 *.log
+logs
 
 node_modules
 server/node_modules

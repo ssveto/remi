@@ -1652,6 +1652,7 @@ export class LobbyScene extends Phaser.Scene {
     this.roomCodeText = null;
     this.backButton = null;
     this.titleText = null;
+    this.isTransitioningToGame = false;
   }
 
   /**

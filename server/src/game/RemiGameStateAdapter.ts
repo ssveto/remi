@@ -202,6 +202,8 @@ export class RemiGameStateAdapter {
       );
     } else if (typeof state.currentPlayerIndex === "number") {
       // Fallback: Manually cycle the player index index with defensive array length constraints
+      state.drewFromDiscard = false;
+      state.discardCardDrawnId = null;
       const currentIdx = state.currentPlayerIndex;
       const totalPlayers = Array.isArray(state.playerOrder)
         ? state.playerOrder.length

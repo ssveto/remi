@@ -215,7 +215,6 @@ export class GameScene extends Phaser.Scene {
     this.isMyTurn = false;
     this.currentPhase = GamePhase.DRAW;
     this.hideConnectionOverlay();
-    this.scene.remove(SCENE_KEYS.GAME);
   }
 
   // ==========================================================================
@@ -1398,6 +1397,7 @@ export class GameScene extends Phaser.Scene {
 
           if (this.isMultiplayer) {
             const networkManager = this.networkManager;
+            networkManager!.clearGameState();
             this.scene.stop(SCENE_KEYS.GAME);
             this.scene.start(SCENE_KEYS.LOBBY, {
               networkManager: networkManager!,

@@ -4,7 +4,7 @@ import { NetworkManager } from "../../lib/network-manager";
 import { StateSync, StateChangeTracker } from "../../managers/state-sync";
 import { UIHelpers } from "../../lib/ui-helpers";
 import { COLORS, SCENE_KEYS } from "../common";
-import { MeldValidator, MoveValidator } from "../../../shared";
+import { ErrorCode, MeldValidator, MoveValidator } from "../../../shared";
 import {
   SocketEvent,
   GameStateUpdate,
@@ -838,9 +838,8 @@ export class MultiplayerHandler {
 
     this.networkManager.on("reconnect_failed", () => {
       console.error("❌ MultiplayerHandler: reconnect failed");
-      this.gameScene.showConnectionOverlay(
-        "Unable to reconnect.\nPlease refresh the page.",
-      );
+      this.networkManager.disconnect();
+      (this.gameScene as unknown as Phaser.Scene).scene.start(SCENE_KEYS.MENU);
     });
     this.networkManager.on(SocketEvent.ROOM_JOINED, (data: any) => {
       if (this.resyncPending) {
@@ -1291,6 +1290,12 @@ export class MultiplayerHandler {
 
     this.actionRejected = true;
     this.specialDrawReset = true;
+
+    if (error.code === ErrorCode.PLAYER_NOT_FOUND) {
+      this.networkManager.disconnect();
+      (this.gameScene as unknown as Phaser.Scene).scene.start(SCENE_KEYS.MENU);
+      return;
+    }
 
     this.networkManager.getGameState();
     UIHelpers.showToast(
