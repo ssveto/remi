@@ -2,8 +2,7 @@ import * as Phaser from "phaser";
 import { Card } from "../../lib/card";
 import { NetworkManager } from "../../lib/network-manager";
 import { StateSync, StateChangeTracker } from "../../managers/state-sync";
-import { UIHelpers } from "../../lib/ui-helpers";
-import { COLORS, SCENE_KEYS } from "../common";
+import { SCENE_KEYS } from "../common";
 import { ErrorCode, MeldValidator, MoveValidator } from "../../../shared";
 import {
   SocketEvent,
@@ -269,15 +268,12 @@ export class MultiplayerHandler {
 
     if (this.currentServerState?.discardPileTop) {
       this.drewFromDiscardId = this.currentServerState.discardPileTop.id;
+
       this.drawnCardUsedInMeld = false;
     }
 
     this.tookFinishingCard = false;
     this.networkManager.drawFromDiscard();
-    this.gameScene.showMessage(
-      "Ako si pogrijesio, izbaci bilo koju kartu da ponovo vuces!",
-      7000,
-    );
   }
 
   handleFinishingCardClick(): void {
@@ -938,8 +934,12 @@ export class MultiplayerHandler {
 
     this.checkForNewlyOpenedPlayers(state, previousState);
 
-    if (changes.discardChanged && state.discardPileTop) {
-      this.updateDiscardPile(state.discardPileTop);
+    if (changes.discardChanged) {
+      if (state.discardPileTop) {
+        this.updateDiscardPile(state.discardPileTop);
+      } else if (this.gameScene.discardPileSprite) {
+        this.gameScene.discardPileSprite.setVisible(false);
+      }
     }
 
     if (state.finishingCard) {
@@ -982,6 +982,18 @@ export class MultiplayerHandler {
 
     if (state.drewFinishingCard) {
       this.tookFinishingCard = true;
+    }
+    // Detect confirmed discard-draw transition and show the "if you made a mistake"
+    const prevDiscardDraw = previousState?.discardCardDrawnId ?? null;
+    if (
+      state.currentPlayerId === this.myPlayerId &&
+      state.discardCardDrawnId &&
+      !prevDiscardDraw
+    ) {
+      this.gameScene.showMessage(
+        "Ako si pogrijesio, izbaci bilo koju kartu da ponovo vuces!",
+        7000,
+      );
     }
 
     if (state.currentPlayerId === this.myPlayerId) {
@@ -1298,11 +1310,20 @@ export class MultiplayerHandler {
     }
 
     this.networkManager.getGameState();
-    UIHelpers.showToast(
-      this.gameScene as unknown as Phaser.Scene,
-      error.message || "Network error",
+    const messages: Partial<Record<string, string>> = {
+      FIRST_CYCLE:
+        "Svi moraju odigrati prvi potez da bi mogao uzeti kartu sa stola",
+      EMPTY_DISCARD: "Remi karta nije dostupna",
+      WRONG_PHASE: "Pogrešna faza",
+      NOT_YOUR_TURN: "Nije tvoj red",
+      HAND_FULL: "Ruka je puna",
+      HAND_TOO_SMALL: "Nemas dovoljno karata u ruci",
+      EMPTY_DECK: "Nema vise karata u spilu",
+    };
+
+    this.gameScene.showMessage(
+      messages[error.code] || error.message || "Network error",
       7000,
-      COLORS.ERROR,
     );
   }
 

@@ -43,6 +43,8 @@ import {
   sanitizeForLog,
   sanitizePlayerName,
 } from "./utils/sanitize";
+import { recordMatch } from "./db/match.repository";
+import { PersistMatchParticipantInput } from "@shared/types/player.types";
 
 /**
  * Main game server class
@@ -1317,6 +1319,10 @@ export class GameServer {
         `roundEnd:${roomId}`,
         () => {
           const stats = gameState.getGameStats(winnerId);
+          void this.persistMatch(stats, room).catch((err) =>
+            logger.error({ err, roomId }, "persistMatch failed"),
+          );
+
           this.emitToRoom(roomId, SocketEvent.GAME_OVER, stats);
 
           // Clean up game state
@@ -1656,6 +1662,26 @@ export class GameServer {
     }
 
     return { playerId, gameState };
+  }
+
+  private async persistMatch(
+    stats: ReturnType<ServerGameState["getGameStats"]>,
+    room: Room,
+  ): Promise<void> {
+    const participants: PersistMatchParticipantInput[] = stats.finalScores.map(
+      (p) => ({
+        externalPlayerId: p.playerId,
+        displayName: p.playerName,
+        finalScore: p.finalScore,
+        accountId: room.players.find((pl) => pl.id === p.playerId)?.accountId,
+      }),
+    );
+    await recordMatch({
+      rounds: stats.totalRounds,
+      gameLengthSeconds: stats.gameLength,
+      totalTurns: stats.totalTurns,
+      participants,
+    });
   }
 
   private broadcastGameState(roomId: string): void {

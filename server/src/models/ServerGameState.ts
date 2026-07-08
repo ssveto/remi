@@ -189,6 +189,11 @@ export class ServerGameState {
     error?: GameError;
     card?: CardData;
   } {
+    // Handle empty deck
+    if (this.drawPile.length === 0) {
+      this.shuffleDiscardIntoDeck();
+    }
+
     // Validate move using internal state format
     const validation = MoveValidator.canDrawFromDeck(
       playerId,
@@ -199,17 +204,6 @@ export class ServerGameState {
         success: false,
         error: createError(validation.errorCode as ErrorCode, validation.error),
       };
-    }
-
-    // Handle empty deck
-    if (this.drawPile.length === 0) {
-      this.shuffleDiscardIntoDeck();
-      if (this.drawPile.length === 0) {
-        return {
-          success: false,
-          error: createError(ErrorCode.EMPTY_DECK),
-        };
-      }
     }
 
     this.undoSnapshot = null;

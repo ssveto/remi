@@ -3,19 +3,18 @@ import { GAME_CONFIG } from "../../../shared/constants/game-config";
 import dotenv from "dotenv";
 import path from "node:path";
 
-
 function findServerRoot(): string {
   const segments = __dirname.split(path.sep);
   let serverIdx = -1;
-    for (let i = 0; i < segments.length; i++) {
-      if (segments[i] === "server" && (i === 0 || segments[i - 1] !== "dist")) {
-        serverIdx = i;
-      }
+  for (let i = 0; i < segments.length; i++) {
+    if (segments[i] === "server" && (i === 0 || segments[i - 1] !== "dist")) {
+      serverIdx = i;
     }
-    if (serverIdx === -1) {
-      throw new Error(`Cannot locate "server" root directory in: ${__dirname}`);
-    }
-    return segments.slice(0, serverIdx + 1).join(path.sep) || path.sep;
+  }
+  if (serverIdx === -1) {
+    throw new Error(`Cannot locate "server" root directory in: ${__dirname}`);
+  }
+  return segments.slice(0, serverIdx + 1).join(path.sep) || path.sep;
 }
 
 export const SERVER_ROOT: string = findServerRoot();
@@ -32,6 +31,9 @@ export const ENV = {
 
   // CORS
   CORS_ORIGIN: process.env.CORS_ORIGIN || "http://localhost:5173",
+  DATABASE_URL:
+    process.env.DATABASE_URL ||
+    "postgresql://remi:remi@localhost:5432/remi_dev",
   TRUST_PROXY: process.env.TRUST_PROXY === "true",
 
   // Game settings (can override defaults)
@@ -45,13 +47,13 @@ export const ENV = {
     10,
   ), // 5 min
   INACTIVE_ROOM_TIMEOUT: parseInt(
-      process.env.INACTIVE_ROOM_TIMEOUT || "1800000",
-      10,
-    ), // 30 min — idle threshold for not-started rooms
-    RECONNECTION_GRACE_MS: parseInt(
-      process.env.RECONNECTION_GRACE_MS || "1800000",
-      10,
-    ), // 30 min — per-player reconnection grace before permanent removal
+    process.env.INACTIVE_ROOM_TIMEOUT || "1800000",
+    10,
+  ), // 30 min — idle threshold for not-started rooms
+  RECONNECTION_GRACE_MS: parseInt(
+    process.env.RECONNECTION_GRACE_MS || "1800000",
+    10,
+  ), // 30 min — per-player reconnection grace before permanent removal
 
   LOG_FILE_PATH: resolveLogPath(process.env.LOG_FILE_PATH),
   LOG_ROTATE_SIZE: process.env.LOG_ROTATE_SIZE || "10m",
@@ -98,7 +100,9 @@ export function validateEnv(): void {
       `MAX_PLAYERS_PER_ROOM must be between ${GAME_CONFIG.MIN_PLAYERS} and ${GAME_CONFIG.MAX_PLAYERS}`,
     );
   }
-
+  if (!ENV.DATABASE_URL.startsWith("postgresql://")) {
+    errors.push("DATABASE_URL must start with 'postgresql://'");
+  }
   if (errors.length > 0) {
     console.error({ errors }, "Environment validation failed");
     process.exit(1);

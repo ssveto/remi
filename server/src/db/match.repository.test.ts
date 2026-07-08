@@ -1,0 +1,338 @@
+import { db, pool } from "./index";
+import { eq, sql } from "drizzle-orm";
+import { players, matches, matchParticipants } from "./schema";
+import { recordMatch, getMatchHistoryByPlayer } from "./match.repository";
+import type { PersistMatchParticipantInput } from "../../../shared/types/player.types";
+
+describe("match.repository", () => {
+  beforeAll(async () => {
+    console.log("BEFOREALL START", Date.now());
+    try {
+      await db.execute(sql`SELECT 1 FROM players LIMIT 0`);
+    } catch {
+      throw new Error(
+        'Schema not found. Run "cd server && npm run db:migrate" first.',
+      );
+    }
+    console.log("BEFOREALL END", Date.now());
+  });
+
+  beforeEach(async () => {
+    console.log("BEFOREEACH START", Date.now());
+    await db.execute(
+      sql`TRUNCATE TABLE match_participants, matches, players CASCADE`,
+    );
+    console.log("BEFOREEACH END", Date.now());
+  });
+
+  afterAll(async () => {
+    try {
+      await pool.end();
+    } catch {
+      /* already closed by another test file */
+    }
+  });
+
+  it("authed branch — sets FKs and returns history with full shape", async () => {
+    const participants: PersistMatchParticipantInput[] = [
+      {
+        externalPlayerId: "sock-a",
+        displayName: "Alice",
+        finalScore: 150,
+        accountId: "meta-1",
+      },
+      { externalPlayerId: "sock-b", displayName: "Bob", finalScore: 200 },
+    ];
+
+    await recordMatch({
+      rounds: 10,
+      gameLengthSeconds: 600,
+      totalTurns: 120,
+      participants,
+    });
+
+    const [aliceRow] = await db
+      .select()
+      .from(players)
+      .where(eq(players.metaAccountId, "meta-1"))
+      .limit(1);
+    expect(aliceRow).toBeDefined();
+    expect(aliceRow.displayName).toBe("Alice");
+
+    const allParticipants = await db.select().from(matchParticipants);
+    expect(allParticipants).toHaveLength(2);
+
+    const alice = allParticipants.find((p) => p.externalPlayerId === "sock-a")!;
+    expect(alice.playerId).toBe(aliceRow.id);
+
+    const bob = allParticipants.find((p) => p.externalPlayerId === "sock-b")!;
+    expect(bob.playerId).toBeNull();
+
+    const [matchRow] = await db.select().from(matches).limit(1);
+    expect(matchRow.winnerId).toBe(aliceRow.id);
+
+    const history = await getMatchHistoryByPlayer(aliceRow.id);
+    expect(history).toHaveLength(1);
+
+    const entry = history[0];
+    expect(entry.matchId).toEqual(matchRow.id);
+    expect(entry.playedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+    expect(entry.rounds).toBe(10);
+    expect(entry.winnerDisplayName).toBe("Alice");
+    expect(entry.gameLengthSeconds).toBe(600);
+    expect(entry.totalTurns).toBe(120);
+    expect(entry.participants).toHaveLength(2);
+    expect(entry.participants[0]).toEqual({
+      displayName: "Alice",
+      finalScore: 150,
+      position: 1,
+    });
+    expect(entry.participants[1]).toEqual({
+      displayName: "Bob",
+      finalScore: 200,
+      position: 2,
+    });
+  });
+
+  it("anonymous branch — no players rows, all FKs null, empty history", async () => {
+    const participants: PersistMatchParticipantInput[] = [
+      { externalPlayerId: "sock-a", displayName: "Alice", finalScore: 150 },
+      { externalPlayerId: "sock-b", displayName: "Bob", finalScore: 200 },
+    ];
+
+    await recordMatch({
+      rounds: 10,
+      gameLengthSeconds: 600,
+      totalTurns: 120,
+      participants,
+    });
+
+    const allPlayers = await db.select().from(players);
+    expect(allPlayers).toHaveLength(0);
+
+    const allParticipants = await db.select().from(matchParticipants);
+    expect(allParticipants).toHaveLength(2);
+    for (const p of allParticipants) expect(p.playerId).toBeNull();
+
+    const [matchRow] = await db.select().from(matches).limit(1);
+    expect(matchRow.winnerId).toBeNull();
+
+    const history = await getMatchHistoryByPlayer(
+      "00000000-0000-0000-0000-000000000000",
+    );
+    expect(history).toHaveLength(0);
+  });
+
+  it("upsert idempotency — one players row, latest displayName", async () => {
+    await recordMatch({
+      rounds: 10,
+      gameLengthSeconds: null,
+      totalTurns: null,
+      participants: [
+        {
+          externalPlayerId: "sock-a",
+          displayName: "Alice",
+          finalScore: 100,
+          accountId: "meta-1",
+        },
+        { externalPlayerId: "sock-b", displayName: "Bob", finalScore: 200 },
+      ],
+    });
+    await recordMatch({
+      rounds: 10,
+      gameLengthSeconds: null,
+      totalTurns: null,
+      participants: [
+        {
+          externalPlayerId: "sock-c",
+          displayName: "Alice II",
+          finalScore: 100,
+          accountId: "meta-1",
+        },
+        {
+          externalPlayerId: "sock-d",
+          displayName: "Carol",
+          finalScore: 200,
+        },
+      ],
+    });
+
+    const allPlayers = await db.select().from(players);
+    expect(allPlayers).toHaveLength(1);
+    expect(allPlayers[0].displayName).toBe("Alice II");
+  });
+
+  it("authed participant, anonymous winner — winnerId null but FK set", async () => {
+    await recordMatch({
+      rounds: 10,
+      gameLengthSeconds: null,
+      totalTurns: null,
+      participants: [
+        { externalPlayerId: "sock-anon", displayName: "Anon", finalScore: 100 },
+        {
+          externalPlayerId: "sock-alice",
+          displayName: "Alice",
+          finalScore: 200,
+          accountId: "meta-1",
+        },
+      ],
+    });
+
+    const [matchRow] = await db.select().from(matches).limit(1);
+    expect(matchRow.winnerId).toBeNull();
+    expect(matchRow.winnerDisplayName).toBe("Anon");
+
+    const [alicePlayer] = await db
+      .select()
+      .from(players)
+      .where(eq(players.metaAccountId, "meta-1"))
+      .limit(1);
+    expect(alicePlayer).toBeDefined();
+
+    const [alicePart] = await db
+      .select()
+      .from(matchParticipants)
+      .where(eq(matchParticipants.externalPlayerId, "sock-alice"))
+      .limit(1);
+    expect(alicePart.playerId).toBe(alicePlayer.id);
+
+    const history = await getMatchHistoryByPlayer(alicePlayer.id);
+    expect(history).toHaveLength(1);
+    expect(history[0].participants).toHaveLength(2);
+    expect(history[0].participants[0].displayName).toBe("Anon");
+    expect(history[0].participants[1].displayName).toBe("Alice");
+  });
+
+  it("as-played snapshot preserved across later displayName upserts", async () => {
+    await recordMatch({
+      rounds: 10,
+      gameLengthSeconds: null,
+      totalTurns: null,
+      participants: [
+        {
+          externalPlayerId: "sock-bob",
+          displayName: "Bob Sr",
+          finalScore: 100,
+          accountId: "meta-bob",
+        },
+        {
+          externalPlayerId: "sock-alice",
+          displayName: "Alice",
+          finalScore: 200,
+        },
+      ],
+    });
+    await recordMatch({
+      rounds: 10,
+      gameLengthSeconds: null,
+      totalTurns: null,
+      participants: [
+        {
+          externalPlayerId: "sock-bob2",
+          displayName: "Bob Jr",
+          finalScore: 50,
+          accountId: "meta-bob",
+        },
+        {
+          externalPlayerId: "sock-alice2",
+          displayName: "Alice",
+          finalScore: 100,
+        },
+      ],
+    });
+
+    const [bobPlayer] = await db
+      .select()
+      .from(players)
+      .where(eq(players.metaAccountId, "meta-bob"))
+      .limit(1);
+    expect(bobPlayer.displayName).toBe("Bob Jr");
+
+    const history = await getMatchHistoryByPlayer(bobPlayer.id);
+    expect(history).toHaveLength(2);
+    const snapshotNames = history
+      .flatMap((m) => m.participants)
+      .filter((p) => p.displayName?.startsWith("Bob"))
+      .map((p) => p.displayName)
+      .sort();
+    expect(snapshotNames).toEqual(["Bob Jr", "Bob Sr"]);
+  });
+
+  it("limit + ordering by playedAt DESC", async () => {
+    for (let i = 0; i < 3; i++) {
+      await recordMatch({
+        rounds: 10,
+        gameLengthSeconds: null,
+        totalTurns: null,
+        participants: [
+          {
+            externalPlayerId: `sock-a-${i}`,
+            displayName: "Alice",
+            finalScore: 100 + i,
+            accountId: "meta-1",
+          },
+          {
+            externalPlayerId: `sock-b-${i}`,
+            displayName: "Bob",
+            finalScore: 200 + i,
+          },
+        ],
+      });
+    }
+
+    const [alicePlayer] = await db
+      .select()
+      .from(players)
+      .where(eq(players.metaAccountId, "meta-1"))
+      .limit(1);
+
+    const inserted = await db.select().from(matches).orderBy(matches.playedAt);
+    expect(inserted).toHaveLength(3);
+
+    await db
+      .update(matches)
+      .set({ playedAt: new Date("2025-01-01") })
+      .where(eq(matches.id, inserted[0].id));
+    await db
+      .update(matches)
+      .set({ playedAt: new Date("2025-01-02") })
+      .where(eq(matches.id, inserted[1].id));
+    await db
+      .update(matches)
+      .set({ playedAt: new Date("2025-01-03") })
+      .where(eq(matches.id, inserted[2].id));
+
+    const all = await getMatchHistoryByPlayer(alicePlayer.id);
+    expect(all).toHaveLength(3);
+    expect(all[0].matchId).toBe(inserted[2].id);
+    expect(all[1].matchId).toBe(inserted[1].id);
+    expect(all[2].matchId).toBe(inserted[0].id);
+
+    const limited = await getMatchHistoryByPlayer(alicePlayer.id, 2);
+    expect(limited).toHaveLength(2);
+    expect(limited[0].matchId).toBe(inserted[2].id);
+    expect(limited[1].matchId).toBe(inserted[1].id);
+  });
+
+  it("tied scores — first-in-input wins", async () => {
+    const participants: PersistMatchParticipantInput[] = [
+      {
+        externalPlayerId: "sock-alice",
+        displayName: "Alice",
+        finalScore: 150,
+        accountId: "meta-1",
+      },
+      { externalPlayerId: "sock-bob", displayName: "Bob", finalScore: 150 },
+    ];
+
+    await recordMatch({
+      rounds: 10,
+      gameLengthSeconds: null,
+      totalTurns: null,
+      participants,
+    });
+
+    const [matchRow] = await db.select().from(matches).limit(1);
+    expect(matchRow.winnerDisplayName).toBe("Alice");
+  });
+});

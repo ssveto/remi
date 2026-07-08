@@ -179,6 +179,10 @@ export class Remi {
   }
 
   public drawCard(playerIndex: number): boolean {
+    if (this.#deck.drawPile.length === 0) {
+      this.#shuffleDiscardIntoDeck();
+    }
+
     // Validate
     const gameState = this.#createValidatableState();
     const playerId = `player_${playerIndex}`;
@@ -674,6 +678,22 @@ export class Remi {
 
   #calculateMeldValue(meld: Card[]): number {
     return ValidationBridge.calculateMeldScore(meld);
+  }
+
+  #shuffleDiscardIntoDeck(): void {
+    const discard = this.#deck.discardPile;
+    if (discard.length === 0) return;
+
+    // Keep top card in discard; move the rest to the draw pile, face-down
+    const topCard = discard.pop()!;
+    for (const card of discard) {
+      card.faceUp = false;
+      this.#deck.drawPile.push(card);
+    }
+    discard.length = 0;
+    discard.push(topCard);
+
+    this.#deck.shuffle();
   }
 
   #isJoker(card: Card): boolean {

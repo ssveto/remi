@@ -13,6 +13,10 @@ import "./config/env";
 import { ENV, SERVER_ROOT, validateEnv } from "./config/env";
 import logger from "./utils/logger";
 import { cleanupOldLogs } from "./utils/cleanup-logs";
+import { pool } from "./db";
+import { getMatchHistoryByPlayer } from "./db/match.repository";
+import { findByAccountId } from "./db/player.repository";
+
 validateEnv();
 
 // Global error handling — log before exit so process manager has a trail
@@ -36,7 +40,8 @@ if (ENV.TRUST_PROXY) {
 const httpServer = createServer(app);
 
 const allowedOrigins = ENV.CORS_ORIGIN.split(",").map((s) => s.trim());
-const corsOrigin = allowedOrigins.length === 1 ? allowedOrigins[0] : allowedOrigins;
+const corsOrigin =
+  allowedOrigins.length === 1 ? allowedOrigins[0] : allowedOrigins;
 
 // Configure CORS
 app.use(
@@ -106,7 +111,10 @@ io.use((socket, next) => {
   const forwarded = socket.handshake.headers["x-forwarded-for"];
   let clientIp = socket.handshake.address;
   if (ENV.TRUST_PROXY && typeof forwarded === "string") {
-    const ips = forwarded.split(",").map((ip) => ip.trim()).filter(Boolean);
+    const ips = forwarded
+      .split(",")
+      .map((ip) => ip.trim())
+      .filter(Boolean);
     // Right-most = closest to your server (the one your proxy saw)
     clientIp = ips.length > 0 ? ips[ips.length - 1] : socket.handshake.address;
   }
@@ -135,6 +143,21 @@ app.get("/health", (req: Request, res: Response) => {
 app.get("/rooms", (req: Request, res: Response) => {
   const rooms = gameServer.getPublicRooms();
   res.json({ rooms });
+});
+
+app.get("/players/by-account/:accountId/matches", async (req, res) => {
+  try {
+    const player = await findByAccountId(req.params.accountId);
+    if (!player) return res.status(404).json({ error: "Player not found" });
+    const history = await getMatchHistoryByPlayer(player.id);
+    res.json({ matches: history });
+  } catch (err) {
+    logger.error(
+      { err, accountId: req.params.accountId },
+      "match history fetch failed",
+    );
+    res.status(500).json({ error: "Internal Server Error" });
+  }
 });
 
 // Serve built client (same-origin for Socket.io)
@@ -174,24 +197,34 @@ httpServer.listen(PORT, "127.0.0.1", () => {
   setInterval(cleanupOldLogs, 24 * 60 * 60 * 1000);
 });
 
-const gracefulShutdown = (signal: string) => {
+const gracefulShutdown = async (signal: string) => {
   logger.warn({ signal }, "Graceful shutdown initiated");
 
-  // 1. Stop accepting new connections
-  httpServer.close(() => {
-    logger.info("HTTP server closed");
-  });
+  const forceExit = setTimeout(() => {
+    logger.error("Shutdown timed out — forcing exit");
+    process.exit(1);
+  }, SHUTDOWN_TIMEOUT_MS);
 
-  // 2. Cleanup game server
-  if (gameServer && typeof gameServer.shutdown === "function") {
+  try {
+    await Promise.all([
+      new Promise<void>((resolve) => {
+        httpServer.close(() => resolve());
+        setTimeout(() => resolve(), SHUTDOWN_TIMEOUT_MS);
+      }),
+      pool.end().catch(() => {}),
+    ]);
+  } catch {
+    // ignore
+  }
+
+  clearTimeout(forceExit);
+
+  if (gameServer?.shutdown) {
     gameServer.shutdown();
   }
 
-  // 3. Give time for cleanup, then exit
-  setTimeout(() => {
-    logger.info("Cleanup complete, exiting process");
-    process.exit(0);
-  }, SHUTDOWN_TIMEOUT_MS);
+  logger.info("Cleanup complete, exiting process");
+  process.exit(0);
 };
 
 process.on("SIGTERM", () => gracefulShutdown("SIGTERM"));

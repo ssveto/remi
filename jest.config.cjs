@@ -13,6 +13,7 @@ module.exports = {
   },
   moduleNameMapper: {
     "^uuid$": "<rootDir>/__mocks__/uuid.js",
+    "^@shared/(.*)$": "<rootDir>/shared/$1",
   },
   transformIgnorePatterns: ["node_modules/(?!(uuid)/)"],
 };

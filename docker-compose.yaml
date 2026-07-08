@@ -1,0 +1,25 @@
+# Local dev Postgres for the Remi persistence layer (Phase 1).
+# Start: docker compose up -d
+# Stop:  docker compose down
+# Wipe data: docker compose down -v
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: remi-postgres
+    restart: unless-stopped
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_USER: remi
+      POSTGRES_PASSWORD: remi
+      POSTGRES_DB: remi_dev
+    volumes:
+      - remi_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U remi -d remi_dev"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  remi_pgdata:

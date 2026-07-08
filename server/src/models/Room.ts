@@ -11,6 +11,7 @@ export interface Player {
   joinedAt: number;
   isBot: boolean;
   botDifficulty?: string;
+  accountId?: string;
   leftVoluntarily?: boolean;
 }
 
@@ -184,8 +185,8 @@ export class Room {
   }
 
   getActiveHumanCount(): number {
-      return this.players.filter((p) => !p.isBot && !p.leftVoluntarily).length;
-    }
+    return this.players.filter((p) => !p.isBot && !p.leftVoluntarily).length;
+  }
 
   /**
    * Check if a player is the host
@@ -278,12 +279,10 @@ export class Room {
     };
   }
 
-
   shouldDelete(inactiveTimeoutMs = ENV.INACTIVE_ROOM_TIMEOUT): boolean {
     if (this.getActiveHumanCount() === 0) return true;
-        if (this.hasStarted) return false;
-        return (Date.now() - this.lastActivityAt) > inactiveTimeoutMs;
-
+    if (this.hasStarted) return false;
+    return Date.now() - this.lastActivityAt > inactiveTimeoutMs;
   }
 
   /**
