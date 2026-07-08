@@ -8,6 +8,8 @@ export class UIScene extends Phaser.Scene {
   private layoutManager!: LayoutManager;
   private boundResize!: () => void;
   private boundOrientationChange!: () => void;
+  private isIOS: boolean = false;
+  private isIOSStandalone: boolean = false;
 
   constructor() {
     super({ key: "UIScene" });
@@ -17,6 +19,18 @@ export class UIScene extends Phaser.Scene {
     this.layoutManager = new LayoutManager(this.scale.width, this.scale.height);
     this.createFullScreenButton();
     this.createOrientationOverlay();
+
+    // 1. Future-proof iOS/iPadOS detection (Zero deprecated properties)
+    this.isIOS =
+      /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+      (navigator.userAgent.includes("Macintosh") &&
+        navigator.maxTouchPoints > 1);
+
+    // 2. Check for standalone mode
+    const isLegacyIOSStandalone = (window.navigator as any).standalone === true;
+    const isModernIOSStandalone =
+      window.matchMedia("(display-mode: standalone)").matches && this.isIOS;
+    this.isIOSStandalone = isLegacyIOSStandalone || isModernIOSStandalone;
 
     // Register events
     this.scale.on("resize", this.handleResize, this);
@@ -58,10 +72,6 @@ export class UIScene extends Phaser.Scene {
     const cornerY = metrics.safeZone.top;
 
     if (this.scale.isFullscreen) {
-      // this.fullScreenText
-      //   .setPosition(cornerX, cornerY + 50)
-      //   .setFontSize(30)
-      //   .setDepth(100);
       this.fullScreenText.setVisible(false);
     } else {
       this.fullScreenText
@@ -87,23 +97,8 @@ export class UIScene extends Phaser.Scene {
 
   private createFullScreenButton() {
     if (!this.layoutManager.getMetrics().isMobile) return;
-    const metrics = this.layoutManager.getMetrics();
 
-    // 1. Future-proof iOS/iPadOS detection (Zero deprecated properties)
-    const isIOS =
-      /iPad|iPhone|iPod/.test(navigator.userAgent) ||
-      (navigator.userAgent.includes("Macintosh") &&
-        navigator.maxTouchPoints > 1);
-
-    // 2. Check for standalone mode
-    const isLegacyIOSStandalone = (window.navigator as any).standalone === true;
-    const isModernIOSStandalone =
-      window.matchMedia("(display-mode: standalone)").matches && isIOS;
-
-    // Exit early if iOS is running from the Home Screen
-    if (isLegacyIOSStandalone || isModernIOSStandalone) {
-      return;
-    }
+    if (this.isIOS && this.isIOSStandalone) return;
 
     this.fullScreenText = this.add
       .text(0, 0, " [Cijeli Ekran] ", {
@@ -121,6 +116,13 @@ export class UIScene extends Phaser.Scene {
         this.fullScreenText.setStyle({ color: "#ffffff" }),
       )
       .on("pointerup", () => {
+        if (this.isIOS && !this.isIOSStandalone) {
+          window.open(
+            "https://support.apple.com/guide/iphone/open-as-web-app-iphea86e5236/ios",
+            "_blank",
+          );
+          return;
+        }
         if (this.scale.isFullscreen) {
           this.scale.stopFullscreen();
         } else {
