@@ -101,10 +101,10 @@ export class UIScene extends Phaser.Scene {
     if (this.isIOS && this.isIOSStandalone) return;
 
     this.fullScreenText = this.add
-      .text(0, 0, " [Cijeli Ekran] ", {
+      .text(0, 0, " >>[ Cijeli Ekran ]<<", {
         fontSize: "30px",
         fontFamily: FONT_FAMILIES.heading,
-        color: "#ffffff",
+        color: "#FAFAFA",
         padding: { x: 10, y: 10 },
       })
       .setOrigin(1, 0)
@@ -130,6 +130,15 @@ export class UIScene extends Phaser.Scene {
         }
       })
       .setVisible(false);
+    this.tweens.add({
+      targets: this.fullScreenText,
+      scaleX: { from: 1, to: 1.4 },
+      scaleY: { from: 1, to: 1.4 },
+      duration: 800,
+      yoyo: true,
+      repeat: -1,
+      ease: "Sine.easeInOut",
+    });
   }
 
   private createOrientationOverlay() {
