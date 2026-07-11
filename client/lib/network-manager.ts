@@ -87,6 +87,7 @@ export class NetworkManager extends EventEmitter {
       reconnectionDelayMax: 3000,
       timeout: 5000,
       rememberUpgrade: true,
+      withCredentials: true,
     });
     this.socket = socket;
     return new Promise((resolve, reject) => {

@@ -22,6 +22,7 @@ export interface MatchHistoryEntry {
     displayName: string;
     finalScore: number;
     position: number;
+    eloDelta?: number | null;
   }>;
 }
 
@@ -30,4 +31,12 @@ export interface PersistMatchParticipantInput {
   displayName: string;
   finalScore: number;
   accountId?: string; // present = authed, FK will be set
+  isBot?: boolean;
+}
+
+export interface LeaderboardEntry {
+  playerId: string;
+  displayName: string;
+  wins: number;
+  elo?: number;
 }

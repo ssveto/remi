@@ -7,12 +7,12 @@ services:
     image: postgres:17-alpine
     container_name: remi-postgres
     restart: unless-stopped
-    ports:
-      - "5432:5432"
     environment:
       POSTGRES_USER: remi
       POSTGRES_PASSWORD: remi
       POSTGRES_DB: remi_dev
+    ports:
+      - "5432:5432"
     volumes:
       - remi_pgdata:/var/lib/postgresql/data
     healthcheck:

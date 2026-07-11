@@ -72,6 +72,20 @@ export const ENV = {
     process.env.RATE_LIMIT_MAX_REQUESTS || "100",
     10,
   ),
+  // Auth / JWT
+    JWT_SECRET: process.env.JWT_SECRET || "",
+    OAUTH_INSTAGRAM_CLIENT_ID: process.env.OAUTH_INSTAGRAM_CLIENT_ID || "",
+    OAUTH_INSTAGRAM_CLIENT_SECRET: process.env.OAUTH_INSTAGRAM_CLIENT_SECRET || "",
+    OAUTH_INSTAGRAM_CALLBACK_URL:
+      process.env.OAUTH_INSTAGRAM_CALLBACK_URL ||
+      "http://localhost:3000/api/auth/instagram/callback",
+    OAUTH_GOOGLE_CLIENT_ID: process.env.OAUTH_GOOGLE_CLIENT_ID || "",
+    OAUTH_GOOGLE_CLIENT_SECRET: process.env.OAUTH_GOOGLE_CLIENT_SECRET || "",
+    OAUTH_GOOGLE_CALLBACK_URL:
+      process.env.OAUTH_GOOGLE_CALLBACK_URL ||
+      "http://localhost:3000/api/auth/google/callback",
+    OAUTH_FRONTEND_REDIRECT_URL:
+      process.env.OAUTH_FRONTEND_REDIRECT_URL || "http://localhost:5173",
 } as const;
 
 /**
@@ -101,8 +115,11 @@ export function validateEnv(): void {
     );
   }
   if (!ENV.DATABASE_URL.startsWith("postgresql://")) {
-    errors.push("DATABASE_URL must start with 'postgresql://'");
-  }
+     errors.push("DATABASE_URL must start with 'postgresql://'");
+   }
+   if (!ENV.JWT_SECRET) {
+     errors.push("JWT_SECRET is required");
+   }
   if (errors.length > 0) {
     console.error({ errors }, "Environment validation failed");
     process.exit(1);

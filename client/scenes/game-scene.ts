@@ -11,6 +11,7 @@ import {
 import { UIHelpers } from "../lib/ui-helpers";
 import { AIDifficulty } from "../lib/ai-player";
 import { ChatWheel } from "../lib/chat-wheel";
+import { fetchChatWheel } from "../lib/auth";
 import { ChatMessageDisplay } from "../lib/chat-message-display";
 import { CardData, GamePhase } from "../../shared/types/socket-events";
 import { FONT_FAMILIES } from "../lib/fonts";
@@ -30,6 +31,7 @@ import { SinglePlayerHandler, MultiplayerHandler } from "./handlers";
 
 import { LayoutManager, LayoutMetrics } from "../lib/layout-manager";
 import { BASE_CARD_HEIGHT, BASE_CARD_WIDTH } from "../lib/utils";
+
 
 // =============================================================================
 // CONSTANTS
@@ -332,17 +334,23 @@ export class GameScene extends Phaser.Scene {
     }
 
     const safeZone = this.currentMetrics.safeZone;
-    this.chatWheel = new ChatWheel(
-      this,
-      safeZone.right - safeZone.width * 0.2,
-      safeZone.bottom - safeZone.height * 0.3,
-      this.networkManager,
-    );
+    const networkManager = this.networkManager;   // ← capture narrowed value
     this.chatMessageDisplay = new ChatMessageDisplay(
       this,
       safeZone.centerX,
       safeZone.centerY + safeZone.height * 0.1,
     );
+    fetchChatWheel().then((messages) => {
+      if (!this.scene.isActive()) return;            // ← guard: scene may have shut down mid-fetch
+      this.chatWheel = new ChatWheel(
+        this,
+        safeZone.right - safeZone.width * 0.2,
+        safeZone.bottom - safeZone.height * 0.3,
+        networkManager,                              // ← local, narrowed to NetworkManager
+        messages.length === 7 && messages.every((m) => m.trim().length > 0) ? messages : undefined,
+      );
+    });
+
 
     this.multiplayerHandler = new MultiplayerHandler(this, {
       networkManager: this.networkManager,

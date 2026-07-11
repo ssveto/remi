@@ -8,6 +8,7 @@ import { GAME_CONFIG } from "@shared/index";
 import { ChatWheel } from "../lib/chat-wheel";
 import { ChatMessageDisplay } from "../lib/chat-message-display";
 import { FONT_FAMILIES } from "../lib/fonts";
+import { fetchCurrentUser } from "../lib/auth";
 
 // ============================================================================
 // CONFIGURATION - Edit these to customize appearance and layout
@@ -491,7 +492,14 @@ export class LobbyScene extends Phaser.Scene {
       GAME_CONFIG.PLAYER_NAME_MAX_LENGTH,
       CONFIG.colors.buttons.create,
     );
+    fetchCurrentUser().then(user => {
+      if (user?.displayName) {
+        const el = document.getElementById("playerNameInput") as HTMLInputElement;
+        if (el) { el.value = user.displayName; el.readOnly = true; }
+      }
+    });
     this.addToGroup(group, inputContainer);
+
     layout.advance(20 * this.metrics.uiScale);
 
     const privacyLabel = this.createLabel(
@@ -598,6 +606,7 @@ export class LobbyScene extends Phaser.Scene {
       "Ime:",
     );
 
+
     this.addToGroup(group, nameLabel);
 
     //const nameInputY = layout.currentY + 40 * this.metrics.uiScale;
@@ -609,6 +618,12 @@ export class LobbyScene extends Phaser.Scene {
       GAME_CONFIG.PLAYER_NAME_MAX_LENGTH,
       CONFIG.colors.buttons.join,
     );
+    fetchCurrentUser().then(user => {
+      if (user?.displayName) {
+        const el = document.getElementById("playerNameJoinInput") as HTMLInputElement;
+        if (el) { el.value = user.displayName; el.readOnly = true; }
+      }
+    });
     this.addToGroup(group, nameInput);
     layout.advance(100 * this.metrics.uiScale);
 
@@ -957,6 +972,12 @@ export class LobbyScene extends Phaser.Scene {
       20,
       CONFIG.colors.buttons.browse,
     );
+    fetchCurrentUser().then(user => {
+      if (user?.displayName) {
+        const el = document.getElementById("publicPlayerNameInput") as HTMLInputElement;
+        if (el) { el.value = user.displayName; el.readOnly = true; }
+      }
+    });
     this.addToGroup(group, inputContainer);
     layout.advance(80 * this.metrics.uiScale);
 
@@ -1457,6 +1478,7 @@ export class LobbyScene extends Phaser.Scene {
       uppercase?: boolean;
       letterSpacing?: boolean;
       large?: boolean;
+      readonly?: boolean;
     } = {},
   ): Phaser.GameObjects.DOMElement {
     let width = options.large ? 250 : 300;
@@ -1495,6 +1517,7 @@ export class LobbyScene extends Phaser.Scene {
              autocorrect="off"
              autocapitalize="off"
              spellcheck="false"
+             ${options.readonly ? 'readonly' : ''}
              style="${style}">
     `);
     // Track focus before keyboard/resize fires

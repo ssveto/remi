@@ -54,3 +54,13 @@ export function getNumDecks(playerCount: number): number {
   if (playerCount <= 8) return 3;
   return 4;
 }
+
+export const QUALIFIED_MATCH_MIN_HUMANS = 2; // player + at least 1 other human
+export const ELO = {
+  STARTING: 1000,
+  K_BASE: 32,
+  REFERENCE_ROUNDS: 8,
+  MAX_ROUNDS_CAP: 15,
+  BOT_RATING: 1000,
+  UNRATED_RATING: 1000,
+} as const;

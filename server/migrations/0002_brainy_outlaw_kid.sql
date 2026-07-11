@@ -1,0 +1,1 @@
+ALTER TABLE "players" ADD COLUMN "chat_wheel_messages" text[] DEFAULT '{}';

@@ -1,0 +1,1 @@
+ALTER TABLE "match_participants" ADD COLUMN "is_bot" boolean DEFAULT false NOT NULL;

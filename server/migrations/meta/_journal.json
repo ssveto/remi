@@ -8,6 +8,34 @@
       "when": 1783454908796,
       "tag": "0000_init",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1783624191947,
+      "tag": "0001_bored_metal_master",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1783695957120,
+      "tag": "0002_brainy_outlaw_kid",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1783702285940,
+      "tag": "0003_flowery_peter_quill",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1783705700020,
+      "tag": "0004_dizzy_violations",
+      "breakpoints": true
     }
   ]
 }

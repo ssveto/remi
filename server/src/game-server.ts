@@ -163,9 +163,9 @@ export class GameServer {
         event: string,
         handler: (socket: Socket, data: T) => void | Promise<void>,
       ) => {
-        return (data: T) => {
+        return async (data: T) => {
           // 1. Enter the AsyncLocalStorage context boundary
-          withCorrelation(socket.id, async () => {
+          return withCorrelation(socket.id, async () => {
             // 2. Structured log showing exactly what payload arrived
             logger.debug(
               { event, socketId: socket.id, data },
@@ -201,8 +201,8 @@ export class GameServer {
           callback?: (...args: any[]) => void,
         ) => void | Promise<void>,
       ) => {
-        return (data: T, callback?: (...args: any[]) => void) => {
-          withCorrelation(socket.id, async () => {
+        return async (data: T, callback?: (...args: any[]) => void) => {
+          return withCorrelation(socket.id, async () => {
             logger.debug(
               { event, socketId: socket.id, data },
               `INCOMING ${event}`,
@@ -235,7 +235,7 @@ export class GameServer {
 
       // Connection events
       socket.on("disconnect", (reason: string) => {
-        wrapHandler("disconnect", () => this.handleDisconnect(socket, reason))(
+        return wrapHandler("disconnect", () => this.handleDisconnect(socket, reason))(
           undefined,
         );
       });
@@ -347,6 +347,7 @@ export class GameServer {
               isBot: false,
               isConnected: true,
               joinedAt: Date.now(),
+              accountId: socket.data.accountId,
             };
 
             const result = this.roomManager.rejoinRoom(roomId, player);
@@ -695,6 +696,7 @@ export class GameServer {
         isBot: false,
         isConnected: true,
         joinedAt: Date.now(),
+        accountId: socket.data.accountId,
       };
 
       const room = await this.roomManager.createRoom(
@@ -769,6 +771,7 @@ export class GameServer {
         isBot: false,
         isConnected: true,
         joinedAt: Date.now(),
+        accountId: socket.data.accountId,
       };
 
       const room = this.roomManager.getRoom(data.roomId);
@@ -1669,12 +1672,16 @@ export class GameServer {
     room: Room,
   ): Promise<void> {
     const participants: PersistMatchParticipantInput[] = stats.finalScores.map(
-      (p) => ({
-        externalPlayerId: p.playerId,
-        displayName: p.playerName,
-        finalScore: p.finalScore,
-        accountId: room.players.find((pl) => pl.id === p.playerId)?.accountId,
-      }),
+      (p) => {
+        const roomPlayer = room.players.find((pl) => pl.id === p.playerId);
+        return {
+          externalPlayerId: p.playerId,
+          displayName: p.playerName,
+          finalScore: p.finalScore,
+          accountId: roomPlayer?.accountId,
+          isBot: roomPlayer?.isBot ?? false,
+        };
+      },
     );
     await recordMatch({
       rounds: stats.totalRounds,
@@ -1809,5 +1816,8 @@ export class GameServer {
     this.roomManager.destroy();
 
     logger.info("[GameServer] Shutdown complete");
+  }
+  destroy(): void {
+    this.shutdown();
   }
 }

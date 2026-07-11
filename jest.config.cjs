@@ -16,4 +16,5 @@ module.exports = {
     "^@shared/(.*)$": "<rootDir>/shared/$1",
   },
   transformIgnorePatterns: ["node_modules/(?!(uuid)/)"],
+  testPathIgnorePatterns: ["/node_modules/", "/dist/"],
 };

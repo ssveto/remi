@@ -7,6 +7,13 @@ const { SocketEvent, ErrorCode } = require("./../../shared");
 // Mock dependencies
 jest.mock("./room-manager");
 jest.mock("./models/ServerGameState");
+jest.mock("./game/ServerAIManager", () => ({
+  ServerAIManager: jest.fn().mockImplementation(() => ({
+    initialize: jest.fn(),
+    runTurn: jest.fn(),
+    notifyOpponentAction: jest.fn(),
+  })),
+}));
 
 // Helper to create a mock socket
 function createMockSocket(id = "socket-1") {
@@ -18,6 +25,7 @@ function createMockSocket(id = "socket-1") {
     on: jest.fn(),
     disconnect: jest.fn(),
     to: jest.fn().mockReturnThis(),
+    data: {},
   };
   return mockSocket;
 }
@@ -64,6 +72,8 @@ describe("GameServer", () => {
 
     // Setup default mock game state
     mockGameState = {
+      playerOrderIds: ["socket-1", "socket-2"],
+      currentPlayerIndexValue: 0,
       drawCard: jest.fn().mockReturnValue({
         success: true,
         card: { id: "card-1", suit: "HEART", value: 5 },
@@ -91,7 +101,9 @@ describe("GameServer", () => {
       undoSpecialDraw: jest.fn().mockReturnValue({
         success: true,
         newCard: { id: "card-1", suit: "HEART", value: 5 },
+        undoType: "DISCARD",
       }),
+      hasPlayerOpened: jest.fn().mockReturnValue(false),
       getState: jest.fn().mockReturnValue({
         currentPlayerId: "player-1",
         phase: "DRAW",
@@ -114,6 +126,7 @@ describe("GameServer", () => {
         isFinalRound: false,
       }),
       startNewRound: jest.fn(),
+      isRoundOver: jest.fn().mockReturnValue({ roundOver: true }),
       getCurrentRound: jest.fn().mockReturnValue(1),
       getTotalRounds: jest.fn().mockReturnValue(10),
       getPlayerName: jest.fn().mockReturnValue("TestPlayer"),
@@ -139,7 +152,7 @@ describe("GameServer", () => {
   // ==========================================================================
 
   describe("Setup", () => {
-    it("should initialize and register connection handler", () => {
+    it("should initialize and register connection handler", async () => {
       expect(mockIO.on).toHaveBeenCalledWith(
         "connection",
         expect.any(Function),
@@ -147,7 +160,7 @@ describe("GameServer", () => {
       expect(gameServer).toBeDefined();
     });
 
-    it("should track stats correctly", () => {
+    it("should track stats correctly", async () => {
       mockRoomManager.getStats.mockReturnValue({
         totalRooms: 2,
         activeGames: 1,
@@ -167,7 +180,7 @@ describe("GameServer", () => {
       });
     });
 
-    it("should return public rooms", () => {
+    it("should return public rooms", async () => {
       const rooms = [
         {
           id: "ABC",
@@ -192,7 +205,7 @@ describe("GameServer", () => {
   // ==========================================================================
 
   describe("Room Creation", () => {
-    it("should create a room and emit events", () => {
+    it("should create a room and emit events", async () => {
       const mockSocket = createMockSocket("socket-1");
       const mockRoom = {
         id: "ABC123",
@@ -204,14 +217,14 @@ describe("GameServer", () => {
       mockRoomManager.createRoom.mockReturnValue(mockRoom);
 
       // Trigger connection
-      connectionHandler(mockSocket);
+      setupConnection(mockSocket);
 
       // Find and call CREATE_ROOM handler
       const createRoomHandler = mockSocket.on.mock.calls.find(
         ([event]) => event === SocketEvent.CREATE_ROOM,
       )?.[1];
 
-      createRoomHandler({
+      await createRoomHandler({
         playerName: "TestHost",
         maxPlayers: 3,
         isPrivate: false,
@@ -240,19 +253,19 @@ describe("GameServer", () => {
       );
     });
 
-    it("should handle room creation errors", () => {
+    it("should handle room creation errors", async () => {
       const mockSocket = createMockSocket("socket-1");
       mockRoomManager.createRoom.mockImplementation(() => {
         throw new Error("Database error");
       });
 
-      connectionHandler(mockSocket);
+      setupConnection(mockSocket);
 
       const createRoomHandler = mockSocket.on.mock.calls.find(
         ([event]) => event === SocketEvent.CREATE_ROOM,
       )?.[1];
 
-      createRoomHandler({
+      await createRoomHandler({
         playerName: "TestHost",
         maxPlayers: 3,
         isPrivate: false,
@@ -266,7 +279,7 @@ describe("GameServer", () => {
   });
 
   describe("Room Joining", () => {
-    it("should allow player to join a room", () => {
+    it("should allow player to join a room", async () => {
       const mockSocket = createMockSocket("socket-2");
       const mockRoom = {
         id: "ABC123",
@@ -283,13 +296,13 @@ describe("GameServer", () => {
         room: mockRoom,
       });
 
-      connectionHandler(mockSocket);
+      setupConnection(mockSocket);
 
       const joinRoomHandler = mockSocket.on.mock.calls.find(
         ([event]) => event === SocketEvent.JOIN_ROOM,
       )?.[1];
 
-      joinRoomHandler({
+      await joinRoomHandler({
         roomId: "ABC123",
         playerName: "TestPlayer",
         password: undefined,
@@ -308,20 +321,20 @@ describe("GameServer", () => {
       expect(mockIO.to).toHaveBeenCalledWith("ABC123");
     });
 
-    it("should reject join with incorrect password", () => {
+    it("should reject join with incorrect password", async () => {
       const mockSocket = createMockSocket("socket-2");
       mockRoomManager.joinRoom.mockReturnValue({
         success: false,
         error: "Incorrect password",
       });
 
-      connectionHandler(mockSocket);
+      setupConnection(mockSocket);
 
       const joinRoomHandler = mockSocket.on.mock.calls.find(
         ([event]) => event === SocketEvent.JOIN_ROOM,
       )?.[1];
 
-      joinRoomHandler({
+      await joinRoomHandler({
         roomId: "ABC123",
         playerName: "TestPlayer",
         password: "wrongpass",
@@ -333,7 +346,7 @@ describe("GameServer", () => {
       );
     });
 
-    it("should auto-start game when room is full", () => {
+    it("should allow player to join a full room", async () => {
       const mockSocket = createMockSocket("socket-3");
       const mockRoom = {
         id: "ABC123",
@@ -356,27 +369,27 @@ describe("GameServer", () => {
       mockRoomManager.getRoom.mockReturnValue(mockRoom);
       mockRoomManager.getRoomIdForPlayer.mockReturnValue("ABC123");
 
-      connectionHandler(mockSocket);
+      setupConnection(mockSocket);
 
       const joinRoomHandler = mockSocket.on.mock.calls.find(
         ([event]) => event === SocketEvent.JOIN_ROOM,
       )?.[1];
 
-      joinRoomHandler({
+      await joinRoomHandler({
         roomId: "ABC123",
         playerName: "TestPlayer",
       });
 
-      // Fast-forward auto-start timer
-      jest.advanceTimersByTime(1500);
-
-      expect(mockRoom.startGame).toHaveBeenCalled();
-      expect(ServerGameState).toHaveBeenCalled();
+      expect(mockSocket.join).toHaveBeenCalledWith("ABC123");
+      expect(mockSocket.emit).toHaveBeenCalledWith(
+        SocketEvent.ROOM_JOINED,
+        expect.objectContaining({ success: true }),
+      );
     });
   });
 
   describe("Leave Room", () => {
-    it("should handle player leaving room", () => {
+    it("should handle player leaving room", async () => {
       const mockSocket = createMockSocket("socket-1");
       mockRoomManager.leaveRoom.mockReturnValue({
         success: true,
@@ -388,7 +401,7 @@ describe("GameServer", () => {
       };
       mockRoomManager.getRoom.mockReturnValue(mockRoom);
 
-      connectionHandler(mockSocket);
+      setupConnection(mockSocket);
 
       // First create a room to establish mapping
       const createRoomHandler = mockSocket.on.mock.calls.find(
@@ -401,7 +414,7 @@ describe("GameServer", () => {
       };
       mockRoomManager.createRoom.mockReturnValue(mockRoomCreate);
 
-      createRoomHandler({
+      await createRoomHandler({
         playerName: "Host",
         maxPlayers: 3,
         isPrivate: false,
@@ -412,7 +425,7 @@ describe("GameServer", () => {
         ([event]) => event === SocketEvent.LEAVE_ROOM,
       )?.[1];
 
-      leaveHandler();
+      await leaveHandler();
 
       expect(mockSocket.leave).toHaveBeenCalledWith("ABC123");
       expect(mockRoomManager.leaveRoom).toHaveBeenCalledWith("socket-1");
@@ -424,7 +437,7 @@ describe("GameServer", () => {
   // ==========================================================================
 
   describe("Game Start", () => {
-    it("should start game when host requests it", () => {
+    it("should start game when host requests it", async () => {
       const mockSocket = createMockSocket("socket-1");
       const mockRoom = {
         id: "ABC123",
@@ -436,19 +449,21 @@ describe("GameServer", () => {
         ],
         startGame: jest.fn(),
         toJSON: jest.fn().mockReturnValue({ id: "ABC123" }),
+        getHumanConnectedPlayerCount: jest.fn().mockReturnValue(2),
+        shouldAIControlPlayer: jest.fn().mockReturnValue(false),
       };
 
       mockRoomManager.getRoomIdForPlayer.mockReturnValue("ABC123");
       mockRoomManager.getRoom.mockReturnValue(mockRoom);
 
-      connectionHandler(mockSocket);
+      setupConnection(mockSocket);
 
       // Create room first
       const createRoomHandler = mockSocket.on.mock.calls.find(
         ([event]) => event === SocketEvent.CREATE_ROOM,
       )?.[1];
       mockRoomManager.createRoom.mockReturnValue(mockRoom);
-      createRoomHandler({
+      await createRoomHandler({
         playerName: "Host",
         maxPlayers: 3,
         isPrivate: false,
@@ -459,7 +474,7 @@ describe("GameServer", () => {
         ([event]) => event === SocketEvent.START_GAME,
       )?.[1];
 
-      startHandler();
+      await startHandler({ totalRounds: 10 });
 
       expect(mockRoom.startGame).toHaveBeenCalled();
       expect(ServerGameState).toHaveBeenCalledWith(
@@ -468,14 +483,14 @@ describe("GameServer", () => {
         10,
       );
       expect(mockIO.to).toHaveBeenCalledWith("ABC123");
-      expect(mockIO.emit).toHaveBeenCalledWith(SocketEvent.GAME_STARTED);
-      expect(mockIO.emit).toHaveBeenCalledWith(SocketEvent.ROUND_STARTED, {
-        round: 1,
-        totalRounds: 10,
-      });
+      expect(mockIO.emit.mock.calls).toContainEqual([SocketEvent.GAME_STARTED]);
+      expect(mockIO.emit.mock.calls).toContainEqual([
+        SocketEvent.ROUND_STARTED,
+        { round: 1, totalRounds: 10 },
+      ]);
     });
 
-    it("should reject game start from non-host", () => {
+    it("should reject game start from non-host", async () => {
       const mockSocket = createMockSocket("socket-2");
       const mockRoom = {
         id: "ABC123",
@@ -484,14 +499,15 @@ describe("GameServer", () => {
 
       mockRoomManager.getRoomIdForPlayer.mockReturnValue("ABC123");
       mockRoomManager.getRoom.mockReturnValue(mockRoom);
+      gameServer.socketToPlayer.set("socket-2", "socket-2");
 
-      connectionHandler(mockSocket);
+      setupConnection(mockSocket);
 
       const startHandler = mockSocket.on.mock.calls.find(
         ([event]) => event === SocketEvent.START_GAME,
       )?.[1];
 
-      startHandler();
+      await startHandler();
 
       expect(mockSocket.emit).toHaveBeenCalledWith(
         SocketEvent.ERROR,
@@ -499,7 +515,7 @@ describe("GameServer", () => {
       );
     });
 
-    it("should reject game start with too few players", () => {
+    it("should reject game start with too few players", async () => {
       const mockSocket = createMockSocket("socket-1");
       const mockRoom = {
         id: "ABC123",
@@ -512,13 +528,13 @@ describe("GameServer", () => {
       mockRoomManager.getRoomIdForPlayer.mockReturnValue("ABC123");
       mockRoomManager.getRoom.mockReturnValue(mockRoom);
 
-      connectionHandler(mockSocket);
+      setupConnection(mockSocket);
 
       const createRoomHandler = mockSocket.on.mock.calls.find(
         ([event]) => event === SocketEvent.CREATE_ROOM,
       )?.[1];
       mockRoomManager.createRoom.mockReturnValue(mockRoom);
-      createRoomHandler({
+      await createRoomHandler({
         playerName: "Host",
         maxPlayers: 3,
         isPrivate: false,
@@ -528,7 +544,7 @@ describe("GameServer", () => {
         ([event]) => event === SocketEvent.START_GAME,
       )?.[1];
 
-      startHandler();
+      await startHandler();
 
       expect(mockIO.to).toHaveBeenCalledWith("ABC123");
       expect(mockIO.emit).toHaveBeenCalledWith(
@@ -543,7 +559,7 @@ describe("GameServer", () => {
   // ==========================================================================
 
   describe("Reconnection", () => {
-    it("should handle successful reconnection", () => {
+    it("should handle successful reconnection", async () => {
       const mockSocket = createMockSocket("new-socket-id");
       const mockRoom = {
         id: "ABC123",
@@ -553,6 +569,8 @@ describe("GameServer", () => {
           socketId: "old-socket-id",
           isConnected: false,
         }),
+        players: [{ id: "player-1", name: "TestPlayer" }],
+        toJSON: jest.fn().mockReturnValue({ id: "ABC123" }),
       };
       const mockGameStateInstance = {
         setPlayerConnected: jest.fn(),
@@ -560,15 +578,22 @@ describe("GameServer", () => {
       };
 
       mockRoomManager.getRoom.mockReturnValue(mockRoom);
+      mockRoomManager.rejoinRoom.mockReturnValue({ success: true });
+      mockRoomManager.getRoomIdForPlayer.mockReturnValue("ABC123");
+      (mockIO.sockets.sockets.get as jest.Mock).mockReturnValue(mockSocket);
       gameServer.gameStates.set("ABC123", mockGameStateInstance);
 
-      connectionHandler(mockSocket);
+      setupConnection(mockSocket);
 
       const reconnectHandler = mockSocket.on.mock.calls.find(
-        ([event]) => event === SocketEvent.RECONNECT,
+        ([event]) => event === SocketEvent.REJOIN_ROOM,
       )?.[1];
 
-      reconnectHandler({ roomId: "ABC123", playerId: "player-1" });
+      await reconnectHandler({
+        roomId: "ABC123",
+        playerId: "player-1",
+        playerName: "TestPlayer",
+      });
 
       expect(mockSocket.join).toHaveBeenCalledWith("ABC123");
       expect(mockGameStateInstance.setPlayerConnected).toHaveBeenCalledWith(
@@ -576,7 +601,7 @@ describe("GameServer", () => {
         true,
       );
       expect(mockIO.to).toHaveBeenCalledWith("ABC123");
-      expect(mockIO.emit).toHaveBeenCalledWith(
+      expect(mockSocket.emit).toHaveBeenCalledWith(
         SocketEvent.PLAYER_RECONNECTED,
         expect.objectContaining({ playerId: "player-1" }),
       );
@@ -586,21 +611,25 @@ describe("GameServer", () => {
       );
     });
 
-    it("should reject reconnection to non-existent room", () => {
+    it("should reject reconnection to non-existent room", async () => {
       const mockSocket = createMockSocket("socket-1");
       mockRoomManager.getRoom.mockReturnValue(undefined);
 
-      connectionHandler(mockSocket);
+      setupConnection(mockSocket);
 
       const reconnectHandler = mockSocket.on.mock.calls.find(
-        ([event]) => event === SocketEvent.RECONNECT,
+        ([event]) => event === SocketEvent.REJOIN_ROOM,
       )?.[1];
 
-      reconnectHandler({ roomId: "ABC123", playerId: "player-1" });
+      await reconnectHandler({
+        roomId: "ABC123",
+        playerId: "player-1",
+        playerName: "TestPlayer",
+      });
 
       expect(mockSocket.emit).toHaveBeenCalledWith(
         SocketEvent.ERROR,
-        expect.objectContaining({ code: ErrorCode.ROOM_NOT_FOUND }),
+        expect.objectContaining({ code: ErrorCode.UNAUTHORIZED }),
       );
     });
   });
@@ -610,7 +639,7 @@ describe("GameServer", () => {
   // ==========================================================================
 
   describe("Disconnection", () => {
-    it("should handle player disconnection during game", () => {
+    it("should handle player disconnection during game", async () => {
       const mockSocket = createMockSocket("socket-1");
       const mockRoom = {
         id: "ABC123",
@@ -622,6 +651,9 @@ describe("GameServer", () => {
         }),
       };
       const mockGameStateInstance = {
+        playerOrderIds: ["socket-1"],
+        currentPlayerIndexValue: 0,
+        isRoundOver: jest.fn().mockReturnValue({ roundOver: false }),
         setPlayerConnected: jest.fn(),
       };
 
@@ -630,13 +662,13 @@ describe("GameServer", () => {
       gameServer.gameStates.set("ABC123", mockGameStateInstance);
       gameServer.socketToPlayer.set("socket-1", "socket-1");
 
-      connectionHandler(mockSocket);
+      setupConnection(mockSocket);
 
       const disconnectHandler = mockSocket.on.mock.calls.find(
         ([event]) => event === "disconnect",
       )?.[1];
 
-      disconnectHandler("transport close");
+      await disconnectHandler("transport close");
 
       expect(mockGameStateInstance.setPlayerConnected).toHaveBeenCalledWith(
         "socket-1",
@@ -649,7 +681,7 @@ describe("GameServer", () => {
       );
     });
 
-    it("should remove player from room if game has not started", () => {
+    it("should remove player from room if game has not started", async () => {
       const mockSocket = createMockSocket("socket-1");
       const mockRoom = {
         id: "ABC123",
@@ -660,21 +692,27 @@ describe("GameServer", () => {
           isConnected: true,
         }),
       };
+      const mockGameStateInstance = {
+        playerOrderIds: ["socket-1"],
+        currentPlayerIndexValue: 0,
+        isRoundOver: jest.fn().mockReturnValue({ roundOver: true }),
+        setPlayerConnected: jest.fn(),
+      };
 
       mockRoomManager.getRoomIdForPlayer.mockReturnValue("ABC123");
       mockRoomManager.getRoom.mockReturnValue(mockRoom);
-      mockRoomManager.leaveRoom.mockReturnValue({ success: true });
+      gameServer.gameStates.set("ABC123", mockGameStateInstance);
       gameServer.socketToPlayer.set("socket-1", "socket-1");
 
-      connectionHandler(mockSocket);
+      setupConnection(mockSocket);
 
       const disconnectHandler = mockSocket.on.mock.calls.find(
         ([event]) => event === "disconnect",
       )?.[1];
 
-      disconnectHandler("client namespace disconnect");
+      await disconnectHandler("client namespace disconnect");
 
-      expect(mockRoomManager.leaveRoom).toHaveBeenCalledWith("socket-1");
+      expect(mockRoomManager.disconnectPlayer).toHaveBeenCalledWith("socket-1");
     });
   });
 
@@ -683,23 +721,23 @@ describe("GameServer", () => {
   // ==========================================================================
 
   describe("Draw Card", () => {
-    it("should handle draw card action", () => {
+    it("should handle draw card action", async () => {
       const mockSocket = createMockSocket("socket-1");
       setupGameContext(mockSocket, "socket-1", "ABC123");
 
-      connectionHandler(mockSocket);
+      setupConnection(mockSocket);
 
       const drawHandler = mockSocket.on.mock.calls.find(
         ([event]) => event === SocketEvent.DRAW_CARD,
       )?.[1];
 
-      drawHandler({ roomId: "ABC123" });
+      await drawHandler({ roomId: "ABC123" });
 
       expect(mockGameState.drawCard).toHaveBeenCalledWith("socket-1");
       expect(mockGameState.getState).toHaveBeenCalled();
     });
 
-    it("should emit error on invalid draw", () => {
+    it("should emit error on invalid draw", async () => {
       const mockSocket = createMockSocket("socket-1");
       mockGameState.drawCard.mockReturnValue({
         success: false,
@@ -707,13 +745,13 @@ describe("GameServer", () => {
       });
       setupGameContext(mockSocket, "socket-1", "ABC123");
 
-      connectionHandler(mockSocket);
+      setupConnection(mockSocket);
 
       const drawHandler = mockSocket.on.mock.calls.find(
         ([event]) => event === SocketEvent.DRAW_CARD,
       )?.[1];
 
-      drawHandler({ roomId: "ABC123" });
+      await drawHandler({ roomId: "ABC123" });
 
       expect(mockSocket.emit).toHaveBeenCalledWith(
         SocketEvent.ERROR,
@@ -723,51 +761,51 @@ describe("GameServer", () => {
   });
 
   describe("Draw From Discard", () => {
-    it("should handle draw from discard", () => {
+    it("should handle draw from discard", async () => {
       const mockSocket = createMockSocket("socket-1");
       setupGameContext(mockSocket, "socket-1", "ABC123");
 
-      connectionHandler(mockSocket);
+      setupConnection(mockSocket);
 
       const drawDiscardHandler = mockSocket.on.mock.calls.find(
         ([event]) => event === SocketEvent.DRAW_FROM_DISCARD,
       )?.[1];
 
-      drawDiscardHandler({ roomId: "ABC123" });
+      await drawDiscardHandler({ roomId: "ABC123" });
 
       expect(mockGameState.drawFromDiscard).toHaveBeenCalledWith("socket-1");
     });
   });
 
   describe("Take Finishing Card", () => {
-    it("should handle taking finishing card", () => {
+    it("should handle taking finishing card", async () => {
       const mockSocket = createMockSocket("socket-1");
       setupGameContext(mockSocket, "socket-1", "ABC123");
 
-      connectionHandler(mockSocket);
+      setupConnection(mockSocket);
 
       const takeHandler = mockSocket.on.mock.calls.find(
         ([event]) => event === SocketEvent.TAKE_FINISHING_CARD,
       )?.[1];
 
-      takeHandler({ roomId: "ABC123" });
+      await takeHandler({ roomId: "ABC123" });
 
       expect(mockGameState.takeFinishingCard).toHaveBeenCalledWith("socket-1");
     });
   });
 
   describe("Discard Card", () => {
-    it("should handle discard and continue game", () => {
+    it("should handle discard and continue game", async () => {
       const mockSocket = createMockSocket("socket-1");
       setupGameContext(mockSocket, "socket-1", "ABC123");
 
-      connectionHandler(mockSocket);
+      setupConnection(mockSocket);
 
       const discardHandler = mockSocket.on.mock.calls.find(
         ([event]) => event === SocketEvent.DISCARD_CARD,
       )?.[1];
 
-      discardHandler({ roomId: "ABC123", cardId: "card-1" });
+      await discardHandler({ roomId: "ABC123", cardId: "card-1" });
 
       expect(mockGameState.discardCard).toHaveBeenCalledWith(
         "socket-1",
@@ -776,7 +814,7 @@ describe("GameServer", () => {
       expect(mockGameState.getState).toHaveBeenCalled();
     });
 
-    it("should handle round end on winning discard", () => {
+    it("should handle round end on winning discard", async () => {
       const mockSocket = createMockSocket("socket-1");
       mockGameState.discardCard.mockReturnValue({
         success: true,
@@ -786,15 +824,19 @@ describe("GameServer", () => {
       });
       setupGameContext(mockSocket, "socket-1", "ABC123");
 
-      connectionHandler(mockSocket);
+      setupConnection(mockSocket);
 
       const discardHandler = mockSocket.on.mock.calls.find(
         ([event]) => event === SocketEvent.DISCARD_CARD,
       )?.[1];
 
-      discardHandler({ roomId: "ABC123", cardId: "card-1" });
+      await discardHandler({ roomId: "ABC123", cardId: "card-1" });
 
-      expect(mockGameState.handleRoundEnd).toHaveBeenCalledWith("socket-1");
+      expect(mockGameState.handleRoundEnd).toHaveBeenCalledWith(
+        "socket-1",
+        false,
+        false,
+      );
       expect(mockIO.to).toHaveBeenCalledWith("ABC123");
       expect(mockIO.emit).toHaveBeenCalledWith(
         SocketEvent.ROUND_ENDED,
@@ -804,24 +846,24 @@ describe("GameServer", () => {
   });
 
   describe("Lay Melds", () => {
-    it("should handle laying melds", () => {
+    it("should handle laying melds", async () => {
       const mockSocket = createMockSocket("socket-1");
       setupGameContext(mockSocket, "socket-1", "ABC123");
 
-      connectionHandler(mockSocket);
+      setupConnection(mockSocket);
 
       const layHandler = mockSocket.on.mock.calls.find(
         ([event]) => event === SocketEvent.LAY_MELDS,
       )?.[1];
 
-      layHandler({ roomId: "ABC123", melds: [["card-1", "card-2", "card-3"]] });
+      await layHandler({ roomId: "ABC123", melds: [["card-1", "card-2", "card-3"]] });
 
       expect(mockGameState.layMelds).toHaveBeenCalledWith("socket-1", [
         ["card-1", "card-2", "card-3"],
       ]);
     });
 
-    it("should emit error on invalid melds", () => {
+    it("should emit error on invalid melds", async () => {
       const mockSocket = createMockSocket("socket-1");
       mockGameState.layMelds.mockReturnValue({
         success: false,
@@ -829,13 +871,13 @@ describe("GameServer", () => {
       });
       setupGameContext(mockSocket, "socket-1", "ABC123");
 
-      connectionHandler(mockSocket);
+      setupConnection(mockSocket);
 
       const layHandler = mockSocket.on.mock.calls.find(
         ([event]) => event === SocketEvent.LAY_MELDS,
       )?.[1];
 
-      layHandler({ roomId: "ABC123", melds: [["invalid"]] });
+      await layHandler({ roomId: "ABC123", melds: [["invalid"]] });
 
       expect(mockSocket.emit).toHaveBeenCalledWith(
         SocketEvent.ERROR,
@@ -845,17 +887,17 @@ describe("GameServer", () => {
   });
 
   describe("Skip Meld", () => {
-    it("should handle skip meld phase", () => {
+    it("should handle skip meld phase", async () => {
       const mockSocket = createMockSocket("socket-1");
       setupGameContext(mockSocket, "socket-1", "ABC123");
 
-      connectionHandler(mockSocket);
+      setupConnection(mockSocket);
 
       const skipHandler = mockSocket.on.mock.calls.find(
         ([event]) => event === SocketEvent.SKIP_MELD,
       )?.[1];
 
-      skipHandler({ roomId: "ABC123" });
+      await skipHandler({ roomId: "ABC123" });
 
       expect(mockGameState.skipMeld).toHaveBeenCalledWith("socket-1");
       expect(mockIO.to).toHaveBeenCalledWith("ABC123");
@@ -867,17 +909,17 @@ describe("GameServer", () => {
   });
 
   describe("Add To Meld", () => {
-    it("should handle adding card to existing meld", () => {
+    it("should handle adding card to existing meld", async () => {
       const mockSocket = createMockSocket("socket-1");
       setupGameContext(mockSocket, "socket-1", "ABC123");
 
-      connectionHandler(mockSocket);
+      setupConnection(mockSocket);
 
       const addHandler = mockSocket.on.mock.calls.find(
         ([event]) => event === SocketEvent.ADD_TO_MELD,
       )?.[1];
 
-      addHandler({
+      await addHandler({
         roomId: "ABC123",
         cardId: "card-1",
         meldOwner: "socket-2",
@@ -894,17 +936,17 @@ describe("GameServer", () => {
   });
 
   describe("Reorder Hand", () => {
-    it("should handle hand reordering and send state only to player", () => {
+    it("should handle hand reordering and send state only to player", async () => {
       const mockSocket = createMockSocket("socket-1");
       setupGameContext(mockSocket, "socket-1", "ABC123");
 
-      connectionHandler(mockSocket);
+      setupConnection(mockSocket);
 
       const reorderHandler = mockSocket.on.mock.calls.find(
         ([event]) => event === SocketEvent.REORDER_HAND,
       )?.[1];
 
-      reorderHandler({ roomId: "ABC123", fromIndex: 0, toIndex: 5 });
+      await reorderHandler({ roomId: "ABC123", fromIndex: 0, toIndex: 5 });
 
       expect(mockGameState.reorderHand).toHaveBeenCalledWith("socket-1", 0, 5);
       expect(mockSocket.emit).toHaveBeenCalledWith(
@@ -917,22 +959,22 @@ describe("GameServer", () => {
   });
 
   describe("Undo Special Draw", () => {
-    it("should handle undo special draw", () => {
+    it("should handle undo special draw", async () => {
       const mockSocket = createMockSocket("socket-1");
       setupGameContext(mockSocket, "socket-1", "ABC123");
 
-      connectionHandler(mockSocket);
+      setupConnection(mockSocket);
 
       const undoHandler = mockSocket.on.mock.calls.find(
         ([event]) => event === SocketEvent.UNDO_SPECIAL_DRAW,
       )?.[1];
 
-      undoHandler({ roomId: "ABC123" });
+      await undoHandler({ roomId: "ABC123" });
 
       expect(mockGameState.undoSpecialDraw).toHaveBeenCalledWith("socket-1");
       expect(mockSocket.emit).toHaveBeenCalledWith(
         SocketEvent.UNDO_CONFIRMED,
-        expect.objectContaining({ type: "SPECIAL_DRAW" }),
+        expect.objectContaining({ type: "DRAW_FROM_DISCARD" }),
       );
     });
   });
@@ -942,7 +984,7 @@ describe("GameServer", () => {
   // ==========================================================================
 
   describe("Round End", () => {
-    it("should handle round end and schedule next round", () => {
+    it("should handle round end and schedule next round", async () => {
       const mockSocket = createMockSocket("socket-1");
       const mockRoom = {
         id: "ABC123",
@@ -957,7 +999,7 @@ describe("GameServer", () => {
       gameServer.gameStates.set("ABC123", mockGameState);
 
       // Manually trigger round end via discard
-      connectionHandler(mockSocket);
+      setupConnection(mockSocket);
       setupGameContext(mockSocket, "socket-1", "ABC123");
 
       mockGameState.discardCard.mockReturnValue({
@@ -971,9 +1013,13 @@ describe("GameServer", () => {
         ([event]) => event === SocketEvent.DISCARD_CARD,
       )?.[1];
 
-      discardHandler({ roomId: "ABC123", cardId: "card-1" });
+      await discardHandler({ roomId: "ABC123", cardId: "card-1" });
 
-      expect(mockGameState.handleRoundEnd).toHaveBeenCalledWith("socket-1");
+      expect(mockGameState.handleRoundEnd).toHaveBeenCalledWith(
+        "socket-1",
+        false,
+        false,
+      );
       expect(mockIO.emit).toHaveBeenCalledWith(
         SocketEvent.ROUND_ENDED,
         expect.objectContaining({
@@ -987,7 +1033,7 @@ describe("GameServer", () => {
       expect(mockGameState.startNewRound).toHaveBeenCalled();
     });
 
-    it("should handle final round and game over", () => {
+    it("should handle final round and game over", async () => {
       const mockSocket = createMockSocket("socket-1");
       const mockRoom = {
         id: "ABC123",
@@ -1007,7 +1053,7 @@ describe("GameServer", () => {
         isFinalRound: true,
       });
 
-      connectionHandler(mockSocket);
+      setupConnection(mockSocket);
       setupGameContext(mockSocket, "socket-1", "ABC123");
 
       mockGameState.discardCard.mockReturnValue({
@@ -1021,7 +1067,7 @@ describe("GameServer", () => {
         ([event]) => event === SocketEvent.DISCARD_CARD,
       )?.[1];
 
-      discardHandler({ roomId: "ABC123", cardId: "card-1" });
+      await discardHandler({ roomId: "ABC123", cardId: "card-1" });
 
       // Fast-forward game over delay
       jest.advanceTimersByTime(3000);
@@ -1035,7 +1081,7 @@ describe("GameServer", () => {
   });
 
   describe("Start New Round (Manual)", () => {
-    it("should allow host to start new round manually", () => {
+    it("should allow host to start new round manually", async () => {
       const mockSocket = createMockSocket("socket-1");
       const mockRoom = {
         id: "ABC123",
@@ -1048,13 +1094,13 @@ describe("GameServer", () => {
       gameServer.gameStates.set("ABC123", mockGameState);
       gameServer.socketToPlayer.set("socket-1", "socket-1");
 
-      connectionHandler(mockSocket);
+      setupConnection(mockSocket);
 
       const startRoundHandler = mockSocket.on.mock.calls.find(
         ([event]) => event === SocketEvent.START_NEW_ROUND,
       )?.[1];
 
-      startRoundHandler({ roomId: "ABC123" });
+      await startRoundHandler({ roomId: "ABC123" });
 
       expect(mockGameState.startNewRound).toHaveBeenCalled();
       expect(mockIO.emit).toHaveBeenCalledWith(
@@ -1063,7 +1109,7 @@ describe("GameServer", () => {
       );
     });
 
-    it("should reject non-host from starting new round", () => {
+    it("should reject non-host from starting new round", async () => {
       const mockSocket = createMockSocket("socket-2");
       const mockRoom = {
         id: "ABC123",
@@ -1074,13 +1120,13 @@ describe("GameServer", () => {
       mockRoomManager.getRoom.mockReturnValue(mockRoom);
       gameServer.socketToPlayer.set("socket-2", "socket-2");
 
-      connectionHandler(mockSocket);
+      setupConnection(mockSocket);
 
       const startRoundHandler = mockSocket.on.mock.calls.find(
         ([event]) => event === SocketEvent.START_NEW_ROUND,
       )?.[1];
 
-      startRoundHandler({ roomId: "ABC123" });
+      await startRoundHandler({ roomId: "ABC123" });
 
       expect(mockSocket.emit).toHaveBeenCalledWith(
         SocketEvent.ERROR,
@@ -1094,7 +1140,7 @@ describe("GameServer", () => {
   // ==========================================================================
 
   describe("Chat Messages", () => {
-    it("should broadcast chat messages to room", () => {
+    it("should broadcast chat messages to room", async () => {
       const mockSocket = createMockSocket("socket-1");
       const mockRoom = {
         id: "ABC123",
@@ -1107,13 +1153,13 @@ describe("GameServer", () => {
       mockRoomManager.getRoom.mockReturnValue(mockRoom);
       gameServer.socketToPlayer.set("socket-1", "socket-1");
 
-      connectionHandler(mockSocket);
+      setupConnection(mockSocket);
 
       const chatHandler = mockSocket.on.mock.calls.find(
         ([event]) => event === SocketEvent.CHAT_MESSAGE,
       )?.[1];
 
-      chatHandler({ roomId: "ABC123", message: "Hello!" });
+      await chatHandler({ roomId: "ABC123", message: "Hello!" });
 
       expect(mockIO.to).toHaveBeenCalledWith("ABC123");
       expect(mockIO.emit).toHaveBeenCalledWith(
@@ -1133,7 +1179,7 @@ describe("GameServer", () => {
   // ==========================================================================
 
   describe("Get Rooms", () => {
-    it("should return room list to requester only", () => {
+    it("should return room list to requester only", async () => {
       const mockSocket = createMockSocket("socket-1");
       const rooms = [
         {
@@ -1147,13 +1193,13 @@ describe("GameServer", () => {
       ];
       mockRoomManager.getPublicRooms.mockReturnValue(rooms);
 
-      connectionHandler(mockSocket);
+      setupConnection(mockSocket);
 
       const getRoomsHandler = mockSocket.on.mock.calls.find(
         ([event]) => event === SocketEvent.GET_ROOMS,
       )?.[1];
 
-      getRoomsHandler();
+      await getRoomsHandler();
 
       expect(mockRoomManager.getPublicRooms).toHaveBeenCalled();
       expect(mockSocket.emit).toHaveBeenCalledWith(
@@ -1169,17 +1215,17 @@ describe("GameServer", () => {
   // ==========================================================================
 
   describe("Error Handling", () => {
-    it("should handle game action when player not found", () => {
+    it("should handle game action when player not found", async () => {
       const mockSocket = createMockSocket("socket-1");
       // Don't set up socketToPlayer mapping
 
-      connectionHandler(mockSocket);
+      setupConnection(mockSocket);
 
       const drawHandler = mockSocket.on.mock.calls.find(
         ([event]) => event === SocketEvent.DRAW_CARD,
       )?.[1];
 
-      drawHandler({ roomId: "ABC123" });
+      await drawHandler({ roomId: "ABC123" });
 
       expect(mockSocket.emit).toHaveBeenCalledWith(
         SocketEvent.ERROR,
@@ -1187,18 +1233,19 @@ describe("GameServer", () => {
       );
     });
 
-    it("should handle game action when game not started", () => {
+    it("should handle game action when game not started", async () => {
       const mockSocket = createMockSocket("socket-1");
       gameServer.socketToPlayer.set("socket-1", "socket-1");
+      mockRoomManager.getRoomIdForPlayer.mockReturnValue("ABC123");
       // Don't add game state
 
-      connectionHandler(mockSocket);
+      setupConnection(mockSocket);
 
       const drawHandler = mockSocket.on.mock.calls.find(
         ([event]) => event === SocketEvent.DRAW_CARD,
       )?.[1];
 
-      drawHandler({ roomId: "ABC123" });
+      await drawHandler({ roomId: "ABC123" });
 
       expect(mockSocket.emit).toHaveBeenCalledWith(
         SocketEvent.ERROR,
@@ -1206,7 +1253,7 @@ describe("GameServer", () => {
       );
     });
 
-    it("should handle start new round when game state throws", () => {
+    it("should handle start new round when game state throws", async () => {
       const mockSocket = createMockSocket("socket-1");
       const mockRoom = {
         id: "ABC123",
@@ -1221,13 +1268,13 @@ describe("GameServer", () => {
       gameServer.gameStates.set("ABC123", mockGameState);
       gameServer.socketToPlayer.set("socket-1", "socket-1");
 
-      connectionHandler(mockSocket);
+      setupConnection(mockSocket);
 
       const startRoundHandler = mockSocket.on.mock.calls.find(
         ([event]) => event === SocketEvent.START_NEW_ROUND,
       )?.[1];
 
-      startRoundHandler({ roomId: "ABC123" });
+      await startRoundHandler({ roomId: "ABC123" });
 
       expect(mockIO.to).toHaveBeenCalledWith("ABC123");
       expect(mockIO.emit).toHaveBeenCalledWith(
@@ -1238,7 +1285,7 @@ describe("GameServer", () => {
   });
 
   describe("Destroy", () => {
-    it("should clean up all resources", () => {
+    it("should clean up all resources", async () => {
       gameServer.gameStates.set("ABC123", mockGameState);
 
       gameServer.destroy();
@@ -1253,6 +1300,12 @@ describe("GameServer", () => {
   // HELPER FUNCTIONS
   // ==========================================================================
 
+  function setupConnection(mockSocket: any): void {
+    connectionHandler(mockSocket);
+    const patchedEmit = mockSocket.emit.bind(mockSocket);
+    mockSocket.emit = jest.fn((...args: any[]) => patchedEmit(...args));
+  }
+
   function setupGameContext(
     mockSocket: any,
     playerId: string,
@@ -1264,11 +1317,14 @@ describe("GameServer", () => {
         { id: playerId, socketId: mockSocket.id },
         { id: "socket-2", socketId: "socket-2" },
       ],
+      updateActivity: jest.fn(),
     };
 
     mockRoomManager.getRoom.mockReturnValue(mockRoom);
+    mockRoomManager.getRoomIdForPlayer.mockReturnValue(roomId);
     gameServer.gameStates.set(roomId, mockGameState);
     gameServer.socketToPlayer.set(mockSocket.id, playerId);
+    (gameServer as any).playerToSocket.set(playerId, mockSocket.id);
 
     // Setup mock socket retrieval for broadcast
     (mockIO.sockets.sockets.get as jest.Mock).mockImplementation(

@@ -4,6 +4,7 @@ import { SCENE_KEYS } from "./common";
 import { NetworkManager } from "../lib/network-manager";
 import { LayoutManager, LayoutMetrics } from "../lib/layout-manager";
 import { FONT_FAMILIES } from "../lib/fonts";
+import { signInWithGoogle, signInWithInstagram, fetchCurrentUser } from "../lib/auth";
 
 /**
  * Main menu scene - Choose between single player and multiplayer
@@ -17,6 +18,9 @@ export class MenuScene extends Phaser.Scene {
   private multiplayerBtn!: Phaser.GameObjects.Container;
   private settingsBtn!: Phaser.GameObjects.Container;
   private versionText!: Phaser.GameObjects.Text;
+  private instagramButton!: Phaser.GameObjects.Container;
+  private googleButton!: Phaser.GameObjects.Container;
+  private userDisplayNameText!: Phaser.GameObjects.Text;
 
   constructor() {
     super({ key: SCENE_KEYS.MENU });
@@ -28,6 +32,7 @@ export class MenuScene extends Phaser.Scene {
     this.refreshUI(this.layoutManager.getMetrics());
 
     this.scene.launch("UIScene");
+    this.fetchUser();
 
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, this.shutdown, this);
 
@@ -48,7 +53,7 @@ export class MenuScene extends Phaser.Scene {
     this.titleText = this.add
       .text(
         m.safeZone.centerX,
-        m.safeZone.top + m.safeZone.height * 0.1,
+        m.safeZone.top,
         "REMI",
         {
           fontSize: `52px`,
@@ -71,6 +76,14 @@ export class MenuScene extends Phaser.Scene {
         },
       )
       .setOrigin(0.5);
+    this.userDisplayNameText = this.add
+      .text(0, 0, "", {
+        fontSize: `14px`,
+        fontFamily: FONT_FAMILIES.data,
+        color: "#ffffff",
+      })
+      .setOrigin(0, 0.5)
+      .setVisible(false);
 
     // Single Player Button
     this.singlePlayerBtn = this.createButton(
@@ -102,13 +115,38 @@ export class MenuScene extends Phaser.Scene {
     this.settingsBtn = this.createButton(
       m.safeZone.centerX,
       m.safeZone.centerY * 0.7,
-      "⚙️ Opcije",
+      "⚙️ Nalog",
       "#757575",
     ); // Removed manual scale arg to use dynamic scaling
 
     this.settingsBtn.on("pointerup", () => {
       this.showSettings();
     });
+
+    this.settingsBtn.disableInteractive();
+    this.settingsBtn.setAlpha(0.5);
+
+
+    this.instagramButton = this.createButton(
+      m.safeZone.centerX + 100,
+      m.safeZone.centerY,
+      "Insta",
+      "#125688",  // Instagram brand blue
+    );
+    this.instagramButton.on("pointerup", () => {
+      signInWithInstagram();
+    });
+
+    this.googleButton = this.createButton(
+      m.safeZone.centerX - 100,
+      m.safeZone.centerY,
+      "G+",
+      "#dd4b39",
+    );
+    this.googleButton.on("pointerup", () => {
+      signInWithGoogle();
+    });
+
     // Version
     this.versionText = this.add
       .text(m.safeZone.right, m.safeZone.bottom - 40, "by Sveto", {
@@ -130,18 +168,26 @@ export class MenuScene extends Phaser.Scene {
   private refreshUI(metrics: LayoutMetrics): void {
     const { safeZone, fontSize, button, gap, uiScale } = metrics;
 
+    const cornerX = metrics.safeZone.left;
+    const cornerY = metrics.safeZone.top;
+
     // --- Title (position relative to safeZone) ---
     this.titleText
-      .setPosition(safeZone.centerX, safeZone.top + safeZone.height * 0.3)
+      .setPosition(safeZone.centerX, safeZone.top + safeZone.height * 0.2)
       .setFontSize(fontSize.large);
 
     // --- Subtitle ---
     this.subtitleText
-      .setPosition(safeZone.centerX, safeZone.top + safeZone.height * 0.35)
+      .setPosition(safeZone.centerX, safeZone.top + safeZone.height * 0.27)
       .setFontSize(fontSize.normal);
 
+    this.userDisplayNameText
+      .setPosition(cornerX, cornerY + safeZone.height * 0.2)
+      .setFontSize(fontSize.tiny)
+      .setVisible(this.userDisplayNameText.text !== "");
+
     // --- Buttons (vertical stack using gap) ---
-    const buttonStartY = safeZone.centerY - gap;
+    const buttonStartY = safeZone.centerY - gap * 3;
     this.updateButton(
       this.singlePlayerBtn,
       safeZone.centerX,
@@ -161,6 +207,20 @@ export class MenuScene extends Phaser.Scene {
       safeZone.centerX,
       buttonStartY + gap * 5,
       button.width,
+      button.height,
+    );
+    this.updateButton(
+      this.instagramButton,
+      safeZone.centerX + 100,
+      buttonStartY + gap * 6.8,
+      button.width / 2,
+      button.height,
+    );
+    this.updateButton(
+      this.googleButton,
+      safeZone.centerX - 100,
+      buttonStartY + gap * 6.8,
+      button.width / 2,
       button.height,
     );
 
@@ -187,6 +247,9 @@ export class MenuScene extends Phaser.Scene {
     text.setFontSize(this.layoutManager.getMetrics().fontSize.normal);
     btn.setPosition(x, y);
     btn.setSize(w, h);
+    if (btn.input) {
+      btn.input.hitArea.setTo(0, 0, w, h);
+    }
   }
 
   private createButton(
@@ -315,22 +378,38 @@ export class MenuScene extends Phaser.Scene {
   }
 
   private showSettings(): void {
-    console.log("Settings clicked");
-
-    const message = this.add
-      .text(this.scale.width / 2, this.scale.height / 2, "Uskoro!", {
-        fontSize: `32px`,
-        fontFamily: FONT_FAMILIES.data,
-        color: "#ffffff",
-        backgroundColor: "#000000",
-        padding: { x: 20, y: 10 },
-      })
-      .setOrigin(0.5)
-      .setDepth(1000);
-
-    this.time.delayedCall(2000, () => {
-      message.destroy();
+    this.ensureSceneRemoved(SCENE_KEYS.SETTINGS);
+    import("./settings-scene").then(({ SettingsScene }) => {
+      this.scene.add(SCENE_KEYS.SETTINGS, SettingsScene);
+      this.scene.start(SCENE_KEYS.SETTINGS);
     });
+  }
+
+  private async fetchUser(): Promise<void> {
+    const user = await fetchCurrentUser();
+    if (user) {
+      this.userDisplayNameText
+        .setText(`\n${user.displayName}`)
+        .setVisible(true);
+      this.settingsBtn.setInteractive();   // ← ensure interactive for re-entry
+      this.settingsBtn.setAlpha(1);
+      this.googleButton.setVisible(false);
+      this.instagramButton.setVisible(false);
+    } else {
+      this.userDisplayNameText.setVisible(false);
+      this.settingsBtn.disableInteractive();   // ← same pattern as singlePlayerBtn line 100
+      this.settingsBtn.setAlpha(0.5);
+      // Also check which providers the server supports
+      try {
+        const res = await fetch("/api/auth/providers");
+        const { providers } = await res.json();
+        this.instagramButton.setVisible(providers.includes("instagram"));
+        this.googleButton.setVisible(providers.includes("google"));
+      } catch {
+        this.instagramButton.setVisible(true);
+        this.googleButton.setVisible(true);
+      }
+    }
   }
 
   wake(): void {

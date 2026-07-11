@@ -43,7 +43,7 @@ export class ChatMessageDisplay {
       .setOrigin(0, 0);
 
     const msgText = this.scene.add
-      .text(90, 17, text, {
+      .text(90, 20, text, {
         fontSize: "20px",
         fontFamily: FONT_FAMILIES.data,
         color: "#ffffff",

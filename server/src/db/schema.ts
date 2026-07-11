@@ -6,6 +6,8 @@ import {
   timestamp,
   primaryKey,
   index,
+  uniqueIndex,
+  boolean,
 } from "drizzle-orm/pg-core";
 
 export const players = pgTable("players", {
@@ -15,7 +17,23 @@ export const players = pgTable("players", {
   createdAt: timestamp("created_at", { withTimezone: true })
     .defaultNow()
     .notNull(),
+  chatWheelMessages: text("chat_wheel_messages").array().default([]),
+  elo: integer("elo").notNull().default(1000),
 });
+
+export const accounts = pgTable("accounts", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  playerId: uuid("player_id")
+    .notNull()
+    .references(() => players.id, { onDelete: "cascade" }),
+  provider: text("provider").notNull(),
+  providerAccountId: text("provider_account_id").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true })
+    .defaultNow()
+    .notNull(),
+}, (t) => ({
+  providerAccountUnique: uniqueIndex("accounts_provider_account_unique").on(t.provider, t.providerAccountId),
+}));
 
 export const matches = pgTable("matches", {
   id: uuid("id").defaultRandom().primaryKey(),
@@ -47,6 +65,8 @@ export const matchParticipants = pgTable(
     externalPlayerId: text("external_player_id").notNull(),
     finalScore: integer("final_score").notNull(),
     position: integer("position").notNull(),
+    isBot: boolean("is_bot").notNull().default(false),
+    eloDelta: integer("elo_delta"),
   },
   (t) => ({
     pk: primaryKey({ columns: [t.matchId, t.externalPlayerId] }),

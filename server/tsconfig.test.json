@@ -1,0 +1,12 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "types": ["node", "jest"],
+    "paths": {
+      "@shared/*": ["../shared/*"]
+    },
+
+  },
+  "include": ["src/**/*.ts", "../shared/**/*.ts"]
+}

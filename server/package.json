@@ -12,7 +12,8 @@
     "lint": "eslint . --ext .ts",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
-    "db:studio": "drizzle-kit studio"
+    "db:studio": "drizzle-kit studio",
+    "test:db": "jest --runInBand src/db/"
   },
   "keywords": [
     "remi",
@@ -35,7 +36,13 @@
     "socket.io": "^4.8.1",
     "uuid": "^14.0.0",
     "drizzle-orm": "^0.45.2",
-    "pg": "^8"
+    "pg": "^8",
+    "cookie": "^0.7.0",
+    "cookie-parser": "^1.4.7",
+    "jsonwebtoken": "^9.0.2",
+    "passport": "^0.7.0",
+    "passport-instagram": "^1.0.0",
+    "passport-google-oauth20": "^2.0.0"
   },
   "devDependencies": {
     "@types/cors": "^2.8.19",
@@ -52,7 +59,12 @@
     "ts-node-dev": "^2.0.0",
     "typescript": "^5.9.3",
     "drizzle-kit": "^0.31.10",
-    "@types/pg": "^8"
+    "@types/pg": "^8",
+    "@types/cookie-parser": "^1.4.9",
+    "@types/jsonwebtoken": "^9.0.10",
+    "@types/passport": "^1.0.17",
+    "@types/passport-google-oauth20": "^2.0.16",
+    "@types/passport-instagram": "^1.0.5"
   },
   "overrides": {
     "minimatch": "^9.0.7",
