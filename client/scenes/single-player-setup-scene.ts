@@ -3,6 +3,7 @@ import { SCENE_KEYS } from "./common";
 import { LayoutManager, LayoutMetrics } from "../lib/layout-manager";
 import { GAME_CONFIG } from "@shared/index";
 import { FONT_FAMILIES } from "../lib/fonts";
+import { GameScene } from "./game-scene";
 
 /**
  * Single Player Setup Scene - Configure AI players and game rounds
@@ -432,42 +433,20 @@ export class SinglePlayerSetupScene extends Phaser.Scene {
   }
 
   private startGame(): void {
-    const metrics = this.layoutManager.getMetrics();
-    const loadingText = this.add.text(0, 0, "Starting game...", {
-      fontSize: `${metrics.fontSize.normal}px`,
-      fontFamily: FONT_FAMILIES.data,
-      color: this.CONFIG.colors.text,
-    });
-    const x = metrics.safeZone.centerX;
-    const y = metrics.safeZone.centerY;
-    loadingText.setPosition(x, y).setOrigin(0.5);
-
-    this.tweens.add({
-      targets: loadingText,
-      alpha: 0,
-      y: y - 50,
-      duration: 1000,
-      onComplete: () => {
-        // Remove old GameScene instance if user is playing again
-        const existing = this.scene.get(SCENE_KEYS.GAME);
-        if (existing) {
+      const existing = this.scene.get(SCENE_KEYS.GAME);
+      if (existing) {
           this.scene.stop(SCENE_KEYS.GAME);
           this.scene.remove(SCENE_KEYS.GAME);
-        }
-
-        import("./game-scene").then(({ GameScene }) => {
-          this.scene.add(SCENE_KEYS.GAME, GameScene);
-          this.scene.start(SCENE_KEYS.GAME, {
-            isMultiplayer: false,
-            gameConfig: {
+      }
+      this.scene.add(SCENE_KEYS.GAME, GameScene);
+      this.scene.start(SCENE_KEYS.GAME, {
+          isMultiplayer: false,
+          gameConfig: {
               maxPlayers: this.selectedAICount + 1,
               rounds: this.selectedRounds,
               aiCount: this.selectedAICount,
-            },
-          });
-        });
-      },
-    });
+          },
+      });
   }
 
   private goBack(): void {

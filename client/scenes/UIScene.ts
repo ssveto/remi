@@ -10,7 +10,6 @@ export class UIScene extends Phaser.Scene {
   private boundOrientationChange!: () => void;
   private isIOS: boolean = false;
   private isIOSStandalone: boolean = false;
-  private colorCycleTimer?: Phaser.Time.TimerEvent;
 
   constructor() {
     super({ key: "UIScene" });
@@ -105,7 +104,7 @@ export class UIScene extends Phaser.Scene {
       .text(0, 0, " >>[ Cijeli Ekran ]<<", {
         fontSize: "30px",
         fontFamily: FONT_FAMILIES.heading,
-        color: "#FAFAFA",
+        color: "#ffffff",
         padding: { x: 10, y: 10 },
       })
       .setOrigin(1, 0)
@@ -140,29 +139,7 @@ export class UIScene extends Phaser.Scene {
       repeat: -1,
       ease: "Sine.easeInOut",
     });
-    // Rainbow color cycle
-    // Rainbow color cycle
-    const rainbow = [
-      "#ffffff",
-        "#fcf5e3",
-        "#f4c430",
-        "#ff9e79",
-        "#a3e5cd",
-        "#e0b0ff",
-        "#ffe5b4",
-        "#c1f0a2",
-        "#e6e6fa",
-        "#ffd700"
-    ];
-    let colorIndex = 0;
-    this.colorCycleTimer = this.time.addEvent({
-      delay: 1500,
-      loop: true,
-      callback: () => {
-        this.fullScreenText.setStyle({ color: rainbow[colorIndex % rainbow.length] });
-        colorIndex++;
-      },
-    });
+
   }
 
   private createOrientationOverlay() {
@@ -220,7 +197,6 @@ export class UIScene extends Phaser.Scene {
       "orientationchange",
       this.boundOrientationChange,
     );
-    if (this.colorCycleTimer) this.colorCycleTimer.remove();
     // Destroy custom objects
     if (this.orientationOverlay) this.orientationOverlay.destroy();
   }

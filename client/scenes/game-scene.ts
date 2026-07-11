@@ -1419,6 +1419,9 @@ export class GameScene extends Phaser.Scene {
             this.destroyDrawPile();
             this.destroyDiscardPile();
             this.destroyFinishingCard();
+            for (let i = 0; i < this.numPlayers; i++) {
+              this.totalScores.set(i, 0);
+            }
             this.setupSinglePlayerMode();
           }
         },

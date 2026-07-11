@@ -10,10 +10,10 @@ import { GamePhase } from '@shared/index';
 // =============================================================================
 
 export const AI_TIMING = {
-    INITIAL_DELAY: 500,
-    THINK_DELAY: 500,
-    MELD_ADDITION_DELAY: 200,
-    DISCARD_DELAY: 500,
+  INITIAL_DELAY: 100,
+      THINK_DELAY: 100,
+      MELD_ADDITION_DELAY: 200,
+      DISCARD_DELAY: 100,
 } as const;
 
 // =============================================================================
@@ -577,13 +577,15 @@ export class AIManager {
             const plan = await aiPlayer.planMeldAndDiscard(logic, aiIndex);
 
             // Lay down melds
-            if (plan.meldsToLay.length > 0) {
+          if (plan.meldsToLay.length > 0) {
+              const wasOpened = logic.hasPlayerOpened(aiIndex);
                 const success = logic.layDownMelds(aiIndex, plan.meldsToLay);
                 if (success) {
-                    console.log(`[AIManager] AI ${aiIndex} laid ${plan.meldsToLay.length} melds`);
+                  this.notifyOpponentLayMelds(aiIndex, plan.meldsToLay);
+                  if (!wasOpened) {
                     this.callbacks.onOpponentOpened(aiIndex);
-                    this.notifyOpponentLayMelds(aiIndex, plan.meldsToLay);
                     this.notifyOpponentOpened(aiIndex);
+                  }
                 }
             }
 
@@ -711,8 +713,19 @@ export class AIManager {
     }
 
     private forceCompleteTurn(turnId: number): void {
-        this.currentTurnId = null;
-        this.isProcessingTurn = false;
-        this.callbacks.onAITurnComplete?.();
+      console.warn(`[AIManager] Force-completing turn ${turnId} and advancing`);
+      this.currentTurnId = null;
+      this.isProcessingTurn = false;
+      // Advance the turn so the game doesn't stall on a failed AI turn
+      try {
+        const logic = this.callbacks.getLogic();
+        const state = logic?.getState();
+        if (logic && state && state.phase !== GamePhase.GAME_OVER) {
+          logic.endTurn();
+        }
+      } catch (e) {
+        console.error('[AIManager] endTurn during force-complete failed', e);
+      }
+      this.callbacks.onAITurnComplete?.();
     }
 }

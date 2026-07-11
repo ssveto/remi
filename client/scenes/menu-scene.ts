@@ -93,11 +93,11 @@ export class MenuScene extends Phaser.Scene {
       "#4CAF50",
     );
 
-    // this.singlePlayerBtn.on("pointerup", () => {
-    // this.startSinglePlayerSetup();
-    // });
-    this.singlePlayerBtn.disableInteractive();
-    this.singlePlayerBtn.setAlpha(0.5);
+    this.singlePlayerBtn.on("pointerup", () => {
+    this.startSinglePlayerSetup();
+    });
+    // this.singlePlayerBtn.disableInteractive();
+    // this.singlePlayerBtn.setAlpha(0.5);
 
     // Multiplayer Button
     this.multiplayerBtn = this.createButton(

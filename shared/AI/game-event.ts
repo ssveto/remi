@@ -117,6 +117,8 @@ export interface GameOverEvent extends GameEvent {
   type: GameEventType.GAME_OVER;
   winner: number;
   scores: number[];
+  usedFinishingCard: boolean;
+  openedAndFinished: boolean;
 }
 
 // Union type of all possible events

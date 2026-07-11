@@ -342,6 +342,8 @@ export class SinglePlayerHandler {
 
       this.gameScene.playerIconManager.updateAll();
       this.undoEnabled = false;
+      this.discardCardDrawn = null;
+      this.undo.clear();
       return true;
     }
 
@@ -439,6 +441,7 @@ export class SinglePlayerHandler {
       this.gameScene.showMessage("Drew from deck instead");
       this.undo.clear();
       this.undoEnabled = false;
+      this.discardCardDrawn = null;
     });
   }
 
@@ -809,6 +812,8 @@ export class SinglePlayerHandler {
   private onTurnEnded(event: any): void {
     // Turn ended - reset undo state
     this.undoEnabled = false;
+    this.discardCardDrawn = null;
+    this.undo.clear();
   }
 
   private onPlayerTurnStarted(event: any): void {
@@ -828,7 +833,7 @@ export class SinglePlayerHandler {
   }
 
   private onGameOver(event: any): void {
-    const { winner } = event;
+    const { winner, usedFinishingCard, openedAndFinished } = event;
     const numPlayers = this.logic?.getState().numPlayers || 3;
     const roundScores: number[] = [];
 
@@ -839,10 +844,13 @@ export class SinglePlayerHandler {
       let score: number;
       if (i === winner) {
         // WINNER: Reduce total by 40 (negative points)
-        score = -40;
+        score = (usedFinishingCard || openedAndFinished) ? -100 : -40;
       } else {
         // LOSERS: Calculate penalty for cards in hand
-        score = this.calculateHandPenalty(i);
+        let penalty = this.calculateHandPenalty(i);
+        // Losers pay double if winner used finishing card or opened-and-finished
+        if (usedFinishingCard || openedAndFinished) penalty *= 2;
+        score = penalty;
       }
       roundScores.push(score);
 
@@ -886,44 +894,24 @@ export class SinglePlayerHandler {
   }
 
   private resetForNewRound(): void {
-    // Clear current state
-    if (this.logic) {
-      // Cancel any pending AI turns first
-      this.gameScene.aiManager.cancelTurn();
+    if (!this.logic) return;
 
-      // Reinitialize game logic for new round
-      const numPlayers = this.config.numPlayers ?? 4;
-      this.logic.newGame(numPlayers);
+    // Cancel any pending AI turns first
+    this.gameScene.aiManager.cancelTurn();
 
-      // Reinitialize AI manager with correct player count
-      this.gameScene.aiManager.initializeForPlayers(numPlayers, 0);
+    // Reinitialize AI manager with correct player count
+    const numPlayers = this.config.numPlayers ?? 4;
+    this.gameScene.aiManager.initializeForPlayers(numPlayers, 0);
 
-      // Reset visual managers
-      this.gameScene.meldManager.clearAllMelds();
-      this.gameScene.handManager.clearHand();
-      this.gameScene.meldManager.hideOpponentMelds();
+    // Clear meld visuals + hide opponent panel (icons are rebuilt by onGameStarted)
+    this.gameScene.handManager.clearHand();
+    this.gameScene.meldManager.clearAllMelds();
+    this.gameScene.meldManager.hideOpponentMelds();
 
-      // Reset turn indicators
-      this.gameScene.setIsMyTurn(true);
-      this.gameScene.setCurrentPhase(GamePhase.DRAW);
-
-      this.gameScene.destroyDrawPile();
-      this.gameScene.destroyDiscardPile();
-      this.gameScene.destroyFinishingCard();
-
-      // Recreate game elements
-      this.gameScene.createDrawPile();
-      this.gameScene.createDiscardPile();
-      this.gameScene.createFinishingCardDisplay();
-
-      // Set initial hand
-      const hand = this.logic.getPlayerHand(0);
-      this.gameScene.handManager.setHand(hand);
-      this.gameScene.meldManager.clearAllMelds();
-
-      this.gameScene.updatePhaseUI();
-      this.gameScene.updateMeldUI();
-    }
+    // Start new game — onGameStarted handles ALL board/pile/hand/icon recreation.
+    // Rotate the starting player each round, mirroring the server.
+    const startingPlayer = (this.currentRound - 1) % numPlayers;
+    this.logic.newGame(numPlayers, startingPlayer);
   }
 
   /**

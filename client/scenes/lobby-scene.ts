@@ -9,6 +9,8 @@ import { ChatWheel } from "../lib/chat-wheel";
 import { ChatMessageDisplay } from "../lib/chat-message-display";
 import { FONT_FAMILIES } from "../lib/fonts";
 import { fetchCurrentUser } from "../lib/auth";
+import { GameScene } from "./game-scene";
+
 
 // ============================================================================
 // CONFIGURATION - Edit these to customize appearance and layout
@@ -342,8 +344,6 @@ export class LobbyScene extends Phaser.Scene {
       this.scene.stop(SCENE_KEYS.GAME);
       this.scene.remove(SCENE_KEYS.GAME);
     }
-    const { GameScene } = await import("./game-scene");
-
     this.scene.add(SCENE_KEYS.GAME, GameScene);
 
     this.scene.stop(SCENE_KEYS.LOBBY);

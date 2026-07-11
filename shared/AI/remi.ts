@@ -62,6 +62,8 @@ export class Remi {
   #turnNumber: number = 0;
   #drewFromDiscard: boolean = false;
   #discardCardDrawnId: string | null = null;
+  #openedThisTurn = false;
+  #addedToMeldThisTurn = false;
 
   constructor() {}
 
@@ -72,15 +74,17 @@ export class Remi {
     return this.#events.on(eventType, callback);
   }
 
-  public newGame(numPlayers: number = 2): void {
+  public newGame(numPlayers: number = 2, startingPlayer: number = 0): void {
     this.#numPlayers = numPlayers;
-    this.#currentPlayer = 0;
+    this.#currentPlayer = startingPlayer;
     this.#phase = GamePhase.DRAW;
     this.#turnNumber = 0;
 
     this.#drewFromDiscard = false;
     this.#discardCardDrawnId = null;
     this.#finishingCardDrawn = false;
+    this.#openedThisTurn = false;
+    this.#addedToMeldThisTurn = false;
 
     this.#deck = new Deck(getNumDecks(numPlayers));
     this.#playerHands = [];
@@ -92,11 +96,42 @@ export class Remi {
       this.#playerMelds[i] = [];
     }
 
-    for (let i = 0; i < 14; i++) {
+    // Attempt to deal up to 20 times to avoid degenerate hands
+    for (let attempt = 0; attempt < 20; attempt++) {
+      let badHandDetected = false;
+
+      // Deal 14 cards to each player
+      for (let i = 0; i < 14; i++) {
+        for (let p = 0; p < numPlayers; p++) {
+          const card = this.#deck.draw()!;
+          card.flip(); // Turn face-up for the player's hand
+          this.#playerHands[p].push(card);
+        }
+      }
+
+      // Validate hands
       for (let p = 0; p < numPlayers; p++) {
-        const card = this.#deck.draw()!;
-        card.flip();
-        this.#playerHands[p].push(card);
+        if (this.#shouldReshuffleHand(this.#playerHands[p])) {
+          badHandDetected = true;
+          break;
+        }
+      }
+
+      // If all hands are perfectly valid, break out and proceed with the game
+      if (!badHandDetected) {
+        break;
+      }
+
+      // If we hit a bad hand, clean up and prepare for the next attempt (unless it's the 20th try)
+      if (attempt < 19) {
+        for (let p = 0; p < numPlayers; p++) {
+          for (const card of this.#playerHands[p]) {
+            card.faceUp = false; // CRITICAL: Reset back to face-down before putting back in deck
+            this.#deck.drawPile.push(card);
+          }
+          this.#playerHands[p] = []; // Clear hand for the next deal
+        }
+        this.#deck.shuffle();
       }
     }
 
@@ -125,8 +160,8 @@ export class Remi {
     this.#events.emit({
       type: GameEventType.PLAYER_TURN_STARTED,
       timestamp: Date.now(),
-      playerIndex: 0,
-      phase: GamePhase.DRAW,
+      playerIndex: this.#currentPlayer,
+      phase: this.#phase,
     });
   }
 
@@ -202,7 +237,13 @@ export class Remi {
       if (!sizeCheck.valid) return false;
     }
 
-    // Execute
+    if (this.#deck.drawPile.length === 0) {
+      if (this.#deck.discardPile.length <= 1) return false;
+      // Keep the top discard card, reshuffle the rest into the draw pile
+      const top = this.#deck.discardPile.pop()!;
+      this.#deck.shuffleInDiscardPile();
+      this.#deck.discardPile.push(top);
+    }
     const card = this.#deck.draw()!;
     card.flip();
     this.#playerHands[playerIndex].push(card);
@@ -400,6 +441,7 @@ export class Remi {
     // Update opened status
     if (!hasOpened) {
       this.#playersHaveOpened[playerIndex] = true;
+      this.#openedThisTurn = true;
     }
 
     // Emit
@@ -443,6 +485,8 @@ export class Remi {
       return false;
     }
 
+    if (!hand.includes(card)) return false;
+
     // Iterate ALL jokers; the one whose represented value matches the
     // played card is the one to replace (not just the first joker found).
     const jokerIndices = meld
@@ -460,6 +504,7 @@ export class Remi {
 
       // Return joker to hand
       hand.push(joker);
+      if (meldOwner !== playerIndex) this.#addedToMeldThisTurn = true;
 
       // Emit event
       this.#events.emit({
@@ -479,11 +524,6 @@ export class Remi {
       return true;
     }
 
-    // Check 5: Card in hand
-    if (!hand.includes(card)) {
-      return false;
-    }
-
     const position = ValidationBridge.canAddToMeld(card, meld, hand);
 
     // Check 6: ValidationBridge check
@@ -493,6 +533,7 @@ export class Remi {
     // No joker replacement - just add the card normally
     const idx = hand.indexOf(card);
     hand.splice(idx, 1);
+    if (meldOwner !== playerIndex) this.#addedToMeldThisTurn = true;
     if (position === "start") meld.unshift(card);
     else meld.push(card);
     if (this.#drewFromDiscard && card.id === this.#discardCardDrawnId) {
@@ -623,6 +664,8 @@ export class Remi {
     const previousPlayer = this.#currentPlayer;
     this.#currentPlayer = (this.#currentPlayer + 1) % this.#numPlayers;
     this.#turnNumber++;
+    this.#openedThisTurn = false;
+    this.#addedToMeldThisTurn = false;
 
     this.#drewFromDiscard = false;
     this.#discardCardDrawnId = null;
@@ -647,9 +690,8 @@ export class Remi {
   private endGame(winner: number): void {
     this.setPhase(GamePhase.GAME_OVER);
 
-    this.#drewFromDiscard = false;
-    this.#discardCardDrawnId = null;
-    this.#finishingCardDrawn = false;
+    const usedFinishingCard = this.#finishingCardDrawn;
+    const openedAndFinished = this.#openedThisTurn && !this.#addedToMeldThisTurn;
 
     // Calculate final scores (simplified)
     const scores = this.#playerHands.map((hand) =>
@@ -661,6 +703,8 @@ export class Remi {
       timestamp: Date.now(),
       winner,
       scores,
+      usedFinishingCard,
+      openedAndFinished,
     });
   }
 
@@ -698,6 +742,20 @@ export class Remi {
 
   #isJoker(card: Card): boolean {
     return card.suit === "JOKER_RED" || card.suit === "JOKER_BLACK";
+  }
+
+  #shouldReshuffleHand(hand: Card[]): boolean {
+    const counts = new Map<string, number>();
+    for (const c of hand) {
+      const key = `${c.suit}-${c.value}`;
+      counts.set(key, (counts.get(key) || 0) + 1);
+    }
+    // 3+ copies of a single card
+    for (const n of counts.values()) if (n >= 3) return true;
+    // 3+ distinct pairs
+    let pairs = 0;
+    for (const n of counts.values()) if (n >= 2) pairs++;
+    return pairs >= 3;
   }
 
   public getCurrentPlayer(): number {

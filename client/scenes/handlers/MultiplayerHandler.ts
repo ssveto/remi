@@ -20,6 +20,7 @@ import {
   PlayerIconManager,
   DragDropManager,
   CardGameObject,
+  HAND_LAYOUT,
 } from "../managers";
 
 // =============================================================================
@@ -72,6 +73,7 @@ export interface MultiplayerSceneInterface {
   ) => void;
   showConnectionOverlay: (message: string) => void;
   hideConnectionOverlay: () => void;
+
 
   showUndoOption: (
     cardGO: CardGameObject,
@@ -134,6 +136,8 @@ export class MultiplayerHandler {
 
   private resyncPending: boolean = false;
   private actionRejected: boolean = false;
+
+  private lastMeldTarget: { isOwnMeld: boolean } | null = null;
 
   constructor(gameScene: MultiplayerSceneInterface, config: MultiplayerConfig) {
     this.gameScene = gameScene;
@@ -504,6 +508,10 @@ export class MultiplayerHandler {
 
     cardGO.disableInteractive();
     cardGO.setVisible(false);
+
+    this.lastMeldTarget = {
+      isOwnMeld: meldOwner === this.getMyPlayerIndex(),
+    };
 
     const meldOwnerId = this.currentServerState!.players[meldOwner].id;
     // Send to server
@@ -927,6 +935,18 @@ export class MultiplayerHandler {
       this.actionRejected = false;
     }
 
+    if (changes.meldsChanged && previousState) {
+      const myNewJokers = (state.myHand || []).filter((card) => {
+        const isJoker =
+          card.suit === "JOKER_RED" || card.suit === "JOKER_BLACK";
+        const wasInPrev = (previousState.myHand || []).some(
+          (c) => c.id === card.id,
+        );
+        return isJoker && !wasInPrev;
+      });
+
+    }
+
     if (changes.meldsChanged) {
       this.updateMelds(state);
       this.handleJokerReplacementFromServer(state, previousState);
@@ -935,7 +955,16 @@ export class MultiplayerHandler {
     this.checkForNewlyOpenedPlayers(state, previousState);
 
     if (changes.discardChanged) {
-      if (state.discardPileTop) {
+      const myIndex = this.getMyPlayerIndex();
+      const isMe = state.currentPlayerId === this.myPlayerId;
+      if (isMe && state.discardPileTop && this.drewFromDiscardId) {
+        // Delay discard pile update until card animation completes
+        this.gameScene.time.delayedCall(HAND_LAYOUT.ANIMATION_DURATION, () => {
+          if (state.discardPileTop) {
+            this.updateDiscardPile(state.discardPileTop!);
+          }
+        });
+      } else if (state.discardPileTop) {
         this.updateDiscardPile(state.discardPileTop);
       } else if (this.gameScene.discardPileSprite) {
         this.gameScene.discardPileSprite.setVisible(false);
@@ -1104,10 +1133,11 @@ export class MultiplayerHandler {
     this.gameScene.createDrawPile();
     this.gameScene.createDiscardPile();
     this.previousHandIds = new Set();
+    const { width, height } = this.gameScene.scale;
 
     this.gameScene.dragDropManager.createDiscardDropZone({
-      x: this.config.layout.DISCARD_PILE.x,
-      y: this.config.layout.DISCARD_PILE.y,
+      x: width * this.config.layout.DISCARD_PILE.x,
+      y: height * this.config.layout.DISCARD_PILE.y,
     });
 
     this.gameScene.playerIconManager.createIcons();
@@ -1146,14 +1176,19 @@ export class MultiplayerHandler {
 
         let sourceX = width * this.config.layout.DRAW_PILE.x;
         let sourceY = height * this.config.layout.DRAW_PILE.y;
+        // Animate from discard pile if this card was drawn from discard
+        if (serverCard.id === this.drewFromDiscardId) {
+          sourceX = width * this.config.layout.DISCARD_PILE.x;
+          sourceY = height * this.config.layout.DISCARD_PILE.y;
+        }
 
-        // Check if this is a joker (might be from replacement)
-        const isJoker =
-          serverCard.suit === "JOKER_RED" || serverCard.suit === "JOKER_BLACK";
-        if (isJoker) {
-          // Joker replacements come from meld area
-          sourceX = this.gameScene.scale.width / 2;
-          sourceY = this.gameScene.scale.height / 2 - 100;
+        // Animate from finishing card position if this is the finishing card
+        if (serverCard.id === this.drawnFinishingCardId) {
+          sourceX = width * this.config.layout.FINISHING_CARD.x;
+          sourceY = height * this.config.layout.FINISHING_CARD.y;
+          if (this.gameScene.finishingCardSprite) {
+            this.gameScene.finishingCardSprite.setVisible(false);
+          }
         }
 
         this.gameScene.handManager.addCard(clientCard, sourceX, sourceY);
@@ -1225,10 +1260,39 @@ export class MultiplayerHandler {
       return isJoker && !wasInPreviousHand;
     });
 
-    if (newJokers.length > 0) {
-      this.gameScene.showMessage("🃏 Joker replaced and added to your hand!");
-      // The joker will be added via the normal hand update flow with special animation
-    }
+    if (newJokers.length === 0) return;
+    // Find the joker sprite that updateHand already placed in hand
+    const handSprites = this.gameScene.handManager.getHandSprites();
+    const jokerSprite = handSprites.find(
+      (s) => s.getData("cardId") === newJokers[0].id,
+    );
+    if (!jokerSprite) return;
+
+    // Stop the in-progress tween from addCard (which goes from draw pile → hand)
+    this.gameScene.tweens.killTweensOf(jokerSprite);
+
+    // Calculate meld area position
+    const { width, height } = this.gameScene.scale;
+    const isOwnMeld = this.lastMeldTarget?.isOwnMeld ?? true;
+    const meldY = height * (isOwnMeld ? 0.6 : 0.35);
+
+    // Teleport to meld area then tween to the hand target position
+    const targetX = jokerSprite.x;
+    const targetY = jokerSprite.y;
+    jokerSprite.setPosition(width * 0.5, meldY);
+    jokerSprite.setDepth(50);
+
+    this.gameScene.tweens.add({
+      targets: jokerSprite,
+      x: targetX,
+      y: targetY,
+      duration: HAND_LAYOUT.ANIMATION_DURATION,
+      ease: "Back.easeOut",
+      onComplete: () => {
+        this.gameScene.handManager.makeCardInteractive(jokerSprite);
+      },
+    });
+
   }
 
   /**
@@ -1243,10 +1307,6 @@ export class MultiplayerHandler {
   }): void {
     const { playerId, replacedJoker } = data;
 
-    // const meldOwnerIndex = this.currentServerState!.players.findIndex(
-    //   (p) => p.id === meldOwner,
-    // );
-
     // If another player added to a meld, update visuals
     if (playerId !== this.myPlayerId) {
       const playerName =
@@ -1254,7 +1314,7 @@ export class MultiplayerHandler {
         "Player";
 
       if (replacedJoker) {
-        this.gameScene.showMessage(`${playerName} replaced a joker!`);
+          this.gameScene.showMessage(`${playerName} sada ima dzokera!`);
       }
 
       // Refresh meld view if open
