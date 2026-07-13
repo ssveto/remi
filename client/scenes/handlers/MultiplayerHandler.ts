@@ -137,8 +137,6 @@ export class MultiplayerHandler {
   private resyncPending: boolean = false;
   private actionRejected: boolean = false;
 
-  private lastMeldTarget: { isOwnMeld: boolean } | null = null;
-
   constructor(gameScene: MultiplayerSceneInterface, config: MultiplayerConfig) {
     this.gameScene = gameScene;
     this.config = config;
@@ -509,9 +507,6 @@ export class MultiplayerHandler {
     cardGO.disableInteractive();
     cardGO.setVisible(false);
 
-    this.lastMeldTarget = {
-      isOwnMeld: meldOwner === this.getMyPlayerIndex(),
-    };
 
     const meldOwnerId = this.currentServerState!.players[meldOwner].id;
     // Send to server
@@ -1260,39 +1255,9 @@ export class MultiplayerHandler {
       return isJoker && !wasInPreviousHand;
     });
 
-    if (newJokers.length === 0) return;
-    // Find the joker sprite that updateHand already placed in hand
-    const handSprites = this.gameScene.handManager.getHandSprites();
-    const jokerSprite = handSprites.find(
-      (s) => s.getData("cardId") === newJokers[0].id,
-    );
-    if (!jokerSprite) return;
-
-    // Stop the in-progress tween from addCard (which goes from draw pile → hand)
-    this.gameScene.tweens.killTweensOf(jokerSprite);
-
-    // Calculate meld area position
-    const { width, height } = this.gameScene.scale;
-    const isOwnMeld = this.lastMeldTarget?.isOwnMeld ?? true;
-    const meldY = height * (isOwnMeld ? 0.6 : 0.35);
-
-    // Teleport to meld area then tween to the hand target position
-    const targetX = jokerSprite.x;
-    const targetY = jokerSprite.y;
-    jokerSprite.setPosition(width * 0.5, meldY);
-    jokerSprite.setDepth(50);
-
-    this.gameScene.tweens.add({
-      targets: jokerSprite,
-      x: targetX,
-      y: targetY,
-      duration: HAND_LAYOUT.ANIMATION_DURATION,
-      ease: "Back.easeOut",
-      onComplete: () => {
-        this.gameScene.handManager.makeCardInteractive(jokerSprite);
-      },
-    });
-
+    if (newJokers.length > 0) {
+      this.gameScene.showMessage("🃏 Dzoker je u tvojoj ruci");
+    }
   }
 
   /**

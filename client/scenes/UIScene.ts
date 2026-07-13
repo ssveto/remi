@@ -9,7 +9,7 @@ export class UIScene extends Phaser.Scene {
   private boundResize!: () => void;
   private boundOrientationChange!: () => void;
   private isIOS: boolean = false;
-  private isIOSStandalone: boolean = false;
+  private isStandalone: boolean = false;
 
   constructor() {
     super({ key: "UIScene" });
@@ -26,11 +26,9 @@ export class UIScene extends Phaser.Scene {
       (navigator.userAgent.includes("Macintosh") &&
         navigator.maxTouchPoints > 1);
 
-    // 2. Check for standalone mode
-    const isLegacyIOSStandalone = (window.navigator as any).standalone === true;
-    const isModernIOSStandalone =
-      window.matchMedia("(display-mode: standalone)").matches && this.isIOS;
-    this.isIOSStandalone = isLegacyIOSStandalone || isModernIOSStandalone;
+    this.isStandalone =
+      (window.navigator as any).standalone === true ||
+      window.matchMedia("(display-mode: standalone)").matches;
 
     // Register events
     this.scale.on("resize", this.handleResize, this);
@@ -98,7 +96,7 @@ export class UIScene extends Phaser.Scene {
   private createFullScreenButton() {
     if (!this.layoutManager.getMetrics().isMobile) return;
 
-    if (this.isIOS && this.isIOSStandalone) return;
+    if (this.isStandalone) return;
 
     this.fullScreenText = this.add
       .text(0, 0, " >>[ Cijeli Ekran ]<<", {
@@ -116,7 +114,7 @@ export class UIScene extends Phaser.Scene {
         this.fullScreenText.setStyle({ color: "#ffffff" }),
       )
       .on("pointerup", () => {
-        if (this.isIOS && !this.isIOSStandalone) {
+        if (this.isIOS && !this.isStandalone) {
           window.open(
             "https://support.apple.com/guide/iphone/open-as-web-app-iphea86e5236/ios",
             "_blank",
@@ -178,7 +176,7 @@ export class UIScene extends Phaser.Scene {
       }
     } else {
       this.orientationOverlay?.setVisible(false);
-      if (!this.scale.isFullscreen) {
+      if (!this.scale.isFullscreen && !this.isStandalone) {
         this.fullScreenText?.setVisible(true);
       }
 
