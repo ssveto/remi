@@ -542,9 +542,9 @@ export class SettingsScene extends Phaser.Scene {
     const { safeZone } = this.metrics;
     const group = SettingsState.RANKINGS;
     // Restore metric from localStorage (persists across scene restarts).
-       const stored = localStorage.getItem("remi.rankingsMetric");
-       this.rankingsMetric = stored === "elo" ? "elo" : "wins";
-    const entries = await fetchLeaderboard();
+    const stored = localStorage.getItem("remi.rankingsMetric");
+    this.rankingsMetric = stored === "elo" ? "elo" : "wins";
+    const entries = await fetchLeaderboard(this.rankingsMetric);
     const font = this.getScaledFont(CONFIG.fonts.body, this.metrics);
     const style = {
       fontSize: font.fontSize,
