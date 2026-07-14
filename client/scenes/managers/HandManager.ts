@@ -554,7 +554,7 @@ export class HandManager {
    * Make a card interactive (clickable, draggable)
    */
   makeCardInteractive(cardGO: CardGameObject): void {
-    cardGO.setInteractive({ useHandCursor: true });
+    cardGO.setInteractive({ useHandCursor: true, dragTreshold: 10 });
     this.scene.input.setDraggable(cardGO, true);
 
     let pointerDownTime = 0;

@@ -50,6 +50,8 @@ function removeLoadingOverlay(): void {
 }
 
 game.events.once("ready", () => {
+  (game.sound as Phaser.Sound.BaseSoundManager).pauseOnBlur = false;
+
   setTimeout(() => {
     if (game.scale) {
       window.scrollTo(0, 0);

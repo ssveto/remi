@@ -1056,7 +1056,7 @@ export class AIPlayer {
     const candidates: MeldCandidate[] = [];
 
     // Limit combination sizes for performance
-    const maxSize = Math.min(hand.length, 8);
+    const maxSize = Math.min(hand.length, 6);
 
     let comboCount = 0;
 

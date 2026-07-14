@@ -1102,9 +1102,27 @@ export class GameScene extends Phaser.Scene {
   private notifyTurnStart(): void {
     // Sound
     if (this.sound && this.cache.audio.exists(ASSET_KEYS.TURN_NOTIFICATION)) {
-      this.sound.play(ASSET_KEYS.TURN_NOTIFICATION, {
-        volume: GAME_CONSTANTS.TURN_SOUND_VOLUME,
-      });
+    const manager = this.sound as unknown as {
+        context?: AudioContext;
+        unlock: () => void;
+      };
+      const ctx = manager.context;
+      const suspended = !ctx || ctx.state === "suspended";
+
+      if (suspended) {
+        manager.unlock();
+        this.sound.once(Phaser.Sound.Events.UNLOCKED, () => {
+          if (this.cache.audio.exists(ASSET_KEYS.TURN_NOTIFICATION)) {
+            this.sound.play(ASSET_KEYS.TURN_NOTIFICATION, {
+              volume: GAME_CONSTANTS.TURN_SOUND_VOLUME,
+            });
+          }
+        });
+      } else {
+        this.sound.play(ASSET_KEYS.TURN_NOTIFICATION, {
+          volume: GAME_CONSTANTS.TURN_SOUND_VOLUME,
+        });
+      }
     }
     // Vibration (mobile only — feature-detect)
     if (
