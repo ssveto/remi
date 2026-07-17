@@ -113,6 +113,7 @@ export class GameScene extends Phaser.Scene {
   // -------------------------------------------------------------------------
   public isMyTurn: boolean = false;
   public currentPhase: GamePhase = GamePhase.DRAW;
+  public turnNumber: number = 0;
 
   constructor() {
     super({ key: SCENE_KEYS.GAME });
@@ -242,6 +243,9 @@ export class GameScene extends Phaser.Scene {
   setCurrentPhase(phase: GamePhase): void {
     this.currentPhase = phase;
     this.updateMeldUI();
+  }
+  setTurnNumber(value: number): void {
+      this.turnNumber = value;
   }
 
   // ==========================================================================
@@ -1021,9 +1025,11 @@ export class GameScene extends Phaser.Scene {
             : "#ff0000",
       );
     }
+    const firstCycleComplete = this.turnNumber >= this.numPlayers;
     // Update button visibility
     if (this.meldButton) {
       const show =
+        firstCycleComplete &&
         this.isMyTurn &&
         this.currentPhase === GamePhase.MELD &&
         selectedCards.length >= 3 &&

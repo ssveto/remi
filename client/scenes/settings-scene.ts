@@ -1,6 +1,6 @@
 // client/scenes/settings-scene.ts
 import * as Phaser from "phaser";
-import { SCENE_KEYS } from "./common";
+import { COLORS, SCENE_KEYS } from "./common";
 import { LayoutManager, LayoutMetrics } from "../lib/layout-manager";
 import { FONT_FAMILIES } from "../lib/fonts";
 import {
@@ -348,25 +348,20 @@ export class SettingsScene extends Phaser.Scene {
         .setOrigin(0.5);
       this.addToGroup(group, t);
     });
-    const logoutFont = this.getScaledFont(CONFIG.fonts.body, this.metrics);
-    const logoutText = this.add
-      .text(
-        leftX,
-        statsY + 3.5 * 40 * this.metrics.uiScale + 20 * this.metrics.uiScale,
-        "Odjavi se",
-        {
-          fontSize: logoutFont.fontSize,
-          fontFamily: logoutFont.fontFamily,
-          color: "#ffffff",
-        },
-      )
-      .setOrigin(0.5)
-      .setInteractive({ useHandCursor: true });
-    logoutText.on("pointerup", async () => {
+    const logoutBtn = UIHelpers.createButton(
+      this,
+      leftX,
+      statsY + 3.5 * 40 * this.metrics.uiScale + 20 * this.metrics.uiScale,
+      "Odjavi se",
+      COLORS.PRIMARY,
+      Math.round(this.metrics.button.width * 0.6),
+      Math.round(this.metrics.button.height * 0.6),
+    );
+    logoutBtn.on("pointerup", async () => {
       await signOut();
       this.scene.start(SCENE_KEYS.MENU);
     });
-    this.addToGroup(group, logoutText);
+    this.addToGroup(group, logoutBtn);
 
 
     // --- Right panel: navigation buttons ---

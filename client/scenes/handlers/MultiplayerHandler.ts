@@ -69,6 +69,7 @@ export interface MultiplayerSceneInterface {
   destroyFinishingCard: () => void;
   setIsMyTurn: (value: boolean) => void;
   setCurrentPhase: (phase: GamePhase) => void;
+  setTurnNumber: (value: number) => void;
   updateLayout: (
     gameSize: Phaser.Structs.Size | Phaser.Scale.ScaleManager,
   ) => void;
@@ -1007,6 +1008,7 @@ export class MultiplayerHandler {
 
     this.gameScene.setIsMyTurn(StateSync.isMyTurn(state, this.myPlayerId));
     this.gameScene.setCurrentPhase(state.phase as GamePhase);
+    this.gameScene.setTurnNumber(state.turnNumber);
 
     this.gameScene.updatePhaseUI();
 

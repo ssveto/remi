@@ -58,6 +58,7 @@ export interface GameSceneInterface {
   // State
   isMyTurn: boolean;
   currentPhase: GamePhase;
+  setTurnNumber: (number: number) => void;
 
   addRoundScore: (playerId: number | string, score: number) => void;
   setCurrentRound: (round: number) => void;
@@ -799,6 +800,7 @@ export class SinglePlayerHandler {
 
   private onPhaseChanged(event: any): void {
     this.gameScene.setCurrentPhase(event.newPhase);
+    this.gameScene.setTurnNumber(this.logic?.getState().turnNumber ?? 0);
     this.gameScene.updatePhaseUI();
     this.gameScene.updateMeldUI();
 
@@ -820,6 +822,7 @@ export class SinglePlayerHandler {
     const { playerIndex } = event;
 
     this.gameScene.setIsMyTurn(playerIndex === 0);
+    this.gameScene.setTurnNumber(this.logic?.getState().turnNumber ?? 0);
     this.gameScene.updatePhaseUI();
     this.gameScene.playerIconManager.setCurrentPlayer(playerIndex);
 
