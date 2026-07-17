@@ -100,6 +100,8 @@ export class MenuScene extends Phaser.Scene {
     this.singlePlayerBtn.on("pointerup", () => {
     this.startSinglePlayerSetup();
     });
+    this.singlePlayerBtn.disableInteractive(true);
+    this.singlePlayerBtn.setAlpha(0.5)
 
 
     // Multiplayer Button
