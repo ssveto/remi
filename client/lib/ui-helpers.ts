@@ -10,23 +10,34 @@ export class UIHelpers {
   /**
    * Create a styled button
    */
-  static createButton(
-    scene: Phaser.Scene,
-    x: number,
-    y: number,
-    text: string,
-    color: string | number = COLORS.PRIMARY,
-    width: number = 400,
-    height: number = 70,
-  ): Phaser.GameObjects.Container {
-    const container = scene.add.container(x, y);
+   static createButton(
+     scene: Phaser.Scene,
+     x: number,
+     y: number,
+     text: string,
+     color: string | number = COLORS.PRIMARY,
+     width: number = 400,
+     height: number = 70,
+     options?: {
+       fillColor?: number;        // default: 0x000000 (was 0x2e8b57 — this is the bug fix)
+       fillAlpha?: number;        // default: 0.8
+       borderWidth?: number;      // default: 3
+       circle?: boolean;          // circular variant for arrow buttons
+       disabled?: boolean;        // disables + dims
+       noScale?: boolean;         // skip scale tween on hover (for meld button)
+       textStyle?: Phaser.Types.GameObjects.Text.TextStyle;
+     },
+   ): Phaser.GameObjects.Container {
+     const container = scene.add.container(x, y);
 
     // Convert hex string to number if needed
     const colorNum =
       typeof color === "string" ? parseInt(color.replace("#", "0x")) : color;
 
+     const fillColor = options?.fillColor ?? 0x000000;
+     const fillAlpha = options?.fillAlpha ?? 0.8;
     // Background
-    const bg = scene.add.rectangle(0, 0, width, height, 0x2e8b57, 0.8);
+    const bg = scene.add.rectangle(0, 0, width, height, fillColor, fillAlpha);
     bg.setStrokeStyle(3, colorNum);
 
     // Text
@@ -55,7 +66,7 @@ export class UIHelpers {
     });
 
     container.on("pointerout", () => {
-      bg.setFillStyle(0x2e8b57, 0.8);
+      bg.setFillStyle(fillColor, fillAlpha);
       scene.tweens.add({
         targets: container,
         scaleX: 1,
@@ -67,7 +78,17 @@ export class UIHelpers {
 
     // Store references
     (container as any).background = bg;
-    (container as any).label = label;
+     (container as any).label = label;
+
+     (container as any).setDisabled = (disabled: boolean) => {
+       if (disabled) {
+         container.disableInteractive();
+         container.setAlpha(0.5);
+       } else {
+         container.setInteractive();
+         container.setAlpha(1);
+       }
+     };
 
     return container;
   }

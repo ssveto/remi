@@ -31,6 +31,7 @@ export type {
   ChatMessage,
   RoomState,
   Emote,
+  MyHandUpdatePayload
 } from "./types/socket-events";
 
 // Validation

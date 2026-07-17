@@ -181,6 +181,8 @@ export class HandManager {
       this.selectedCards.delete(cardGO);
     }
 
+    this.destroyCardSafely(cardGO)
+
     return cardGO;
   }
 

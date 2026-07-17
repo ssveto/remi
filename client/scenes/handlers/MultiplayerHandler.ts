@@ -12,6 +12,7 @@ import {
   RoundEndedData,
   ChatMessage,
   GamePhase,
+  MyHandUpdatePayload,
 } from "../../../shared/types/socket-events";
 
 import {
@@ -188,7 +189,9 @@ export class MultiplayerHandler {
 
   destroy(): void {
     const events = [
+      SocketEvent.GAME_STARTED,
       SocketEvent.GAME_STATE_UPDATE,
+      SocketEvent.MY_HAND_UPDATE,
       SocketEvent.GAME_OVER,
       SocketEvent.ERROR,
       SocketEvent.PLAYER_LEFT,
@@ -505,7 +508,7 @@ export class MultiplayerHandler {
     this.startActionTimeout();
 
     cardGO.disableInteractive();
-    cardGO.setVisible(false);
+    this.gameScene.handManager.removeCard(card);
 
 
     const meldOwnerId = this.currentServerState!.players[meldOwner].id;
@@ -708,6 +711,26 @@ export class MultiplayerHandler {
       (state: GameStateUpdate) => {
         this.handleGameStateUpdate(state);
       },
+    );
+
+    this.networkManager.on(SocketEvent.GAME_STARTED, () => {
+      this.lastProcessedVersion = 0;
+      // Also reset other session-scoped fields that should reflect a fresh game
+      this.boardCreated = false;
+      this.currentServerState = null;
+      this.stateChangeTracker.reset();
+      this.previousHandIds.clear();
+      // action-pending / resync locks if they survive across games
+      this.isActionPending = false;
+      this.pendingActionVersion = null;
+      this.clearActionTimeout();
+      this.resyncPending = false;
+      if (this.resyncTimeoutId) { clearTimeout(this.resyncTimeoutId); this.resyncTimeoutId = null; }
+    });
+
+    this.networkManager.on(
+      SocketEvent.MY_HAND_UPDATE,
+      (payload: MyHandUpdatePayload) => this.handleMyHandUpdate(payload),
     );
 
     this.networkManager.on(SocketEvent.GAME_OVER, (result: any) => {
@@ -1055,10 +1078,17 @@ export class MultiplayerHandler {
     }
   }
 
+  private handleMyHandUpdate(payload: MyHandUpdatePayload): void {
+    if (!this.currentServerState) return;
+    if (payload.version !== undefined && this.lastProcessedVersion > payload.version) return;
+    this.currentServerState.myHand = payload.myHand;
+    this.currentServerState.drewFinishingCard = payload.drewFinishingCard;
+    this.updateHand(payload.myHand);
+    this.previousHandIds = new Set(payload.myHand.map((c) => c.id));
+  }
+
   private handleRoundStarted(data: RoundStartedData): void {
     this.gameScene.hideRoundEndBanner?.();
-
-    this.lastProcessedVersion = 0;
 
     if (data.totalRounds !== undefined) {
       this.totalRounds = data.totalRounds;
@@ -1100,6 +1130,16 @@ export class MultiplayerHandler {
     this.gameScene.meldManager.clearAllMelds();
     this.gameScene.handManager.clearHand();
     this.gameScene.meldManager.hideOpponentMelds();
+    // Make-up state pull: the server should have broadcast GAME_STATE_UPDATE
+    // + MY_HAND_UPDATE after starting the round, but if the broadcast arrives
+    // during our synchronous cleanup (currentServerState = null at line 1099),
+    // handleMyHandUpdate early-returns. A short defer gives the server time to
+    // flush both emits, while the version filter makes a redundant pull harmless.
+    if (this.config.roomId) {
+      setTimeout(() => {
+        this.networkManager.getGameState();
+      }, 100);
+    }
   }
 
   private handleRoundEnded(data: RoundEndedData): void {

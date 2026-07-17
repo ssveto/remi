@@ -5,6 +5,7 @@ import { NetworkManager } from "../lib/network-manager";
 import { LayoutManager, LayoutMetrics } from "../lib/layout-manager";
 import { FONT_FAMILIES } from "../lib/fonts";
 import { signInWithGoogle, signInWithInstagram, fetchCurrentUser } from "../lib/auth";
+import { UIHelpers } from "../lib/ui-helpers";
 
 /**
  * Main menu scene - Choose between single player and multiplayer
@@ -86,25 +87,30 @@ export class MenuScene extends Phaser.Scene {
       .setVisible(false);
 
     // Single Player Button
-    this.singlePlayerBtn = this.createButton(
+    this.singlePlayerBtn = UIHelpers.createButton(
+      this,
       m.safeZone.centerX,
       m.safeZone.centerY * 0.4,
       "🎮 Solo",
       "#4CAF50",
+      m.button.width,
+      m.button.height,
     );
 
     this.singlePlayerBtn.on("pointerup", () => {
     this.startSinglePlayerSetup();
     });
-    // this.singlePlayerBtn.disableInteractive();
-    // this.singlePlayerBtn.setAlpha(0.5);
+
 
     // Multiplayer Button
-    this.multiplayerBtn = this.createButton(
+    this.multiplayerBtn = UIHelpers.createButton(
+      this,
       m.safeZone.centerX,
       m.safeZone.centerY * 0.55,
       "🌐 Online",
       "#2196F3",
+      m.button.width,
+      m.button.height,
     );
 
     this.multiplayerBtn.on("pointerup", () => {
@@ -112,36 +118,43 @@ export class MenuScene extends Phaser.Scene {
     });
 
     // Settings Button (optional)
-    this.settingsBtn = this.createButton(
+    this.settingsBtn = UIHelpers.createButton(
+      this,
       m.safeZone.centerX,
       m.safeZone.centerY * 0.7,
       "⚙️ Nalog",
       "#757575",
-    ); // Removed manual scale arg to use dynamic scaling
+      m.button.width,
+      m.button.height,
+    );
 
     this.settingsBtn.on("pointerup", () => {
       this.showSettings();
     });
 
-    this.settingsBtn.disableInteractive();
-    this.settingsBtn.setAlpha(0.5);
+    (this.settingsBtn as any).setDisabled(true);
 
-
-    this.instagramButton = this.createButton(
+    this.instagramButton = UIHelpers.createButton(
+      this,
       m.safeZone.centerX + 100,
       m.safeZone.centerY,
       "Insta",
       "#125688",  // Instagram brand blue
+      m.button.width / 2,
+      m.button.height,
     );
     this.instagramButton.on("pointerup", () => {
       signInWithInstagram();
     });
 
-    this.googleButton = this.createButton(
+    this.googleButton = UIHelpers.createButton(
+      this,
       m.safeZone.centerX - 100,
       m.safeZone.centerY,
       "G+",
       "#dd4b39",
+      m.button.width / 2,
+      m.button.height,
     );
     this.googleButton.on("pointerup", () => {
       signInWithGoogle();
@@ -149,7 +162,7 @@ export class MenuScene extends Phaser.Scene {
 
     // Version
     this.versionText = this.add
-      .text(m.safeZone.right, m.safeZone.bottom - 40, "by Sveto", {
+      .text(m.safeZone.right, m.safeZone.bottom - 40, "by ltsv", {
         fontSize: `12px`,
         fontFamily: FONT_FAMILIES.data,
         color: "#666666",
@@ -188,41 +201,16 @@ export class MenuScene extends Phaser.Scene {
 
     // --- Buttons (vertical stack using gap) ---
     const buttonStartY = safeZone.centerY - gap * 3;
-    this.updateButton(
-      this.singlePlayerBtn,
-      safeZone.centerX,
-      buttonStartY + gap * 1,
-      button.width,
-      button.height,
-    );
-    this.updateButton(
-      this.multiplayerBtn,
-      safeZone.centerX,
-      buttonStartY + gap * 3,
-      button.width,
-      button.height,
-    );
-    this.updateButton(
-      this.settingsBtn,
-      safeZone.centerX,
-      buttonStartY + gap * 5,
-      button.width,
-      button.height,
-    );
-    this.updateButton(
-      this.instagramButton,
-      safeZone.centerX + 100,
-      buttonStartY + gap * 6.8,
-      button.width / 2,
-      button.height,
-    );
-    this.updateButton(
-      this.googleButton,
-      safeZone.centerX - 100,
-      buttonStartY + gap * 6.8,
-      button.width / 2,
-      button.height,
-    );
+
+    this.singlePlayerBtn.setPosition(safeZone.centerX, buttonStartY + gap * 1,)
+
+    this.multiplayerBtn.setPosition(safeZone.centerX, buttonStartY + gap * 3)
+
+    this.settingsBtn.setPosition(safeZone.centerX, buttonStartY + gap * 5)
+
+    this.instagramButton.setPosition(safeZone.centerX + 100, buttonStartY + gap * 6.8)
+
+    this.googleButton.setPosition(safeZone.centerX - 100, buttonStartY + gap * 6.8)
 
     // --- Version text at bottom-right of safeZone ---
     this.versionText
@@ -230,87 +218,6 @@ export class MenuScene extends Phaser.Scene {
       .setFontSize(fontSize.tiny);
   }
 
-  private updateButton(
-    btn: Phaser.GameObjects.Container,
-    x: number,
-    y: number,
-    w: number,
-    h: number,
-  ): void {
-    const bg = btn.getAt(0) as Phaser.GameObjects.Rectangle | undefined;
-    const text = btn.getAt(1) as Phaser.GameObjects.Text | undefined;
-    if (!bg || !text) {
-      console.warn("Button children missing – skipping resize update");
-      return;
-    }
-    bg.setSize(w, h);
-    text.setFontSize(this.layoutManager.getMetrics().fontSize.normal);
-    btn.setPosition(x, y);
-    btn.setSize(w, h);
-    if (btn.input) {
-      btn.input.hitArea.setTo(0, 0, w, h);
-    }
-  }
-
-  private createButton(
-    x: number,
-    y: number,
-    text: string,
-    color: string,
-  ): Phaser.GameObjects.Container {
-    const metrics = this.layoutManager.getMetrics();
-    const w = metrics.button.width;
-    const h = metrics.button.height;
-    const container = this.add.container(x, y);
-    // Background
-    const bg = this.add.rectangle(
-      0,
-      0,
-      metrics.button.width,
-      metrics.button.height,
-      0x000000,
-      0.8,
-    );
-    bg.setStrokeStyle(3, parseInt(color.replace("#", "0x")));
-
-    // Text
-    const label = this.add
-      .text(0, 0, text, {
-        fontSize: `32px`,
-        fontFamily: FONT_FAMILIES.heading,
-        color: "#ffffff",
-      })
-      .setOrigin(0.5);
-
-    container.add([bg, label]);
-    container.setSize(metrics.button.width, metrics.button.height);
-    container.setInteractive();
-
-    // Hover effect
-    container.on("pointerover", () => {
-      bg.setFillStyle(parseInt(color.replace("#", "0x")), 0.3);
-      this.tweens.add({
-        targets: container,
-        scaleX: 1.05,
-        scaleY: 1.05,
-        duration: 100,
-        ease: "Power2",
-      });
-    });
-
-    container.on("pointerout", () => {
-      bg.setFillStyle(0x000000, 0.8);
-      this.tweens.add({
-        targets: container,
-        scaleX: 1,
-        scaleY: 1,
-        duration: 100,
-        ease: "Power2",
-      });
-    });
-
-    return container;
-  }
 
   private async startSinglePlayerSetup(): Promise<void> {
     this.ensureSceneRemoved("SinglePlayerSetupScene");

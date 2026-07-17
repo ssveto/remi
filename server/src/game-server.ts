@@ -22,6 +22,7 @@ import {
   ErrorCode,
   createError,
   GAME_CONFIG,
+  MyHandUpdatePayload,
 } from "../../shared";
 
 import { ServerAIManager } from "./game/ServerAIManager";
@@ -276,6 +277,19 @@ export class GameServer {
         }),
       );
 
+      socket.on(
+        SocketEvent.JOIN_LOBBY,
+        wrapHandler(SocketEvent.JOIN_LOBBY, (_socket, _data) => {
+          _socket.join("lobby");
+        }),
+      );
+      socket.on(
+        SocketEvent.LEAVE_LOBBY,
+        wrapHandler(SocketEvent.LEAVE_LOBBY, (_socket, _data) => {
+          _socket.leave("lobby");
+        }),
+      );
+
       // Inline Rejoin Room wrapped seamlessly
       socket.on(
         SocketEvent.REJOIN_ROOM,
@@ -526,10 +540,11 @@ export class GameServer {
               );
               return;
             }
-            socket.emit(
-              SocketEvent.GAME_STATE_UPDATE,
-              gameState.getState(playerId),
-            );
+            socket.emit(SocketEvent.GAME_STATE_UPDATE, gameState.getPublicState());
+            socket.emit(SocketEvent.MY_HAND_UPDATE, {
+              ...gameState.getPrivateState(playerId),
+              version: gameState.getPublicState().version,
+            });
           },
         ),
       );
@@ -1702,20 +1717,21 @@ export class GameServer {
       { roomId, playerCount: room.players.length },
       "Broadcasting state update to room",
     );
+
+    const publicState = gameState.getPublicState();
+     this.io.to(roomId).emit(SocketEvent.GAME_STATE_UPDATE, publicState);
     // Send personalized state to each player
     for (const player of room.players) {
       const playerSocketId = this.playerToSocket.get(player.id);
       if (!playerSocketId) continue;
       const socket = this.io.sockets.sockets.get(playerSocketId);
-      if (socket) {
-        // getState now requires playerId and returns GameStateUpdate with myHand
-        const personalizedState = gameState.getState(player.id);
-        logger.debug(
-          { roomId, playerId: player.id },
-          "Sent personalized state snapshot",
-        );
-        socket.emit(SocketEvent.GAME_STATE_UPDATE, personalizedState);
-      }
+      if (!socket) continue;
+      const priv = gameState.getPrivateState(player.id);
+      socket.emit(SocketEvent.MY_HAND_UPDATE, {
+        myHand: priv.myHand,
+        drewFinishingCard: priv.drewFinishingCard,
+        version: publicState.version ?? 0,
+      } satisfies MyHandUpdatePayload);
     }
   }
 
@@ -1725,7 +1741,7 @@ export class GameServer {
     this.io.to(roomId).emit(SocketEvent.ROOM_UPDATED, room.toJSON());
   }
   private broadcastPublicRooms(): void {
-    this.io.emit(SocketEvent.ROOM_LIST, this.roomManager.getPublicRooms());
+    this.io.to("lobby").emit(SocketEvent.ROOM_LIST, this.roomManager.getPublicRooms());
   }
 
   private setSocketMapping(socketId: string, playerId: string): void {

@@ -51,6 +51,8 @@ export const SocketEvent = {
   PUBLIC_ROOMS: "publicRooms",
   ROOM_LIST: "roomList",
   GET_ROOMS: "getRooms",
+  JOIN_LOBBY: "joinLobby",
+  LEAVE_LOBBY: "leaveLobby",
   ADD_BOT: "addBot",
   REMOVE_BOT: "removeBot",
 
@@ -68,14 +70,10 @@ export const SocketEvent = {
 
   // Game Events (server -> clients)
   GAME_STATE_UPDATE: "gameStateUpdate",
+  MY_HAND_UPDATE: "myHandUpdate",
   GET_GAME_STATE: "getGameState",
-  TURN_CHANGED: "turnChanged",
-  CARD_DRAWN: "cardDrawn",
-  CARD_DISCARDED: "cardDiscarded",
-  MELDS_LAID: "meldsLaid",
   MELD_PHASE_SKIPPED: "meldPhaseSkipped",
   CARD_ADDED_TO_MELD: "cardAddedToMeld",
-  PHASE_CHANGED: "phaseChanged",
   GAME_OVER: "gameOver",
 
   // Chat & Social
@@ -248,6 +246,12 @@ export interface GameStateUpdate {
   // Game metadata
   turnNumber: number;
   gameStartTime: number;
+}
+
+export interface MyHandUpdatePayload {
+  myHand: CardData[];
+  drewFinishingCard: boolean;
+  version: number;
 }
 
 /**

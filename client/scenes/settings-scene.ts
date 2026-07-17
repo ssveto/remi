@@ -13,16 +13,14 @@ import {
   saveChatWheel,
   signOut,
 } from "../lib/auth";
+import { UIHelpers } from "../lib/ui-helpers";
 
 // ============================================================================
 // CONFIGURATION - mirrored from lobby-scene.ts (helpers depend on these)
 // ============================================================================
 
 const CONFIG = {
-  buttons: {
-    large: { width: 400, height: 70, borderWidth: 3 },
-    small: { width: 300, height: 50, borderWidth: 2 },
-  },
+
 
   fonts: {
     title: { size: "48px", family: FONT_FAMILIES.heading, style: "bold" },
@@ -54,8 +52,7 @@ const CONFIG = {
       back: "#757575",
       start: "#4CAF50",
     },
-    background: 0x000000,
-    backgroundAlpha: 0.8,
+
   },
 
   animation: {
@@ -216,14 +213,17 @@ export class SettingsScene extends Phaser.Scene {
       return;
     }
     const { safeZone } = this.metrics;
-    const smallBtn = this.getScaledButtonSize("small");
+    const smallBtnWidth = Math.round(300 * this.metrics.uiScale);
+    const smallBtnHeight = Math.round(50 * this.metrics.uiScale);
 
-    this.backButton = this.createButton(
-      safeZone.left + smallBtn.width,
-      safeZone.top + smallBtn.height * 2,
+    this.backButton = UIHelpers.createButton(
+      this,
+      safeZone.left + smallBtnWidth,
+      safeZone.top + smallBtnHeight * 2,
       "← Nazad",
       CONFIG.colors.buttons.back,
-      "small",
+      smallBtnWidth,
+      smallBtnHeight,
     );
     this.backButton.on("pointerup", () => this.handleBack());
 
@@ -266,34 +266,6 @@ export class SettingsScene extends Phaser.Scene {
     };
   }
 
-  private getScaledButtonSize(size: "large" | "small"): {
-    width: number;
-    height: number;
-    borderWidth: number;
-  } {
-    const baseWidth = 400;
-    const baseHeight = 70;
-    const baseBorder = 3;
-    const smallWidth = 300;
-    const smallHeight = 50;
-    const smallBorder = 2;
-
-    const scale = this.metrics.uiScale;
-
-    if (size === "small") {
-      return {
-        width: Math.round(smallWidth * scale),
-        height: Math.round(smallHeight * scale),
-        borderWidth: Math.round(smallBorder * scale),
-      };
-    }
-
-    return {
-      width: Math.round(baseWidth * scale),
-      height: Math.round(baseHeight * scale),
-      borderWidth: Math.round(baseBorder * scale),
-    };
-  }
 
   // ==========================================================================
   // MAIN STATE
@@ -327,12 +299,14 @@ export class SettingsScene extends Phaser.Scene {
       user?.displayName ?? "";
     this.addToGroup(group, nameInput);
 
-    const saveNameBtn = this.createButton(
+    const saveNameBtn = UIHelpers.createButton(
+      this,
       leftX,
       labelY + 110 * this.metrics.uiScale,
       "💾 Sačuvaj",
       "#4CAF50",
-      "small",
+      Math.round(300 * this.metrics.uiScale),
+      Math.round(50 * this.metrics.uiScale),
     );
     saveNameBtn.on("pointerup", () => this.handleSaveDisplayName());
     this.addToGroup(group, saveNameBtn);
@@ -404,32 +378,38 @@ export class SettingsScene extends Phaser.Scene {
       this.metrics.uiScale,
     );
 
-    const histBtn = this.createButton(
+    const histBtn = UIHelpers.createButton(
+      this,
       layout.x,
       layout.nextY(),
       "📜 Istorija mečeva",
       "#9C27B0",
-      "large",
+      Math.round(400 * this.metrics.uiScale),
+        Math.round(70 * this.metrics.uiScale),
     );
     histBtn.on("pointerup", () => this.transitionTo(SettingsState.MATCH_HISTORY));
     this.addToGroup(group, histBtn);
 
-    const rankBtn = this.createButton(
+    const rankBtn = UIHelpers.createButton(
+      this,
       layout.x,
       layout.nextY(),
       "🏆 Rang lista",
       "#FFD700",
-      "large",
+      Math.round(400 * this.metrics.uiScale),
+        Math.round(70 * this.metrics.uiScale),
     );
     rankBtn.on("pointerup", () => this.transitionTo(SettingsState.RANKINGS));
     this.addToGroup(group, rankBtn);
 
-    const chatBtn = this.createButton(
+    const chatBtn = UIHelpers.createButton(
+      this,
       layout.x,
       layout.nextY(),
       "💬 Tvoje poruke",
       "#2196F3",
-      "large",
+      Math.round(400 * this.metrics.uiScale),
+        Math.round(70 * this.metrics.uiScale),
     );
     chatBtn.on("pointerup", () => this.transitionTo(SettingsState.CHAT_WHEEL));
     this.addToGroup(group, chatBtn);
@@ -519,12 +499,14 @@ export class SettingsScene extends Phaser.Scene {
     });
 
     if (paged.length < matches.length) {
-      const showMoreBtn = this.createButton(
+      const showMoreBtn = UIHelpers.createButton(
+        this,
         safeZone.centerX,
         yPos + spacing,
         "🇧 Prikaži više",
         "#9C27B0",
-        "small",
+        Math.round(300 * this.metrics.uiScale),
+          Math.round(50 * this.metrics.uiScale),
       );
       showMoreBtn.on("pointerup", () => {
         this.matchHistoryOffset += PAGE_SIZE;
@@ -555,19 +537,23 @@ export class SettingsScene extends Phaser.Scene {
     // Metric toggle — two small buttons side-by-side at top.
         const toggleY = safeZone.top + safeZone.height * 0.13;
         const toggleGap = 200 * this.metrics.uiScale;
-        const winsBtn = this.createButton(
+        const winsBtn = UIHelpers.createButton(
+          this,
           safeZone.centerX - toggleGap,
           toggleY,
           "🏆 Pobjede",
           "#FFD700",
-          "small",
+          Math.round(300 * this.metrics.uiScale),
+            Math.round(50 * this.metrics.uiScale),
         );
-        const eloBtn = this.createButton(
+    const eloBtn = UIHelpers.createButton(
+          this,
           safeZone.centerX + toggleGap,
           toggleY,
           "⚡ Poeni",
           "#2196F3",
-          "small",
+          Math.round(300 * this.metrics.uiScale),
+            Math.round(50 * this.metrics.uiScale),
         );
 
         // Dim the inactive button; highlight the active one.
@@ -625,12 +611,13 @@ export class SettingsScene extends Phaser.Scene {
     });
 
     if (paged.length < entries.length) {
-      const showMoreBtn = this.createButton(
+      const showMoreBtn = UIHelpers.createButton(
+        this,
         safeZone.centerX,
         safeZone.top + safeZone.height * 0.27 + paged.length * 40 * this.metrics.uiScale + 20 * this.metrics.uiScale,
         "🇧 Prikaži više",
         "#FFD700",
-        "small",
+
       );
       showMoreBtn.on("pointerup", () => {
         this.rankingsOffset += PAGE_SIZE;
@@ -673,12 +660,14 @@ export class SettingsScene extends Phaser.Scene {
       this.addToGroup(group, input);
     }
 
-    const saveBtn = this.createButton(
+    const saveBtn = UIHelpers.createButton(
+      this,
       safeZone.centerX,
       safeZone.bottom - safeZone.height * 0.3,
       "💾 Sačuvaj",
       "#4CAF50",
-      "small",
+      Math.round(300 * this.metrics.uiScale),
+      Math.round(50 * this.metrics.uiScale),
     );
     saveBtn.on("pointerup", async () => {
       const messages: string[] = [];
@@ -696,75 +685,6 @@ export class SettingsScene extends Phaser.Scene {
   // UI COMPONENT FACTORIES (copied verbatim from lobby-scene.ts)
   // ==========================================================================
 
-  private createButton(
-    x: number,
-    y: number,
-    text: string,
-    color: string,
-    size: "large" | "small" = "large",
-    customWidth?: number,
-    customHeight?: number,
-  ): Phaser.GameObjects.Container {
-    const container = this.add.container(x, y);
-
-    let { width, height, borderWidth } = this.getScaledButtonSize(size);
-
-    if (customWidth !== undefined) {
-      width = Math.round(customWidth * this.metrics.uiScale);
-    }
-    if (customHeight !== undefined) {
-      height = Math.round(customHeight * this.metrics.uiScale);
-    }
-
-    const bg = this.add.rectangle(
-      0,
-      0,
-      width,
-      height,
-      CONFIG.colors.background,
-      CONFIG.colors.backgroundAlpha,
-    );
-    bg.setStrokeStyle(borderWidth, parseInt(color.replace("#", "0x")));
-
-    const baseFont =
-      size === "large" ? CONFIG.fonts.button : CONFIG.fonts.smallButton;
-    const fontConfig = this.getScaledFont(baseFont, this.metrics);
-
-    const label = this.add
-      .text(0, 0, text, {
-        fontSize: fontConfig.fontSize,
-        fontFamily: fontConfig.fontFamily,
-        color: CONFIG.colors.text.primary,
-      })
-      .setOrigin(0.5);
-
-    container.add([bg, label]);
-    container.setSize(width, height);
-    container.setInteractive();
-
-    const hoverColor = parseInt(color.replace("#", "0x"));
-    container.on("pointerover", () => {
-      bg.setFillStyle(hoverColor, 0.3);
-      this.tweens.add({
-        targets: container,
-        scaleX: 1.05,
-        scaleY: 1.05,
-        duration: CONFIG.animation.hoverScale,
-      });
-    });
-
-    container.on("pointerout", () => {
-      bg.setFillStyle(CONFIG.colors.background, CONFIG.colors.backgroundAlpha);
-      this.tweens.add({
-        targets: container,
-        scaleX: 1,
-        scaleY: 1,
-        duration: CONFIG.animation.hoverScale,
-      });
-    });
-
-    return container;
-  }
 
   private createLabel(
     x: number,

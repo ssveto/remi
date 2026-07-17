@@ -9,6 +9,7 @@ import {
   DiscardCardRequest,
   LayMeldsRequest,
   GameStateUpdate,
+  MyHandUpdatePayload,
   ErrorResponse,
   RoomState,
   GameOverData,
@@ -18,6 +19,7 @@ import {
   GAME_CONFIG,
 } from "../../shared/";
 import {
+  CardData,
   RoundEndedData,
   RoundStartedData,
 } from "../../shared/types/socket-events";
@@ -39,6 +41,8 @@ export class NetworkManager extends EventEmitter {
   private reconnectAttempts: number = 0;
   private lastGameState: GameStateUpdate | null = null;
   private sessionToken: string | null = localStorage.getItem("sessionToken");
+  private lastMyHand: CardData[] = [];
+  private lastDrewFinishingCard: boolean = false;
 
   emit(event: string | symbol, ...args: any[]): boolean {
     const fns = this.listeners(event);
@@ -223,9 +227,22 @@ export class NetworkManager extends EventEmitter {
 
     // Game state events
     this.socket.on(SocketEvent.GAME_STATE_UPDATE, (state: GameStateUpdate) => {
-      this.lastGameState = state; // Cache it
-      debug("📊 Game state update");
-      this.emit(SocketEvent.GAME_STATE_UPDATE, state);
+      if (state.myHand === undefined && this.lastMyHand.length > 0) {
+          state.myHand = this.lastMyHand;
+          state.drewFinishingCard = state.drewFinishingCard ?? this.lastDrewFinishingCard;
+        }
+        this.lastGameState = state;
+        this.emit(SocketEvent.GAME_STATE_UPDATE, state);
+    });
+
+    this.socket.on(SocketEvent.MY_HAND_UPDATE, (payload: MyHandUpdatePayload) => {
+      this.lastMyHand = payload.myHand;
+      this.lastDrewFinishingCard = payload.drewFinishingCard;
+      if (this.lastGameState) {
+        this.lastGameState.myHand = payload.myHand;
+        this.lastGameState.drewFinishingCard = payload.drewFinishingCard;
+      }
+      this.emit(SocketEvent.MY_HAND_UPDATE, payload);
     });
 
     this.socket.on(SocketEvent.ROUND_STARTED, (data: RoundStartedData) => {
@@ -236,26 +253,6 @@ export class NetworkManager extends EventEmitter {
     this.socket.on(SocketEvent.ROUND_ENDED, (data: RoundEndedData) => {
       debug(`🎮 Round ${data.round} ended, winner: ${data.winner.name}`);
       this.emit(SocketEvent.ROUND_ENDED, data);
-    });
-
-    this.socket.on(SocketEvent.TURN_CHANGED, (data) => {
-      debug("🔄 Turn changed:", data);
-      this.emit(SocketEvent.TURN_CHANGED, data);
-    });
-
-    this.socket.on(SocketEvent.CARD_DRAWN, (data) => {
-      debug("🎴 Card drawn");
-      this.emit(SocketEvent.CARD_DRAWN, data);
-    });
-
-    this.socket.on(SocketEvent.CARD_DISCARDED, (data) => {
-      debug("🗑️ Card discarded");
-      this.emit(SocketEvent.CARD_DISCARDED, data);
-    });
-
-    this.socket.on(SocketEvent.MELDS_LAID, (data) => {
-      debug("📋 Melds laid");
-      this.emit(SocketEvent.MELDS_LAID, data);
     });
 
     // Meld phase skipped event
@@ -424,6 +421,14 @@ export class NetworkManager extends EventEmitter {
 
     debug("🔍 Requesting public room list...");
     this.socket.emit(SocketEvent.GET_ROOMS);
+  }
+
+  joinLobby(): void {
+    this.socket?.emit(SocketEvent.JOIN_LOBBY);
+  }
+
+  leaveLobby(): void {
+    this.socket?.emit(SocketEvent.LEAVE_LOBBY);
   }
 
   /**

@@ -657,6 +657,7 @@ export class GameScene extends Phaser.Scene {
       COLORS.PRIMARY,
       140,
       70,
+      { fillColor: 0x2e8b57 },
     );
     backBtn.setDepth(DEPTHS.UI);
     backBtn.on("pointerup", () => this.handleBackToMenu());

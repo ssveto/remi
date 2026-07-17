@@ -10,6 +10,8 @@ import { ChatMessageDisplay } from "../lib/chat-message-display";
 import { FONT_FAMILIES } from "../lib/fonts";
 import { fetchCurrentUser } from "../lib/auth";
 import { GameScene } from "./game-scene";
+import { UIHelpers } from "../lib/ui-helpers";
+import { X509Certificate } from "crypto";
 
 
 // ============================================================================
@@ -17,11 +19,6 @@ import { GameScene } from "./game-scene";
 // ============================================================================
 
 const CONFIG = {
-  // Layout spacing (in pixels)
-  buttons: {
-    large: { width: 400, height: 70, borderWidth: 3 },
-    small: { width: 300, height: 50, borderWidth: 2 },
-  },
 
   // Typography
   fonts: {
@@ -55,8 +52,6 @@ const CONFIG = {
       back: "#757575", // Gray
       start: "#4CAF50", // Green
     },
-    background: 0x000000,
-    backgroundAlpha: 0.8,
   },
 
   // Animation timings (ms)
@@ -248,6 +243,7 @@ export class LobbyScene extends Phaser.Scene {
       this.currentState === LobbyState.PUBLIC_ROOMS &&
       newState !== LobbyState.PUBLIC_ROOMS
     ) {
+      this.networkManager.leaveLobby();
       this.publicRoomsInitialized = false; // reset so next visit fetches fresh
     }
     this.clearDynamicUI();
@@ -275,6 +271,7 @@ export class LobbyScene extends Phaser.Scene {
         this.buildWaitingRoom();
         break;
       case LobbyState.PUBLIC_ROOMS:
+        this.networkManager.joinLobby();
         this.buildPublicRooms();
         break;
     }
@@ -290,15 +287,16 @@ export class LobbyScene extends Phaser.Scene {
       return;
     }
     const { safeZone } = this.metrics;
-    const smallBtn = this.getScaledButtonSize("small");
-
-    // Back button (top-left)
-    this.backButton = this.createButton(
-      safeZone.left + smallBtn.width,
-      safeZone.top + smallBtn.height * 2,
+    const smallBtnWidth = Math.round(300 * this.metrics.uiScale);
+    const smallBtnHeight = Math.round(50 * this.metrics.uiScale);
+    this.backButton = UIHelpers.createButton(
+      this,
+      safeZone.left + smallBtnWidth,
+      safeZone.top + smallBtnHeight * 2,
       "← Nazad",
       CONFIG.colors.buttons.back,
-      "small",
+      smallBtnWidth,
+      smallBtnHeight,
     );
     this.backButton.on("pointerup", () => this.handleBack());
 
@@ -381,37 +379,6 @@ export class LobbyScene extends Phaser.Scene {
     };
   }
 
-  /**
-   * Get button dimensions scaled for current layout
-   */
-  private getScaledButtonSize(size: "large" | "small"): {
-    width: number;
-    height: number;
-    borderWidth: number;
-  } {
-    const baseWidth = 400;
-    const baseHeight = 70;
-    const baseBorder = 3;
-    const smallWidth = 300;
-    const smallHeight = 50;
-    const smallBorder = 2;
-
-    const scale = this.metrics.uiScale;
-
-    if (size === "small") {
-      return {
-        width: Math.round(smallWidth * scale),
-        height: Math.round(smallHeight * scale),
-        borderWidth: Math.round(smallBorder * scale),
-      };
-    }
-
-    return {
-      width: Math.round(baseWidth * scale),
-      height: Math.round(baseHeight * scale),
-      borderWidth: Math.round(baseBorder * scale),
-    };
-  }
   // ==========================================================================
   // MAIN MENU STATE
   // ==========================================================================
@@ -432,34 +399,40 @@ export class LobbyScene extends Phaser.Scene {
     );
 
     // Create Room Button
-    const createBtn = this.createButton(
+    const createBtn = UIHelpers.createButton(
+      this,
       layout.x,
       layout.nextY(),
       "🎮 Kreiraj sobu",
       CONFIG.colors.buttons.create,
-      "large",
+      Math.round(400 * this.metrics.uiScale),
+      Math.round(70 * this.metrics.uiScale),
     );
     createBtn.on("pointerup", () => this.transitionTo(LobbyState.CREATE_ROOM));
     this.addToGroup(group, createBtn);
 
     // Join Room Button
-    const joinBtn = this.createButton(
+    const joinBtn = UIHelpers.createButton(
+      this,
       layout.x,
       layout.nextY(),
       "🚪 Pridruži se sobi",
       CONFIG.colors.buttons.join,
-      "large",
+      Math.round(400 * this.metrics.uiScale),
+      Math.round(70 * this.metrics.uiScale),
     );
     joinBtn.on("pointerup", () => this.transitionTo(LobbyState.JOIN_ROOM));
     this.addToGroup(group, joinBtn);
 
     // Browse Public Rooms Button
-    const browseBtn = this.createButton(
+    const browseBtn = UIHelpers.createButton(
+      this,
       layout.x,
       layout.nextY(),
       "📋 Pretraži sobe",
       CONFIG.colors.buttons.browse,
-      "large",
+      Math.round(400 * this.metrics.uiScale),
+      Math.round(70 * this.metrics.uiScale),
     );
     browseBtn.on("pointerup", () => this.transitionTo(LobbyState.PUBLIC_ROOMS));
     this.addToGroup(group, browseBtn);
@@ -523,12 +496,14 @@ export class LobbyScene extends Phaser.Scene {
     this.addToGroup(group, privacyToggle);
     layout.advance(20 * this.metrics.uiScale);
 
-    const confirmBtn = this.createButton(
+    const confirmBtn = UIHelpers.createButton(
+      this,
       layout.x,
       layout.nextY(),
       "Kreiraj sobu",
       CONFIG.colors.buttons.create,
-      "large",
+      Math.round(400 * this.metrics.uiScale),
+      Math.round(70 * this.metrics.uiScale),
     );
     confirmBtn.on("pointerup", () => this.handleCreateRoom());
     this.addToGroup(group, confirmBtn);
@@ -627,12 +602,14 @@ export class LobbyScene extends Phaser.Scene {
     this.addToGroup(group, nameInput);
     layout.advance(100 * this.metrics.uiScale);
 
-    const joinBtn = this.createButton(
+    const joinBtn = UIHelpers.createButton(
+      this,
       layout.x,
       layout.nextY(),
       "Pridruži se sobi",
       CONFIG.colors.buttons.join,
-      "large",
+      Math.round(400 * this.metrics.uiScale),
+      Math.round(70 * this.metrics.uiScale),
     );
     joinBtn.on("pointerup", () => this.handleJoinRoom());
     this.addToGroup(group, joinBtn);
@@ -715,12 +692,14 @@ export class LobbyScene extends Phaser.Scene {
       .setOrigin(0.5);
     this.addToGroup(group, subtitle);
 
-    const copyBtn = this.createButton(
+    const copyBtn = UIHelpers.createButton(
+      this,
       safeZone.centerX,
       safeZone.top + safeZone.height * 0.35,
       "📋 Kopiraj kod",
       CONFIG.colors.buttons.browse,
-      "small",
+      Math.round(300 * this.metrics.uiScale),
+      Math.round(50 * this.metrics.uiScale),
     );
     copyBtn.on("pointerup", () => {
       if (this.currentRoomId) {
@@ -748,12 +727,14 @@ export class LobbyScene extends Phaser.Scene {
       .setOrigin(0.5);
     this.addToGroup(group, playersHeader);
 
-    this.startButton = this.createButton(
+    this.startButton = UIHelpers.createButton(
+      this,
       safeZone.right - safeZone.width * 0.2,
       safeZone.bottom - safeZone.height * 0.1,
       "▶️ Pokreni igru",
       CONFIG.colors.buttons.start,
-      "large",
+      Math.round(400 * this.metrics.uiScale),
+      Math.round(70 * this.metrics.uiScale),
     );
     this.startButton.on("pointerup", () =>
       this.networkManager.startGame(this.selectedRounds),
@@ -761,13 +742,14 @@ export class LobbyScene extends Phaser.Scene {
     this.startButton.setVisible(false);
     this.addToGroup(group, this.startButton);
 
-    this.addBotButton = this.createButton(
+    this.addBotButton = UIHelpers.createButton(
+      this,
       safeZone.right - safeZone.width * 0.3,
       safeZone.centerY, // above the start button
       "🤖 Dodaj bota",
       CONFIG.colors.buttons.browse, // purple, or a new color
-      "small",
-      150,
+      Math.round(150 * this.metrics.uiScale),
+      Math.round(50 * this.metrics.uiScale),
     );
     this.addBotButton.on("pointerup", () => this.handleAddBot());
     this.addBotButton.setVisible(false); // initially hidden
@@ -805,16 +787,30 @@ export class LobbyScene extends Phaser.Scene {
       .setOrigin(0.5);
     this.addToGroup(group, this.roundsText);
 
-    this.roundsLeftArrow = this.createArrowButton("←", () =>
-      this.decreaseRounds(),
+    const arrowRadius = Math.round(25 * this.metrics.uiScale);
+    this.roundsLeftArrow = UIHelpers.createButton(
+      this,
+      roundsX - arrowOffset,
+      roundsY + 20,
+      "←",
+      "#4CAF50",
+      arrowRadius * 2,
+      arrowRadius * 2,
+      { circle: true },
     );
-    this.roundsLeftArrow.setPosition(roundsX - arrowOffset, roundsY + 20);
-    this.addToGroup(group, this.roundsLeftArrow);
+    this.roundsLeftArrow.on("pointerup", () => this.decreaseRounds());
 
-    this.roundsRightArrow = this.createArrowButton("→", () =>
-      this.increaseRounds(),
+    this.roundsRightArrow = UIHelpers.createButton(
+      this,
+      roundsX + arrowOffset,
+      roundsY + 20,
+      "→",
+      "#4CAF50",
+      arrowRadius * 2,
+      arrowRadius * 2,
+      { circle: true },
     );
-    this.roundsRightArrow.setPosition(roundsX + arrowOffset, roundsY + 20);
+    this.roundsRightArrow.on("pointerup", () => this.increaseRounds());
     this.addToGroup(group, this.roundsRightArrow);
 
     // Host gating happens in updatePlayerList — start hidden
@@ -893,13 +889,14 @@ export class LobbyScene extends Phaser.Scene {
 
       // Add remove button for bots if host
       if (isCurrentUserHost && player.isBot) {
-        const removeBtn = this.createButton(
+        const removeBtn = UIHelpers.createButton(
+          this,
           safeZone.centerX + 150 * this.metrics.uiScale,
           yPos,
           "❌",
           "#f44336",
-          "small",
-          50,
+          Math.round(50 * this.metrics.uiScale),
+          Math.round(50 * this.metrics.uiScale),
         );
         removeBtn.setScale(0.6);
         removeBtn.on("pointerup", () => this.handleRemoveBot(player.id));
@@ -1274,121 +1271,9 @@ export class LobbyScene extends Phaser.Scene {
       visible && this.selectedRounds < GAME_CONFIG.MAX_ROUNDS,
     );
   }
-  private createButton(
-    x: number,
-    y: number,
-    text: string,
-    color: string,
-    size: "large" | "small" = "large",
-    customWidth?: number,
-    customHeight?: number,
-  ): Phaser.GameObjects.Container {
-    const container = this.add.container(x, y);
 
-    let { width, height, borderWidth } = this.getScaledButtonSize(size);
 
-    //Override with custom base dimensions if they were passed in
-    if (customWidth !== undefined) {
-      width = Math.round(customWidth * this.metrics.uiScale);
-    }
-    if (customHeight !== undefined) {
-      height = Math.round(customHeight * this.metrics.uiScale);
-    }
 
-    const bg = this.add.rectangle(
-      0,
-      0,
-      width,
-      height,
-      CONFIG.colors.background,
-      CONFIG.colors.backgroundAlpha,
-    );
-    bg.setStrokeStyle(borderWidth, parseInt(color.replace("#", "0x")));
-
-    const baseFont =
-      size === "large" ? CONFIG.fonts.button : CONFIG.fonts.smallButton;
-    const fontConfig = this.getScaledFont(baseFont, this.metrics);
-
-    const label = this.add
-      .text(0, 0, text, {
-        fontSize: fontConfig.fontSize,
-        fontFamily: fontConfig.fontFamily,
-        color: CONFIG.colors.text.primary,
-      })
-      .setOrigin(0.5);
-
-    container.add([bg, label]);
-    container.setSize(width, height);
-    container.setInteractive();
-
-    // Hover effects
-    const hoverColor = parseInt(color.replace("#", "0x"));
-    container.on("pointerover", () => {
-      bg.setFillStyle(hoverColor, 0.3);
-      this.tweens.add({
-        targets: container,
-        scaleX: 1.05,
-        scaleY: 1.05,
-        duration: CONFIG.animation.hoverScale,
-      });
-    });
-
-    container.on("pointerout", () => {
-      bg.setFillStyle(CONFIG.colors.background, CONFIG.colors.backgroundAlpha);
-      this.tweens.add({
-        targets: container,
-        scaleX: 1,
-        scaleY: 1,
-        duration: CONFIG.animation.hoverScale,
-      });
-    });
-
-    return container;
-  }
-
-  private createArrowButton(
-    text: string,
-    callback: () => void,
-  ): Phaser.GameObjects.Container {
-    const radius = Math.round(25 * this.metrics.uiScale);
-
-    const container = this.add.container(0, 0);
-
-    const bg = this.add.circle(0, 0, radius, 0x333333);
-    const arrow = this.add
-      .text(0, 0, text, {
-        fontSize: `${Math.round(24 * this.metrics.uiScale)}px`,
-        fontFamily: FONT_FAMILIES.heading,
-        color: "#ffffff",
-      })
-      .setOrigin(0.5);
-
-    container.add([bg, arrow]);
-
-    const hitArea = new Phaser.Geom.Circle(0, 0, radius * 1.6);
-    container.setInteractive(hitArea, Phaser.Geom.Circle.Contains);
-    container.input!.cursor = "pointer";
-
-    container.on("pointerover", () => {
-      bg.setFillStyle(0x4caf50);
-      this.tweens.add({
-        targets: container,
-        scale: 1.1,
-        duration: CONFIG.animation.hoverScale,
-      });
-    });
-    container.on("pointerout", () => {
-      bg.setFillStyle(0x333333);
-      this.tweens.add({
-        targets: container,
-        scale: 1,
-        duration: CONFIG.animation.hoverScale,
-      });
-    });
-    container.on("pointerup", callback);
-
-    return container;
-  }
 
   private createLabel(
     x: number,
@@ -1440,12 +1325,14 @@ export class LobbyScene extends Phaser.Scene {
     rooms.forEach((room, index) => {
       const yPos =
         safeZone.top + safeZone.height * 0.4 + index * this.metrics.gap;
-      const roomBtn = this.createButton(
+      const roomBtn = UIHelpers.createButton(
+        this,
         safeZone.centerX,
         yPos,
         `Join ${room.hostName}'s Room (${room.playerCount}/${room.maxPlayers})`,
         CONFIG.colors.buttons.join,
-        "small",
+        Math.round(300 * this.metrics.uiScale),
+          Math.round(50 * this.metrics.uiScale),
       );
 
       roomBtn.on("pointerup", () => {
@@ -1635,6 +1522,7 @@ export class LobbyScene extends Phaser.Scene {
    * Focuses on removing volatile listeners, timers, and DOM items.
    */
   shutdown(): void {
+    this.networkManager.leaveLobby();
     if (this.sessionRestoreTimeoutId) {
       this.sessionRestoreTimeoutId.remove();
       this.sessionRestoreTimeoutId = null;

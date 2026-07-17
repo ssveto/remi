@@ -882,6 +882,38 @@ export class ServerGameState {
     };
   }
 
+  getPublicState(): GameStateUpdate {
+    const currentPlayerId = this.getCurrentPlayerId();
+    return {
+      currentRound: this.currentRound,
+      totalRounds: this.totalRounds,
+      currentPlayerId,
+      currentPlayerName: this.playerNames.get(currentPlayerId) || "Unknown",
+      phase: this.phase as "DRAW" | "MELD" | "DISCARD" | "GAME_OVER",
+      cumulativeScores: Array.from(this.cumulativeScores.entries()).map(
+        ([id, score]) => ({ playerId: id, playerName: this.getPlayerName(id), score }),
+      ),
+      players: this.playerOrder.map((id) =>
+        this.getPlayerStateForClient(id, currentPlayerId),
+      ),
+      discardCardDrawnId: this.drewFromDiscard ? this.discardCardDrawnId : null,
+      drawPileSize: this.drawPile.length,
+      discardPileTop: this.discardPile[this.discardPile.length - 1] || null,
+      finishingCard: this.finishingCard,
+      finishingCardDrawn: this.finishingCardDrawn,
+      version: this.version,
+      turnNumber: this.turnNumber,
+      gameStartTime: this.gameStartedAt,
+    };
+  }
+
+  getPrivateState(playerId: string): { myHand: CardData[]; drewFinishingCard: boolean } {
+    return {
+      myHand: this.getPlayerHand(playerId),
+      drewFinishingCard: this.finishingCardDrewByPlayerId === playerId,
+    };
+  }
+
   /**
    * Get internal state format (for validators)
    * This uses the ValidatableGameState interface
