@@ -273,8 +273,41 @@ export class ServerAIManager {
     );
     logger.debug({ playerIndex, count, details });
 
-    // Handle card additions (if any)
     for (const addition of plan.cardsToAddToMelds || []) {
+      // The AI plans all additions against a snapshot taken at plan time.
+      // Each successful addition mutates the live meld, so later entries in
+      // the batch may no longer be valid (e.g. a SET that is now full, or a
+      // RUN whose Ace interpretation was pinned by the previous addition).
+      // Re-validate against the CURRENT meld state before calling the engine.
+      const currentMeld = remi.getPlayerMelds(addition.meldOwner)[
+        addition.meldIndex
+      ];
+      if (!currentMeld) {
+        logger.warn(
+          {
+            playerIndex,
+            cardId: addition.card.id,
+            meldOwner: addition.meldOwner,
+            meldIndex: addition.meldIndex,
+          },
+          "AI addition target meld no longer exists; skipping",
+        );
+        continue;
+      }
+      const cardData = cardsToCardData([addition.card])[0];
+      const meldData = cardsToCardData(currentMeld);
+      if (!MeldValidator.canAddToMeld(cardData, meldData)) {
+        logger.warn(
+          {
+            playerIndex,
+            cardId: addition.card.id,
+            meldOwner: addition.meldOwner,
+            meldIndex: addition.meldIndex,
+          },
+          "AI addition no longer valid after previous addition; skipping",
+        );
+        continue;
+      }
       const ok = remi.addCardToMeld(
         playerIndex,
         addition.card,
