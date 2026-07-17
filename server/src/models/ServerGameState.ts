@@ -1370,7 +1370,7 @@ export class ServerGameState {
     if (openedAndFinished) {
       const roundScores = new Map<string, number>();
       // Winner gets -100
-      roundScores.set(winnerId, -100);
+      roundScores.set(winnerId, -140);
       // All losers pay double penalty
       for (const playerId of this.playerOrder) {
         if (playerId === winnerId) continue;

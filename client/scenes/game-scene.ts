@@ -344,7 +344,7 @@ export class GameScene extends Phaser.Scene {
       if (!this.scene.isActive()) return;            // ← guard: scene may have shut down mid-fetch
       this.chatWheel = new ChatWheel(
         this,
-        safeZone.right - safeZone.width * 0.2,
+        safeZone.right - safeZone.width * 0.1,
         safeZone.bottom - safeZone.height * 0.3,
         networkManager,                              // ← local, narrowed to NetworkManager
         messages.length === 7 && messages.every((m) => m.trim().length > 0) ? messages : undefined,
@@ -646,7 +646,24 @@ export class GameScene extends Phaser.Scene {
       })
       .setOrigin(0.5)
       .setDepth(DEPTHS.UI);
-    this.meldButton = this.createMeldButton();
+    this.meldButton = UIHelpers.createButton(
+      this,
+      safeZone.centerX,
+      safeZone.bottom - safeZone.height * 0.27,
+      "📋 Izbaci karte",
+      COLORS.SUCCESS,
+      this.currentMetrics.button.width,
+      this.currentMetrics.button.height,
+      {
+        fillColor: COLORS.SUCCESS,
+        fillAlpha: 1,
+        borderWidth: 3,
+        noScale: true,
+        textStyle: { fontStyle: "bold" },
+      },
+    );
+    this.meldButton.setDepth(DEPTHS.UI);
+    this.meldButton.on("pointerup", () => this.handleLayMelds());
     this.meldButton.setVisible(false);
 
     const backBtn = UIHelpers.createButton(
@@ -663,44 +680,6 @@ export class GameScene extends Phaser.Scene {
     backBtn.on("pointerup", () => this.handleBackToMenu());
   }
 
-  private createMeldButton(): Phaser.GameObjects.Container {
-    const safeZone = this.currentMetrics.safeZone;
-    const bg = this.add
-      .rectangle(
-        0,
-        0,
-        this.currentMetrics.button.width,
-        this.currentMetrics.button.height,
-        COLORS.SUCCESS,
-      )
-      .setStrokeStyle(3, 0xffffff);
-    const text = this.add
-      .text(0, 0, "📋 Izbaci karte", {
-        fontSize: this.currentMetrics.fontSize.normal,
-        fontFamily: FONT_FAMILIES.heading,
-        color: "#ffffff",
-        fontStyle: "bold",
-      })
-      .setOrigin(0.5);
-
-    const container = this.add.container(
-      safeZone.centerX,
-      safeZone.bottom - safeZone.height * 0.27,
-      [bg, text],
-    );
-    container
-      .setSize(
-        this.currentMetrics.button.width,
-        this.currentMetrics.button.height,
-      )
-      .setInteractive({ useHandCursor: true })
-      .setDepth(DEPTHS.UI);
-    container.on("pointerover", () => bg.setFillStyle(0x66bb6a));
-    container.on("pointerout", () => bg.setFillStyle(COLORS.SUCCESS));
-    container.on("pointerup", () => this.handleLayMelds());
-
-    return container;
-  }
 
   private createScoreDisplay(): void {
     // Create container for score display
@@ -771,7 +750,7 @@ export class GameScene extends Phaser.Scene {
     }
 
     if (this.meldScoreText != null) {
-      this.meldScoreText.setFontSize(m.fontSize.small);
+      this.meldScoreText.setFontSize(m.fontSize.normal);
     }
     // Get current standings
     const standings = this.getCurrentStandings();

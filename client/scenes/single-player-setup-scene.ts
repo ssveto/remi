@@ -4,6 +4,7 @@ import { LayoutManager, LayoutMetrics } from "../lib/layout-manager";
 import { GAME_CONFIG } from "@shared/index";
 import { FONT_FAMILIES } from "../lib/fonts";
 import { GameScene } from "./game-scene";
+import { UIHelpers } from "../lib/ui-helpers";
 
 /**
  * Single Player Setup Scene - Configure AI players and game rounds
@@ -117,85 +118,16 @@ export class SinglePlayerSetupScene extends Phaser.Scene {
       designX: number,
       designY: number,
     ) => {
-      const x = designX;
-      const y = designY;
-      const radius = metrics.gap * 0.8;
-      const bg = arr.getAt(0) as Phaser.GameObjects.Arc | undefined;
-      const txt = arr.getAt(1) as Phaser.GameObjects.Text | undefined;
-
-      if (!bg || !txt) {
-        console.warn("Arrow children missing – skipping resize update");
-        return;
-      }
-
-      bg.setRadius(radius);
-      txt.setFontSize(fontSize.large);
-
-      arr.setPosition(x, y);
-
-      arr.setSize(radius * 2, radius * 2);
-
-      const hitArea = new Phaser.Geom.Circle(0, 0, radius);
-      arr.setInteractive(hitArea, Phaser.Geom.Circle.Contains);
-      arr.input!.cursor = "pointer";
+      arr.setPosition(designX, designY);
     };
 
     const updBtn = (
       btn: Phaser.GameObjects.Container,
       designX: number,
       designY: number,
-      isLarge: boolean,
+      _isLarge: boolean,
     ) => {
-      const x = designX;
-      const y = designY;
-      const btnWidth = isLarge
-        ? metrics.button.width
-        : metrics.button.width * 0.6;
-      const btnHeight = isLarge
-        ? metrics.button.height
-        : metrics.button.height * 0.6;
-      const bg = btn.getAt(0) as Phaser.GameObjects.Rectangle | undefined;
-      const txt = btn.getAt(1) as Phaser.GameObjects.Text | undefined;
-
-      if (!bg || !txt) {
-        console.warn("Button children missing – skipping resize update");
-        return;
-      }
-
-      bg.setSize(btnWidth, btnHeight);
-      bg.setOrigin(0.5);
-      txt.setFontSize(isLarge ? fontSize.normal : fontSize.small);
-      btn.setPosition(x, y);
-      btn.setSize(btnWidth, btnHeight);
-      const hitArea = new Phaser.Geom.Rectangle(0, 0, btnWidth, btnHeight);
-      btn.setInteractive(hitArea, Phaser.Geom.Rectangle.Contains);
-      btn.input!.cursor = "pointer";
-
-      // Remove old listeners to avoid duplicates
-      btn.removeAllListeners();
-
-      // Reattach hover & click using stored data
-      const color = btn.getData("color") as string;
-      const hoverColor = parseInt(color.replace("#", "0x"), 16);
-      btn.on("pointerover", () => {
-        bg.setFillStyle(hoverColor, 0.3);
-        this.tweens.add({
-          targets: btn,
-          scaleX: 1.05,
-          scaleY: 1.05,
-          duration: this.CONFIG.animation.hoverScale,
-        });
-      });
-      btn.on("pointerout", () => {
-        bg.setFillStyle(0x000000, 0.8);
-        this.tweens.add({
-          targets: btn,
-          scaleX: 1,
-          scaleY: 1,
-          duration: this.CONFIG.animation.hoverScale,
-        });
-      });
-      btn.on("pointerup", btn.getData("onClick") as () => void);
+      btn.setPosition(designX, designY);
     };
 
     const titleY = safe.top + safe.height * 0.2;
@@ -287,17 +219,22 @@ export class SinglePlayerSetupScene extends Phaser.Scene {
       })
       .setOrigin(0.5);
 
-    this.aiRightArrow = this.createArrowButton(
-      "→",
-      () => this.increaseAICount(),
-      this.selectedAICount >= 5,
-    );
+    const radius = this.layoutManager.getMetrics().gap * 0.8;
+      this.aiRightArrow = UIHelpers.createButton(
+        this, 0, 0, "→",
+        "#4CAF50",
+        radius * 2, radius * 2,
+        { circle: true, disabled: this.selectedAICount >= 5 },
+      );
+      this.aiRightArrow.on("pointerup", () => this.increaseAICount());
 
-    this.aiLeftArrow = this.createArrowButton(
-      "←",
-      () => this.decreaseAICount(),
-      this.selectedAICount <= 1,
-    );
+      this.aiLeftArrow = UIHelpers.createButton(
+        this, 0, 0, "←",
+        "#4CAF50",
+        radius * 2, radius * 2,
+        { circle: true, disabled: this.selectedAICount <= 1 },
+      );
+      this.aiLeftArrow.on("pointerup", () => this.decreaseAICount());
   }
 
   private createRoundsSelection(): void {
@@ -314,88 +251,44 @@ export class SinglePlayerSetupScene extends Phaser.Scene {
     });
     this.roundsText.setOrigin(0.5);
 
-    this.roundsLeftArrow = this.createArrowButton(
-      "←",
-      () => this.decreaseRounds(),
-      false,
-    );
-    this.roundsRightArrow = this.createArrowButton(
-      "→",
-      () => this.increaseRounds(),
-      false,
-    );
-  }
-
-  private createArrowButton(
-    text: string,
-    callback: () => void,
-    disabled: boolean = false,
-  ): Phaser.GameObjects.Container {
     const radius = this.layoutManager.getMetrics().gap * 0.8;
+    this.roundsLeftArrow = UIHelpers.createButton(
+      this, 0, 0, "←",
+      "#4CAF50",
+      radius * 2, radius * 2,
+      { circle: true, disabled: false },
+    );
+    this.roundsLeftArrow.on("pointerup", () => this.decreaseRounds());
 
-    const container = this.add.container(0, 0);
-
-    const bg = this.add.circle(0, 0, radius, disabled ? 0x333333 : 0x666666);
-    const arrow = this.add
-      .text(0, 0, text, { fontFamily: FONT_FAMILIES.heading, color: disabled ? "#555555" : "#ffffff" })
-      .setOrigin(0.5);
-    container.add([bg, arrow]);
-
-    if (!disabled) {
-      const hitArea = new Phaser.Geom.Circle(0, 0, radius * 1.6);      container.setInteractive(hitArea, Phaser.Geom.Circle.Contains);
-      container.input!.cursor = "pointer";
-      container.on("pointerover", () => {
-        bg.setFillStyle(0x4caf50);
-        this.tweens.add({
-          targets: container,
-          scale: 1.1,
-          duration: this.CONFIG.animation.hoverScale,
-        });
-      });
-      container.on("pointerout", () => {
-        bg.setFillStyle(0x666666);
-        this.tweens.add({
-          targets: container,
-          scale: 1,
-          duration: this.CONFIG.animation.hoverScale,
-        });
-      });
-      container.on("pointerup", callback);
-    }
-    return container;
+    this.roundsRightArrow = UIHelpers.createButton(
+      this, 0, 0,"→",
+      "#4CAF50",
+      radius * 2, radius * 2,
+      { circle: true, disabled: false },
+    );
+    this.roundsRightArrow.on("pointerup", () => this.increaseRounds());
   }
 
   private createActionButtons(): void {
-    this.startBtn = this.createRectButton(
+    const m = this.layoutManager.getMetrics();
+    this.startBtn = UIHelpers.createButton(
+      this,
+      0, 0,
       "🎮 Start Game",
       this.CONFIG.colors.primary,
-      () => this.startGame(),
+      m.button.width,
+      m.button.height,
     );
-    this.backBtn = this.createRectButton(
+    this.startBtn.on("pointerup", () => this.startGame())
+    this.backBtn = UIHelpers.createButton(
+      this,
+      0, 0,
       "← Back",
       this.CONFIG.colors.disabled,
-      () => this.goBack(),
+      Math.round(m.button.width * 0.6),
+      Math.round(m.button.height * 0.6),
     );
-  }
-
-  private createRectButton(
-    label: string,
-    color: string,
-    onClick: () => void,
-  ): Phaser.GameObjects.Container {
-    const container = this.add.container(0, 0);
-    const bg = this.add.rectangle(0, 0, 1, 1, 0x000000, 0.8);
-    const textObj = this.add
-      .text(0, 0, label, {
-        color: this.CONFIG.colors.text,
-        fontFamily: FONT_FAMILIES.heading,
-      })
-      .setOrigin(0.5);
-    container.add([bg, textObj]);
-    // Store for refreshLayout
-    container.setData("color", color);
-    container.setData("onClick", onClick);
-    return container;
+    this.backBtn.on("pointerup", () => this.goBack())
   }
 
   private increaseAICount(): void {

@@ -34,45 +34,151 @@ export class UIHelpers {
     const colorNum =
       typeof color === "string" ? parseInt(color.replace("#", "0x")) : color;
 
-     const fillColor = options?.fillColor ?? 0x000000;
-     const fillAlpha = options?.fillAlpha ?? 0.8;
-    // Background
-    const bg = scene.add.rectangle(0, 0, width, height, fillColor, fillAlpha);
-    bg.setStrokeStyle(3, colorNum);
+    const fillColor = options?.fillColor ?? 0x000000;
+    const fillAlpha = options?.fillAlpha ?? 0.8;
+    const borderWidth = options?.borderWidth ?? 3;
+    const cornerRadius = 14;
 
-    // Text
+    // Soft drop shadow, drawn once and never redrawn — gives the button lift off the felt
+    let shadow: Phaser.GameObjects.Graphics | Phaser.GameObjects.Arc;
+    if (options?.circle) {
+      shadow = scene.add.circle(0, 4, Math.min(width, height) / 2, 0x000000, 0.35);
+    } else {
+      const shadowG = scene.add.graphics();
+      shadowG.fillStyle(0x000000, 0.35);
+      shadowG.fillRoundedRect(-width / 2, -height / 2 + 4, width, height, cornerRadius);
+      shadow = shadowG;
+    }
+
+    // Soft outer glow ring, layered rings of decreasing alpha fading outward from the border
+    const glowLayers = 5;
+    const glowRings: Phaser.GameObjects.Arc[] = [];
+    if (options?.circle) {
+      const radius = Math.min(width, height) / 2;
+      for (let i = glowLayers; i >= 1; i--) {
+        const ring = scene.add.circle(0, 0, radius + i * 3, 0x000000, 0);
+        ring.setStrokeStyle(3, colorNum, 0.05 * (glowLayers - i + 1));
+        glowRings.push(ring);
+      }
+    }
+
+    // Background — Graphics for rounded rect, Arc for circular (arrow buttons)
+    let bg: Phaser.GameObjects.Graphics | Phaser.GameObjects.Arc;
+    if (options?.circle) {
+      bg = scene.add.circle(0, 0, Math.min(width, height) / 2, fillColor, fillAlpha);
+      (bg as Phaser.GameObjects.Arc).setStrokeStyle(borderWidth, colorNum, 0.9);
+    } else {
+      bg = scene.add.graphics();
+      const drawBg = (g: Phaser.GameObjects.Graphics, fill: number, alpha: number, border: number) => {
+        g.clear();
+        // Soft outer glow — several fading rounded-rect outlines behind the button
+        for (let i = glowLayers; i >= 1; i--) {
+          g.lineStyle(3, border, 0.05 * (glowLayers - i + 1));
+          g.strokeRoundedRect(
+            -width / 2 - i * 2,
+            -height / 2 - i * 2,
+            width + i * 4,
+            height + i * 4,
+            cornerRadius + i * 2,
+          );
+        }
+        // Flat fill
+        g.fillStyle(fill, alpha);
+        g.fillRoundedRect(-width / 2, -height / 2, width, height, cornerRadius);
+        // Border
+        g.lineStyle(borderWidth, border, 0.9);
+        g.strokeRoundedRect(-width / 2, -height / 2, width, height, cornerRadius);
+        // Glossy top-edge highlight for a bit of polish
+        g.lineStyle(1.5, 0xffffff, 0.18);
+        g.beginPath();
+        g.arc(
+          -width / 2 + cornerRadius,
+          -height / 2 + cornerRadius,
+          cornerRadius - 2,
+          Phaser.Math.DegToRad(180),
+          Phaser.Math.DegToRad(270),
+        );
+        g.arc(
+          width / 2 - cornerRadius,
+          -height / 2 + cornerRadius,
+          cornerRadius - 2,
+          Phaser.Math.DegToRad(270),
+          Phaser.Math.DegToRad(360),
+        );
+        g.strokePath();
+      };
+      (bg as Phaser.GameObjects.Graphics & { _draw: Function })._draw = drawBg;
+      drawBg(bg, fillColor, fillAlpha, colorNum);
+    }
+
+    // Text, with a soft shadow so it lifts off the button rather than sitting flat
     const label = scene.add
       .text(0, 0, text, {
         fontSize: `${Math.floor(height * 0.4)}px`,
         fontFamily: FONT_FAMILIES.heading,
         color: "#ffffff",
       })
-      .setOrigin(0.5);
+      .setOrigin(0.5)
+      .setShadow(0, 2, "rgba(0,0,0,0.5)", 2, true, true);
 
-    container.add([bg, label]);
+    container.add([shadow, ...glowRings, bg, label]);
     container.setSize(width, height);
-    container.setInteractive();
+    container.setInteractive({ useHandCursor: true });
+
+    const hoverScale = options?.noScale ? 1 : 1.05;
+    const pressScale = Math.max(0.94, hoverScale - 0.08);
 
     // Hover effect
     container.on("pointerover", () => {
-      bg.setFillStyle(colorNum, 0.3);
+      if (options?.circle) {
+        (bg as Phaser.GameObjects.Arc).setFillStyle(colorNum, 0.3);
+        glowRings.forEach((ring) => scene.tweens.add({ targets: ring, alpha: 1.6, duration: 120 }));
+      } else {
+        (bg as any)._draw(bg as Phaser.GameObjects.Graphics, colorNum, 0.3, colorNum);
+      }
       scene.tweens.add({
         targets: container,
-        scaleX: 1.05,
-        scaleY: 1.05,
-        duration: 100,
+        scaleX: hoverScale,
+        scaleY: hoverScale,
+        duration: 120,
         ease: "Power2",
       });
     });
 
     container.on("pointerout", () => {
-      bg.setFillStyle(fillColor, fillAlpha);
+      if (options?.circle) {
+        (bg as Phaser.GameObjects.Arc).setFillStyle(fillColor, fillAlpha);
+        glowRings.forEach((ring) => scene.tweens.add({ targets: ring, alpha: 1, duration: 120 }));
+      } else {
+        (bg as any)._draw(bg as Phaser.GameObjects.Graphics, fillColor, fillAlpha, colorNum);
+      }
       scene.tweens.add({
         targets: container,
         scaleX: 1,
         scaleY: 1,
-        duration: 100,
+        duration: 120,
         ease: "Power2",
+      });
+    });
+
+    // Tactile press feedback — a quick squash on down, springing back on release
+    container.on("pointerdown", () => {
+      scene.tweens.add({
+        targets: container,
+        scaleX: pressScale,
+        scaleY: pressScale,
+        duration: 70,
+        ease: "Power2",
+      });
+    });
+
+    container.on("pointerup", () => {
+      scene.tweens.add({
+        targets: container,
+        scaleX: hoverScale,
+        scaleY: hoverScale,
+        duration: 90,
+        ease: "Back.easeOut",
       });
     });
 
@@ -85,7 +191,7 @@ export class UIHelpers {
          container.disableInteractive();
          container.setAlpha(0.5);
        } else {
-         container.setInteractive();
+         container.setInteractive({ useHandCursor: true });
          container.setAlpha(1);
        }
      };

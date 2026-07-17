@@ -844,7 +844,7 @@ export class SinglePlayerHandler {
       let score: number;
       if (i === winner) {
         // WINNER: Reduce total by 40 (negative points)
-        score = (usedFinishingCard || openedAndFinished) ? -100 : -40;
+        score = (usedFinishingCard || openedAndFinished) ? -140 : -40;
       } else {
         // LOSERS: Calculate penalty for cards in hand
         let penalty = this.calculateHandPenalty(i);

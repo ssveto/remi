@@ -745,7 +745,7 @@ export class LobbyScene extends Phaser.Scene {
     this.addBotButton = UIHelpers.createButton(
       this,
       safeZone.right - safeZone.width * 0.3,
-      safeZone.centerY, // above the start button
+      safeZone.centerY - safeZone.height * 0.1, // above the start button
       "🤖 Dodaj bota",
       CONFIG.colors.buttons.browse, // purple, or a new color
       Math.round(150 * this.metrics.uiScale),

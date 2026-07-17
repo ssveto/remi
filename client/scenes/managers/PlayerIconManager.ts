@@ -316,20 +316,57 @@ export class PlayerIconManager {
     const anchorY = safeZone.top + safeZone.height * 0.15;
 
     const players = this.config.getPlayersInfo();
-    let iconIndex = 0;
+    const opponentCount = players.filter(p => !p.isMe).length;
+    // Total players (including self): opponents + 1
+    const totalPlayers = opponentCount + 1;
 
-    players.forEach((player, playerIndex) => {
-      const container = player.isMe
-        ? (this.selfIcon?.container ?? null)
-        : (this.playerIcons.get(playerIndex)?.container ?? null);
+    if (totalPlayers > 6) {
+        // Two-column layout
+      const columnWidth = 140 * uiScale;
+        const perColumn = Math.ceil(opponentCount / 2);
 
-      if (!container) return;
+        let col2Index = 0;
+        let col1Index = 0;
 
-      const y = anchorY + iconIndex * PLAYER_ICON_CONFIG.SPACING * uiScale;
-      container.setScale(uiScale);
-      container.setPosition(anchorX, y);
-      iconIndex++;
-    });
+        players.forEach((player, playerIndex) => {
+            const container = player.isMe
+                ? (this.selfIcon?.container ?? null)
+                : (this.playerIcons.get(playerIndex)?.container ?? null);
+            if (!container) return;
+
+            container.setScale(uiScale);
+
+            if (player.isMe) {
+              container.setPosition(anchorX, anchorY);
+              col1Index = 1;
+                return;
+            }
+
+            if (col1Index < perColumn) {
+                const y = anchorY + col1Index * PLAYER_ICON_CONFIG.SPACING * uiScale;
+                container.setPosition(anchorX, y);
+                col1Index++;
+            } else {
+                const y = anchorY + col2Index * PLAYER_ICON_CONFIG.SPACING * uiScale;
+                container.setPosition(anchorX - columnWidth, y);
+                col2Index++;
+            }
+        });
+    } else {
+        // Single column (current behavior)
+        let iconIndex = 0;
+        players.forEach((player, playerIndex) => {
+            const container = player.isMe
+                ? (this.selfIcon?.container ?? null)
+                : (this.playerIcons.get(playerIndex)?.container ?? null);
+            if (!container) return;
+
+            const y = anchorY + iconIndex * PLAYER_ICON_CONFIG.SPACING * uiScale;
+            container.setScale(uiScale);
+            container.setPosition(anchorX, y);
+            iconIndex++;
+        });
+    }
   }
 
   // ===========================================================================

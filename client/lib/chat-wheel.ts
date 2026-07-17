@@ -14,22 +14,50 @@ const WHEEL_OPTIONS = [
   "GG",
 ];
 
-const RADIUS = 160;
-const OPTION_RADIUS = 45;
+const RADIUS = 180;
+const PILL_RADIUS = 18;
 const TRIGGER_RADIUS = 40;
+const PILL_W = 150;
+const PILL_H = 46;
+
+const COLUMN_X = -165;       // shifts the whole column left, away from the thumb
+const COLUMN_Y_STEP = 55;   // vertical gap between stacked pills
+const COLUMN_BOTTOM_Y = 135; // y of the pill closest to the trigger (index 0)
+
+function getOffsetForIndex(i: number, total: number): { x: number; y: number } {
+  // Single column, stacked upward — closest option to the trigger at the
+  // bottom, furthest option at the top.
+  return {
+    x: COLUMN_X,
+    y: COLUMN_BOTTOM_Y - COLUMN_Y_STEP * i,
+  };
+}
+
+// Palette — tweak to match your game's theme
+const COLOR_PILL = 0x16161f;
+const COLOR_PILL_HOVER = 0x2ecc71;
+const COLOR_PILL_STROKE = 0xffffff;
+const COLOR_TRIGGER = 0xffffff;
 
 export class ChatWheel {
   private scene: Phaser.Scene;
   private networkManager: NetworkManager;
   private container: Phaser.GameObjects.Container;
   private trigger: Phaser.GameObjects.Arc;
+  private triggerRing: Phaser.GameObjects.Arc;
   private options: Array<{
     text: Phaser.GameObjects.Text;
-    bg: Phaser.GameObjects.Arc;
+    bg: Phaser.GameObjects.Graphics;
+    centerX: number;
+    centerY: number;
+    container: Phaser.GameObjects.Container;
     label: string;
+    hovered: boolean;
   }> = [];
   private isOpen: boolean = false;
   private wheelOptions: string[] = [];
+  private chatIcon: Phaser.GameObjects.Text;
+  private breatheTween?: Phaser.Tweens.Tween;
 
   // Stored handler references so we can cleanly remove them in destroy()
   private onPointerUp: () => void;
@@ -51,36 +79,72 @@ export class ChatWheel {
       .setDepth(DEPTHS.UI + 10)
       .setVisible(true);
 
+    // Soft outer ring that breathes gently to invite the player to press it
+    this.triggerRing = scene.add
+      .circle(0, 0, TRIGGER_RADIUS + 6, COLOR_TRIGGER, 0)
+      .setStrokeStyle(2, COLOR_TRIGGER, 0.5);
+    this.container.add(this.triggerRing);
+
     // Translucent white trigger dot
     this.trigger = scene.add
-      .circle(0, 0, TRIGGER_RADIUS, 0xffffff, 0.3)
+      .circle(0, 0, TRIGGER_RADIUS, COLOR_TRIGGER, 0.5)
       .setInteractive({ useHandCursor: true });
     this.container.add(this.trigger);
 
-    // Arrange options in a 90° arc from straight up (-90°) to straight right (0°)
-    const totalAngle = Math.PI;
-    const angleStep = totalAngle / (this.wheelOptions.length - 1);
+    this.chatIcon = scene.add
+      .text(0, 0, "💬", { fontSize: "34px" })
+      .setOrigin(0.5)
+      .setAlpha(0.7);
+    this.container.add(this.chatIcon);
+
+    this.startBreathing();
+
 
     this.wheelOptions.forEach((label, i) => {
-      const angle = angleStep * i + (3.3 * Math.PI) / 4;
-      const ox = Math.cos(angle) * RADIUS;
-      const oy = Math.sin(angle) * RADIUS;
+      const { x: ox, y: oy } = getOffsetForIndex(i, this.wheelOptions.length);
 
-      const bg = scene.add
-        .circle(ox, oy, OPTION_RADIUS, 0x000000, 1)
-        .setVisible(false);
+      const optContainer = scene.add.container(ox, oy).setVisible(false);
+
+      // Drop shadow so pills lift off busy game backgrounds
+      const shadow = scene.add.graphics();
+      shadow.fillStyle(0x000000, 0.35);
+      shadow.fillRoundedRect(
+        -PILL_W / 2 + 2,
+        -PILL_H / 2 + 4,
+        PILL_W,
+        PILL_H,
+        PILL_RADIUS,
+      );
+      optContainer.add(shadow);
+
+      const bg = scene.add.graphics();
+      optContainer.add(bg);
+
+      // Text is local to optContainer, positioned at its own origin (0,0),
+      // NOT at (ox, oy) — it already inherits the container's offset.
       const text = scene.add
-        .text(ox, oy, label, {
-          fontSize: "20px",
+        .text(0, 0, label, {
+          fontSize: "19px",
           fontFamily: FONT_FAMILIES.data,
           color: "#ffffff",
           align: "center",
         })
         .setOrigin(0.5)
-        .setVisible(false);
+        .setShadow(0, 1, "#000000", 2, false, true);
+      optContainer.add(text);
 
-      this.container.add([bg, text]);
-      this.options.push({ text, bg, label });
+      this.container.add(optContainer);
+      this.options.push({
+        container: optContainer,
+        bg,
+        text,
+        centerX: ox,
+        centerY: oy,
+        label,
+        hovered: false,
+      });
+
+      this.drawPill(bg, COLOR_PILL, 0.92, false);
     });
 
     this.onPointerUp = () => this.handlePointerUp();
@@ -88,6 +152,18 @@ export class ChatWheel {
       this.handlePointerMove(pointer);
 
     this.setupInput();
+  }
+
+  private startBreathing(): void {
+    this.breatheTween = this.scene.tweens.add({
+      targets: this.triggerRing,
+      scale: 1.15,
+      alpha: 0.15,
+      duration: 1100,
+      yoyo: true,
+      repeat: -1,
+      ease: "Sine.easeInOut",
+    });
   }
 
   private setupInput(): void {
@@ -100,18 +176,23 @@ export class ChatWheel {
   }
 
   private open(): void {
+    if (this.isOpen) return;
     this.isOpen = true;
-    this.trigger.setFillStyle(0xffffff, 0.8);
+    this.trigger.setFillStyle(COLOR_TRIGGER, 0.85);
+    this.chatIcon.setAlpha(1);
+    this.breatheTween?.pause();
 
-    this.options.forEach((opt) => {
-      opt.bg.setScale(0).setVisible(true);
-      opt.text.setScale(0).setVisible(true);
-
+    this.options.forEach((opt, i) => {
+      opt.hovered = false;
+      this.drawPill(opt.bg, COLOR_PILL, 0.92, false);
+      opt.container.setScale(0).setVisible(true).setAlpha(0);
       this.scene.tweens.add({
-        targets: [opt.bg, opt.text],
+        targets: opt.container,
         scaleX: 1,
         scaleY: 1,
-        duration: 150,
+        alpha: 1,
+        duration: 200,
+        delay: i * 25, // slight stagger reads as a "fan out" instead of a pop
         ease: "Back.easeOut",
       });
     });
@@ -119,21 +200,22 @@ export class ChatWheel {
 
   private close(): void {
     this.isOpen = false;
-    this.trigger.setFillStyle(0xffffff, 0.4);
+    this.trigger.setFillStyle(COLOR_TRIGGER, 0.5);
+    this.chatIcon.setAlpha(0.7);
+    this.breatheTween?.resume();
 
     this.options.forEach((opt) => {
       this.scene.tweens.add({
-        targets: [opt.bg, opt.text],
+        targets: opt.container,
         scaleX: 0,
         scaleY: 0,
+        alpha: 0,
         duration: 100,
         ease: "Power2",
         onComplete: () => {
-          opt.bg.setVisible(false);
-          opt.text.setVisible(false);
+          opt.container.setVisible(false);
         },
       });
-      opt.bg.setFillStyle(0x000000, 1);
     });
   }
 
@@ -145,16 +227,29 @@ export class ChatWheel {
     const localY = pointer.y - this.container.y;
 
     for (const opt of this.options) {
-      const dx = localX - opt.text.x;
-      const dy = localY - opt.text.y;
-      const dist = Math.sqrt(dx * dx + dy * dy);
-      if (dist < OPTION_RADIUS) {
-        this.networkManager.sendChatMessage(opt.label);
+      const dx = localX - opt.centerX;
+      const dy = localY - opt.centerY;
+      if (Math.abs(dx) < PILL_W / 2 && Math.abs(dy) < PILL_H / 2) {
+        this.selectOption(opt);
         break;
       }
     }
 
     this.close();
+  }
+
+  private selectOption(opt: (typeof this.options)[number]): void {
+    this.networkManager.sendChatMessage(opt.label);
+
+    // Quick confirmation bounce so the tap feels acknowledged before it closes
+    this.scene.tweens.add({
+      targets: opt.container,
+      scaleX: 1.15,
+      scaleY: 1.15,
+      duration: 60,
+      yoyo: true,
+      ease: "Sine.easeOut",
+    });
   }
 
   private handlePointerMove(pointer: Phaser.Input.Pointer): void {
@@ -164,16 +259,37 @@ export class ChatWheel {
     const localY = pointer.y - this.container.y;
 
     this.options.forEach((opt) => {
-      const dx = localX - opt.text.x;
-      const dy = localY - opt.text.y;
-      const dist = Math.sqrt(dx * dx + dy * dy);
-      // Highlight hovered option in green
-      if (dist < OPTION_RADIUS) {
-        opt.bg.setFillStyle(0x4caf50, 1);
-      } else {
-        opt.bg.setFillStyle(0x000000, 1);
+      const dx = localX - opt.centerX;
+      const dy = localY - opt.centerY;
+      const hovered = Math.abs(dx) < PILL_W / 2 && Math.abs(dy) < PILL_H / 2;
+
+      if (hovered !== opt.hovered) {
+        opt.hovered = hovered;
+        this.drawPill(opt.bg, hovered ? COLOR_PILL_HOVER : COLOR_PILL, 0.95, hovered);
+        this.scene.tweens.add({
+          targets: opt.container,
+          scaleX: hovered ? 1.08 : 1,
+          scaleY: hovered ? 1.08 : 1,
+          duration: 90,
+          ease: "Sine.easeOut",
+        });
       }
     });
+  }
+
+  private drawPill(
+    g: Phaser.GameObjects.Graphics,
+    color: number,
+    alpha: number,
+    withStroke: boolean,
+  ): void {
+    g.clear();
+    g.fillStyle(color, alpha);
+    g.fillRoundedRect(-PILL_W / 2, -PILL_H / 2, PILL_W, PILL_H, PILL_RADIUS);
+    if (withStroke) {
+      g.lineStyle(2, COLOR_PILL_STROKE, 0.8);
+      g.strokeRoundedRect(-PILL_W / 2, -PILL_H / 2, PILL_W, PILL_H, PILL_RADIUS);
+    }
   }
 
   setPosition(x: number, y: number): void {
@@ -184,6 +300,8 @@ export class ChatWheel {
     // Important: remove only our own global listeners so drag/drop isn't broken
     this.scene.input.off("pointerup", this.onPointerUp);
     this.scene.input.off("pointermove", this.onPointerMove);
+    this.breatheTween?.stop();
+    this.scene.tweens.killTweensOf(this.options.map((o) => o.container));
     this.container.destroy();
   }
 }
