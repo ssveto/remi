@@ -73,7 +73,7 @@ export class UIScene extends Phaser.Scene {
       this.fullScreenText.setVisible(false);
     } else {
       this.fullScreenText
-        .setPosition(cornerX - 50, cornerY + metrics.safeZone.height * 0.1)
+        .setPosition(cornerX - 50, cornerY + metrics.safeZone.height * 0.15)
         .setFontSize(30)
         .setDepth(100);
     }
