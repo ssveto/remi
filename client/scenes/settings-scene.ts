@@ -456,9 +456,9 @@ export class SettingsScene extends Phaser.Scene {
       }
 
       // Set layout measurements bound within your safeZone limits
-      const width = Math.round(safeZone.width * 0.7);
-      const height = Math.round(safeZone.height * 0.6);
-      const yCenter = safeZone.top + safeZone.height * 0.58;
+      const width = Math.round(safeZone.width * 0.75);
+      const height = Math.round(safeZone.height * 0.65);
+      const yCenter = safeZone.top + safeZone.height * 0.55;
 
       // Build modern HTML matching your game styles with pure native scrolling
       const containerHtml = `
@@ -570,9 +570,9 @@ export class SettingsScene extends Phaser.Scene {
       this.addToGroup(group, eloBtn);
 
       // Set layout dimensions for the leaderboard box
-      const width = Math.round(safeZone.width * 0.7);
-      const height = Math.round(safeZone.height * 0.58);
-      const yCenter = safeZone.top + safeZone.height * 0.58;
+      const width = Math.round(safeZone.width * 0.75);
+      const height = Math.round(safeZone.height * 0.65);
+      const yCenter = safeZone.top + safeZone.height * 0.55;
 
       // Generate responsive HTML Table layout with fixed headers
       const containerHtml = `
