@@ -475,6 +475,7 @@ export class RoomManager {
     totalRooms: number;
     activeGames: number;
     totalPlayers: number;
+    totalHumanPlayers: number;
     publicRooms: number;
     privateRooms: number;
   } {
@@ -482,18 +483,21 @@ export class RoomManager {
     let totalPlayers = 0;
     let publicRooms = 0;
     let privateRooms = 0;
+    let totalHumanPlayers = 0;
 
     for (const room of this.rooms.values()) {
       if (room.hasStarted) activeGames++;
       if (room.isPrivate) privateRooms++;
       else publicRooms++;
       totalPlayers += room.getConnectedPlayerCount();
+      totalHumanPlayers += room.getHumanConnectedPlayerCount();
     }
 
     return {
       totalRooms: this.rooms.size,
       activeGames,
       totalPlayers,
+      totalHumanPlayers,
       publicRooms,
       privateRooms,
     };
