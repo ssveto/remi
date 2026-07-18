@@ -188,7 +188,7 @@ export class UIScene extends Phaser.Scene {
 
     // Inline Safari Share SVG structure
     const safariShareSvg = `
-      <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#2196F3" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="vertical-align: middle; margin: 0 4px; display: inline-block;">
+      <svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#2196F3" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="vertical-align: middle; margin: 0 4px; display: inline-block;">
         <path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"></path>
         <polyline points="16 6 12 2 8 6"></polyline>
         <line x1="12" y1="2" x2="12" y2="15"></line>
@@ -197,7 +197,7 @@ export class UIScene extends Phaser.Scene {
 
     // Inline Add to Home Screen (Plus in a square) SVG structure
     const addToHomeSvg = `
-      <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="vertical-align: middle; margin: 0 4px; display: inline-block;">
+      <svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="vertical-align: middle; margin: 0 4px; display: inline-block;">
         <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
         <line x1="12" y1="8" x2="12" y2="16"></line>
         <line x1="8" y1="12" x2="16" y2="12"></line>
@@ -222,28 +222,28 @@ export class UIScene extends Phaser.Scene {
       ">
         <div style="
           background: #162230;
-          border: 2px solid #2196F3;
-          border-radius: 12px;
-          padding: 25px;
-          width: 85%;
-          max-width: 400px;
+          border: 3px solid #2196F3;
+          border-radius: 16px;
+          padding: 40px;
+          width: 90%;
+          max-width: 580px;
           color: #ffffff;
           box-sizing: border-box;
           text-align: center;
-          box-shadow: 0 8px 24px rgba(0,0,0,0.5);
+          box-shadow: 0 12px 36px rgba(0,0,0,0.5);
         ">
-          <h3 style="color: #2196F3; margin-top: 0; font-size: 22px; font-weight: bold;">
+          <h3 style="color: #2196F3; margin-top: 0; font-size: 38px; font-weight: bold;">
             Igraj preko cijelog ekrana
           </h3>
-          <p style="font-size: 15px; color: #cccccc; line-height: 1.4; margin-bottom: 20px;">
+          <p style="font-size: 26px; color: #cccccc; line-height: 1.4; margin-bottom: 30px;">
             iOS ne podržava klasičan cijeli ekran u pretraživaču. Da igraš bez ometanja, pokreni igru kao aplikaciju:
           </p>
 
-          <ol style="text-align: left; font-size: 15px; line-height: 1.6; color: #ffffff; padding-left: 20px; margin-bottom: 20px;">
+          <ol style="text-align: left; font-size: 15px; line-height: 1.6; color: #ffffff; padding-left: 35px; margin-bottom: 35px;">
             <li style="margin-bottom: 12px;">
               Pritisni dugme <strong>Share</strong> ${safariShareSvg} (na dnu ekrana ili na vrhu u Safariju).
             </li>
-            <li style="margin-bottom: 12px;">
+            <li style="margin-bottom: 20px;">
               Izaberi opciju <strong>"Add to Home Screen"</strong> ${addToHomeSvg} (Dodaj na početni ekran).
             </li>
             <li>
@@ -255,11 +255,11 @@ export class UIScene extends Phaser.Scene {
             background: #2196F3;
             color: white;
             border: none;
-            padding: 12px 24px;
+            padding: 18px 36px;
             border-radius: 8px;
             cursor: pointer;
             font-weight: bold;
-            font-size: 16px;
+            font-size: 28px;
             transition: background 0.2s;
             width: 100%;
           ">
