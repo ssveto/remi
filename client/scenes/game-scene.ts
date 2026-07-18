@@ -247,6 +247,12 @@ export class GameScene extends Phaser.Scene {
   setTurnNumber(value: number): void {
       this.turnNumber = value;
   }
+  getTurnNumber(): number {
+      return this.turnNumber;
+  }
+  setNumPlayers(value: number): void {
+      this.numPlayers = value;
+  }
 
   // ==========================================================================
   // MANAGER INITIALIZATION
@@ -565,6 +571,11 @@ export class GameScene extends Phaser.Scene {
       return;
     }
 
+    if (this.turnNumber < this.numPlayers) {
+      this.showMessage("Sacekaj da svi odigraju prvi krug");
+      return;
+    }
+
     if (this.isMultiplayer) {
       this.multiplayerHandler?.handleDiscardPileClick();
     } else {
@@ -574,6 +585,11 @@ export class GameScene extends Phaser.Scene {
 
   private handleFinishingCardClick(): void {
     if (!this.isMyTurn || this.currentPhase !== GamePhase.DRAW) return;
+
+    if (this.turnNumber < this.numPlayers) {
+      this.showMessage("Sacekaj da svi odigraju prvi krug");
+      return;
+    }
 
     if (this.isMultiplayer) {
       this.multiplayerHandler?.handleFinishingCardClick();

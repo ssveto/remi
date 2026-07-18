@@ -4,7 +4,7 @@ import { SCENE_KEYS } from "./common";
 import { NetworkManager } from "../lib/network-manager";
 import { LayoutManager, LayoutMetrics } from "../lib/layout-manager";
 import { FONT_FAMILIES } from "../lib/fonts";
-import { signInWithGoogle, signInWithInstagram, fetchCurrentUser } from "../lib/auth";
+import { signInWithGoogle, fetchCurrentUser } from "../lib/auth";
 import { UIHelpers } from "../lib/ui-helpers";
 
 /**
@@ -19,9 +19,9 @@ export class MenuScene extends Phaser.Scene {
   private multiplayerBtn!: Phaser.GameObjects.Container;
   private settingsBtn!: Phaser.GameObjects.Container;
   private versionText!: Phaser.GameObjects.Text;
-  private instagramButton!: Phaser.GameObjects.Container;
   private googleButton!: Phaser.GameObjects.Container;
   private userDisplayNameText!: Phaser.GameObjects.Text;
+  private rulesBtn!: Phaser.GameObjects.Container;
 
   constructor() {
     super({ key: SCENE_KEYS.MENU });
@@ -33,6 +33,10 @@ export class MenuScene extends Phaser.Scene {
     this.refreshUI(this.layoutManager.getMetrics());
 
     this.scene.launch("UIScene");
+    const closeBtn = document.getElementById("rules-close-btn");
+    if (closeBtn) {
+      closeBtn.addEventListener("click", this.hideRulesOverlay.bind(this));
+    }
     this.fetchUser();
 
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, this.shutdown, this);
@@ -44,6 +48,13 @@ export class MenuScene extends Phaser.Scene {
     if (this.networkManager) {
       this.networkManager.disconnect();
       this.networkManager = null;
+    }
+    // Ensure overlay is hidden and input restored
+    this.hideRulesOverlay();
+    // Remove close button listener
+    const closeBtn = document.getElementById("rules-close-btn");
+    if (closeBtn) {
+      closeBtn.removeEventListener("click", this.hideRulesOverlay.bind(this));
     }
   }
 
@@ -89,7 +100,7 @@ export class MenuScene extends Phaser.Scene {
     // Single Player Button
     this.singlePlayerBtn = UIHelpers.createButton(
       this,
-      m.safeZone.centerX,
+      m.safeZone.centerX + m.safeZone.width * 0.1,
       m.safeZone.centerY * 0.4,
       "🎮 Solo",
       "#4CAF50",
@@ -107,7 +118,7 @@ export class MenuScene extends Phaser.Scene {
     // Multiplayer Button
     this.multiplayerBtn = UIHelpers.createButton(
       this,
-      m.safeZone.centerX,
+      m.safeZone.centerX + m.safeZone.width * 0.1,
       m.safeZone.centerY * 0.55,
       "🌐 Online",
       "#2196F3",
@@ -122,11 +133,11 @@ export class MenuScene extends Phaser.Scene {
     // Settings Button (optional)
     this.settingsBtn = UIHelpers.createButton(
       this,
-      m.safeZone.centerX,
+      m.safeZone.centerX + m.safeZone.width * 0.1,
       m.safeZone.centerY * 0.7,
       "⚙️ Nalog",
       "#757575",
-      m.button.width,
+      m.button.width * 0.45,
       m.button.height,
     );
 
@@ -136,18 +147,21 @@ export class MenuScene extends Phaser.Scene {
 
     (this.settingsBtn as any).setDisabled(true);
 
-    this.instagramButton = UIHelpers.createButton(
+    // Rules Button — left side
+    this.rulesBtn = UIHelpers.createButton(
       this,
-      m.safeZone.centerX + 100,
+      m.safeZone.centerX - m.safeZone.width * 0.2,
       m.safeZone.centerY,
-      "Insta",
-      "#125688",  // Instagram brand blue
-      m.button.width / 2,
+      "📖 Remi \n    pravila",
+      "#FF9800",
+      m.button.width * 0.45,
       m.button.height,
     );
-    this.instagramButton.on("pointerup", () => {
-      signInWithInstagram();
+
+    this.rulesBtn.on("pointerup", () => {
+      this.showRulesOverlay();
     });
+
 
     this.googleButton = UIHelpers.createButton(
       this,
@@ -188,12 +202,12 @@ export class MenuScene extends Phaser.Scene {
 
     // --- Title (position relative to safeZone) ---
     this.titleText
-      .setPosition(safeZone.centerX, safeZone.top + safeZone.height * 0.2)
+      .setPosition(safeZone.centerX, safeZone.top + safeZone.height * 0.25)
       .setFontSize(fontSize.large);
 
     // --- Subtitle ---
     this.subtitleText
-      .setPosition(safeZone.centerX, safeZone.top + safeZone.height * 0.27)
+      .setPosition(safeZone.centerX, safeZone.top + safeZone.height * 0.32)
       .setFontSize(fontSize.normal);
 
     this.userDisplayNameText
@@ -202,17 +216,20 @@ export class MenuScene extends Phaser.Scene {
       .setVisible(this.userDisplayNameText.text !== "");
 
     // --- Buttons (vertical stack using gap) ---
-    const buttonStartY = safeZone.centerY - gap * 3;
+    const buttonStartY = safeZone.centerY - gap * 2;
 
-    this.singlePlayerBtn.setPosition(safeZone.centerX, buttonStartY + gap * 1,)
+    this.singlePlayerBtn.setPosition(safeZone.centerX + safeZone.width * 0.1, buttonStartY + gap * 1)
 
-    this.multiplayerBtn.setPosition(safeZone.centerX, buttonStartY + gap * 3)
+    this.multiplayerBtn.setPosition(safeZone.centerX + safeZone.width * 0.1, buttonStartY + gap * 3)
 
-    this.settingsBtn.setPosition(safeZone.centerX, buttonStartY + gap * 5)
+    this.settingsBtn.setPosition(safeZone.centerX - safeZone.width * 0.1, buttonStartY + gap * 3)
 
-    this.instagramButton.setPosition(safeZone.centerX + 100, buttonStartY + gap * 6.8)
+    this.rulesBtn.setPosition(
+      safeZone.centerX - safeZone.width * 0.1,
+      buttonStartY + gap * 1,
+    );
 
-    this.googleButton.setPosition(safeZone.centerX - 100, buttonStartY + gap * 6.8)
+    this.googleButton.setPosition(safeZone.centerX, buttonStartY + gap * 5)
 
     // --- Version text at bottom-right of safeZone ---
     this.versionText
@@ -303,22 +320,27 @@ export class MenuScene extends Phaser.Scene {
       this.settingsBtn.setInteractive();   // ← ensure interactive for re-entry
       this.settingsBtn.setAlpha(1);
       this.googleButton.setVisible(false);
-      this.instagramButton.setVisible(false);
     } else {
       this.userDisplayNameText.setVisible(false);
       this.settingsBtn.disableInteractive();   // ← same pattern as singlePlayerBtn line 100
       this.settingsBtn.setAlpha(0.5);
-      // Also check which providers the server supports
-      try {
-        const res = await fetch("/api/auth/providers");
-        const { providers } = await res.json();
-        this.instagramButton.setVisible(providers.includes("instagram"));
-        this.googleButton.setVisible(providers.includes("google"));
-      } catch {
-        this.instagramButton.setVisible(true);
-        this.googleButton.setVisible(true);
-      }
     }
+  }
+
+  private showRulesOverlay(): void {
+    const overlay = document.getElementById("rules-overlay");
+    if (!overlay) return;
+
+    overlay.classList.remove("hidden");
+    this.input.enabled = false;
+  }
+
+  private hideRulesOverlay(): void {
+    const overlay = document.getElementById("rules-overlay");
+    if (!overlay) return;
+
+    overlay.classList.add("hidden");
+    this.input.enabled = true;
   }
 
   wake(): void {

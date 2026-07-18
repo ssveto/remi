@@ -74,11 +74,6 @@ export const ENV = {
   ),
   // Auth / JWT
     JWT_SECRET: process.env.JWT_SECRET || "",
-    OAUTH_INSTAGRAM_CLIENT_ID: process.env.OAUTH_INSTAGRAM_CLIENT_ID || "",
-    OAUTH_INSTAGRAM_CLIENT_SECRET: process.env.OAUTH_INSTAGRAM_CLIENT_SECRET || "",
-    OAUTH_INSTAGRAM_CALLBACK_URL:
-      process.env.OAUTH_INSTAGRAM_CALLBACK_URL ||
-      "http://localhost:3000/api/auth/instagram/callback",
     OAUTH_GOOGLE_CLIENT_ID: process.env.OAUTH_GOOGLE_CLIENT_ID || "",
     OAUTH_GOOGLE_CLIENT_SECRET: process.env.OAUTH_GOOGLE_CLIENT_SECRET || "",
     OAUTH_GOOGLE_CALLBACK_URL:

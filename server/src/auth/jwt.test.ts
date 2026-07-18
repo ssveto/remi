@@ -7,16 +7,16 @@ const jwt = require("jsonwebtoken") as typeof import("jsonwebtoken");
 
 describe("jwt util", () => {
   it("roundtrip sign/verify", () => {
-    const payload = { playerId: "p1", accountId: "instagram:123", displayName: "Alice" };
+    const payload = { playerId: "p1", accountId: "google:123", displayName: "Alice" };
     const token = sign(payload);
     const decoded = verify(token);
     expect(decoded.playerId).toBe("p1");
-    expect(decoded.accountId).toBe("instagram:123");
+    expect(decoded.accountId).toBe("google:123");
     expect(decoded.displayName).toBe("Alice");
   });
 
   it("rejects tampered token", () => {
-    const token = sign({ playerId: "p1", accountId: "instagram:123", displayName: "A" });
+    const token = sign({ playerId: "p1", accountId: "google:123", displayName: "A" });
     expect(() => verify(token + "tampered")).toThrow();
   });
 

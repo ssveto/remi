@@ -95,6 +95,7 @@ export interface GameSceneInterface {
   // Setters for state
   setIsMyTurn: (value: boolean) => void;
   setCurrentPhase: (phase: GamePhase) => void;
+  getTurnNumber: () => number;
 }
 
 export interface SinglePlayerConfig {

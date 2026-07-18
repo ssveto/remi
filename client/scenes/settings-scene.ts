@@ -89,9 +89,6 @@ export class SettingsScene extends Phaser.Scene {
   private backButton: Phaser.GameObjects.Container | null = null;
   private titleText: Phaser.GameObjects.Text | null = null;
   private isInputFocused: boolean = false;
-
-  private matchHistoryOffset = 0;
-  private rankingsOffset = 0;
   private rankingsMetric: "wins" | "elo" = "wins";
 
   constructor() {
@@ -441,186 +438,189 @@ export class SettingsScene extends Phaser.Scene {
   // ==========================================================================
 
   private async buildMatchHistory(): Promise<void> {
-    const { safeZone } = this.metrics;
-    const group = SettingsState.MATCH_HISTORY;
-    const matches = await fetchMyMatches();
-    const font = this.getScaledFont(CONFIG.fonts.body, this.metrics);
-    const style = {
-      fontSize: font.fontSize,
-      fontFamily: font.fontFamily,
-      color: CONFIG.colors.text.primary,
-    };
+      const { safeZone } = this.metrics;
+      const group = SettingsState.MATCH_HISTORY;
+      const matches = await fetchMyMatches();
+      const font = this.getScaledFont(CONFIG.fonts.body, this.metrics);
 
-    if (matches.length === 0) {
-      const empty = this.add
-        .text(safeZone.centerX, safeZone.centerY, "Nema odigranih mečeva.", style)
-        .setOrigin(0.5);
-      this.addToGroup(group, empty);
-      return;
-    }
-
-    const PAGE_SIZE = 10;
-    const paged = matches.slice(0, this.matchHistoryOffset + PAGE_SIZE);
-
-    let yPos = safeZone.top + safeZone.height * 0.2;
-    const spacing = 40 * this.metrics.uiScale;
-
-    paged.forEach((m) => {
-      const date = m.playedAt.slice(0, 10);
-      const header = `${date} | Winner: ${m.winnerDisplayName} | r: ${m.rounds}`;
-      const headerTxt = this.add
-        .text(safeZone.centerX, yPos, header, style)
-        .setOrigin(0.5);
-      this.addToGroup(group, headerTxt);
-      yPos += spacing;
-
-      m.participants.forEach((p) => {
-        const deltaText =
-          p.eloDelta != null && p.eloDelta !== 0
-            ? `  (${p.eloDelta > 0 ? "+" : ""}${p.eloDelta})`
-            : "";
-        const row = this.add
-          .text(
-            safeZone.centerX,
-            yPos,
-            `${p.position}. ${p.displayName} — ${p.finalScore}${deltaText}`,
-            style,
-          )
+      if (matches.length === 0) {
+        const empty = this.add
+          .text(safeZone.centerX, safeZone.centerY, "Nema odigranih mečeva.", {
+            fontSize: font.fontSize,
+            fontFamily: font.fontFamily,
+            color: CONFIG.colors.text.primary,
+          })
           .setOrigin(0.5);
-        this.addToGroup(group, row);
-        yPos += spacing * 0.7;
-      });
-      yPos += spacing;
-    });
+        this.addToGroup(group, empty);
+        return;
+      }
 
-    if (paged.length < matches.length) {
-      const showMoreBtn = UIHelpers.createButton(
-        this,
-        safeZone.centerX,
-        yPos + spacing,
-        "🇧 Prikaži više",
-        "#9C27B0",
-        Math.round(300 * this.metrics.uiScale),
-          Math.round(50 * this.metrics.uiScale),
-      );
-      showMoreBtn.on("pointerup", () => {
-        this.matchHistoryOffset += PAGE_SIZE;
-        this.transitionTo(SettingsState.MATCH_HISTORY);
-      });
-      this.addToGroup(group, showMoreBtn);
+      // Set layout measurements bound within your safeZone limits
+      const width = Math.round(safeZone.width * 0.75);
+      const height = Math.round(safeZone.height * 0.65);
+      const yCenter = safeZone.top + safeZone.height * 0.55;
+
+      // Build modern HTML matching your game styles with pure native scrolling
+      const containerHtml = `
+        <div style="
+          width: ${width}px;
+          height: ${height}px;
+          overflow-y: auto;
+          touch-action: pan-y;
+          background: #111a24;
+          border: 2px solid #9C27B0;
+          border-radius: 12px;
+          font-family: ${font.fontFamily};
+          color: white;
+          padding: 15px;
+          box-sizing: border-box;
+        ">
+          <style>
+            .match-card { background: #162230; border-radius: 8px; padding: 12px; margin-bottom: 12px; border-left: 4px solid #9C27B0; }
+            .match-header { font-weight: bold; font-size: 16px; border-bottom: 1px solid #243447; padding-bottom: 6px; margin-bottom: 8px; color: #cccccc; }
+            .participant-row { display: flex; justify-content: space-between; padding: 4px 0; font-size: 15px; }
+            .delta-plus { color: #4CAF50; font-weight: bold; }
+            .delta-minus { color: #f44336; }
+          </style>
+          ${matches.map(m => {
+            const date = m.playedAt.slice(0, 10);
+            return `
+              <div class="match-card">
+                <div class="match-header">${date} | Pobjednik: ${m.winnerDisplayName} | Rundi: ${m.rounds}</div>
+                ${m.participants.map(p => {
+                  const deltaClass = p.eloDelta != null && p.eloDelta > 0 ? 'delta-plus' : 'delta-minus';
+                  const deltaText = p.eloDelta != null && p.eloDelta !== 0
+                    ? `<span class="${deltaClass}">(${p.eloDelta > 0 ? '+' : ''}${p.eloDelta})</span>`
+                    : "";
+                  return `
+                    <div class="participant-row">
+                      <span>${p.position}. ${p.displayName}</span>
+                      <span>Score: ${p.finalScore} ${deltaText}</span>
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+            `;
+          }).join('')}
+        </div>
+      `;
+
+      // Render it directly as a DOM object over the canvas graph
+      const domEl = this.add.dom(safeZone.centerX, yCenter).createFromHTML(containerHtml);
+      this.addToGroup(group, domEl);
     }
-  }
 
   // ==========================================================================
   // RANKINGS STATE
   // ==========================================================================
 
   private async buildRankings(): Promise<void> {
-    const { safeZone } = this.metrics;
-    const group = SettingsState.RANKINGS;
-    // Restore metric from localStorage (persists across scene restarts).
-    const stored = localStorage.getItem("remi.rankingsMetric");
-    this.rankingsMetric = stored === "elo" ? "elo" : "wins";
-    const entries = await fetchLeaderboard(this.rankingsMetric);
-    const font = this.getScaledFont(CONFIG.fonts.body, this.metrics);
-    const style = {
-      fontSize: font.fontSize,
-      fontFamily: font.fontFamily,
-      color: CONFIG.colors.text.primary,
-    };
+      const { safeZone } = this.metrics;
+      const group = SettingsState.RANKINGS;
 
-    // Metric toggle — two small buttons side-by-side at top.
-        const toggleY = safeZone.top + safeZone.height * 0.13;
-        const toggleGap = 200 * this.metrics.uiScale;
-        const winsBtn = UIHelpers.createButton(
-          this,
-          safeZone.centerX - toggleGap,
-          toggleY,
-          "🏆 Pobjede",
-          "#FFD700",
-          Math.round(300 * this.metrics.uiScale),
-            Math.round(50 * this.metrics.uiScale),
-        );
-    const eloBtn = UIHelpers.createButton(
-          this,
-          safeZone.centerX + toggleGap,
-          toggleY,
-          "⚡ Poeni",
-          "#2196F3",
-          Math.round(300 * this.metrics.uiScale),
-            Math.round(50 * this.metrics.uiScale),
-        );
+      const stored = localStorage.getItem("remi.rankingsMetric");
+      this.rankingsMetric = stored === "elo" ? "elo" : "wins";
+      const entries = await fetchLeaderboard(this.rankingsMetric);
+      const font = this.getScaledFont(CONFIG.fonts.body, this.metrics);
 
-        // Dim the inactive button; highlight the active one.
-        if (this.rankingsMetric === "wins") {
-          eloBtn.setAlpha(0.5);
-        } else {
-          winsBtn.setAlpha(0.5);
-        }
-
-        winsBtn.on("pointerup", () => {
-          if (this.rankingsMetric === "wins") return;
-          this.rankingsMetric = "wins";
-          localStorage.setItem("remi.rankingsMetric", "wins");
-          this.rankingsOffset = 0;  // reset page when switching metric
-          this.transitionTo(SettingsState.RANKINGS);
-        });
-        eloBtn.on("pointerup", () => {
-          if (this.rankingsMetric === "elo") return;
-          this.rankingsMetric = "elo";
-          localStorage.setItem("remi.rankingsMetric", "elo");
-          this.rankingsOffset = 0;
-          this.transitionTo(SettingsState.RANKINGS);
-        });
-        this.addToGroup(group, winsBtn);
-        this.addToGroup(group, eloBtn);
-
-    const PAGE_SIZE = 15;
-    const paged = entries.slice(0, this.rankingsOffset + PAGE_SIZE);
-
-// Caption showing the active metric name.
-    const caption = this.add
-      .text(
-        safeZone.centerX,
-        safeZone.top + safeZone.height * 0.20,
-        this.rankingsMetric === "elo" ? "Poeni rang lista" : "Pobjede",
-        style,
-      )
-      .setOrigin(0.5);
-    this.addToGroup(group, caption);
-
-    paged.forEach((e, i) => {
-      const value =
-        this.rankingsMetric === "elo"
-          ? (e.elo ?? 1000)
-          : e.wins;
-      const row = this.add
-        .text(
-          safeZone.centerX,
-          safeZone.top + safeZone.height * 0.27 + i * 40 * this.metrics.uiScale,
-          `#${i + 1}  ${e.displayName}  —  ${value}`,
-          style,
-        )
-        .setOrigin(0.5);
-      this.addToGroup(group, row);
-    });
-
-    if (paged.length < entries.length) {
-      const showMoreBtn = UIHelpers.createButton(
+      // Keep the canvas interaction buttons intact since they work well for tabs
+      const toggleY = safeZone.top + safeZone.height * 0.13;
+      const toggleGap = 200 * this.metrics.uiScale;
+      const winsBtn = UIHelpers.createButton(
         this,
-        safeZone.centerX,
-        safeZone.top + safeZone.height * 0.27 + paged.length * 40 * this.metrics.uiScale + 20 * this.metrics.uiScale,
-        "🇧 Prikaži više",
+        safeZone.centerX - toggleGap,
+        toggleY,
+        "🏆 Pobjede",
         "#FFD700",
-
+        Math.round(300 * this.metrics.uiScale),
+        Math.round(50 * this.metrics.uiScale),
       );
-      showMoreBtn.on("pointerup", () => {
-        this.rankingsOffset += PAGE_SIZE;
+      const eloBtn = UIHelpers.createButton(
+        this,
+        safeZone.centerX + toggleGap,
+        toggleY,
+        "⚡ Poeni",
+        "#2196F3",
+        Math.round(300 * this.metrics.uiScale),
+        Math.round(50 * this.metrics.uiScale),
+      );
+
+      if (this.rankingsMetric === "wins") {
+        eloBtn.setAlpha(0.5);
+      } else {
+        winsBtn.setAlpha(0.5);
+      }
+
+      winsBtn.on("pointerup", () => {
+        if (this.rankingsMetric === "wins") return;
+        this.rankingsMetric = "wins";
+        localStorage.setItem("remi.rankingsMetric", "wins");
         this.transitionTo(SettingsState.RANKINGS);
       });
-      this.addToGroup(group, showMoreBtn);
+      eloBtn.on("pointerup", () => {
+        if (this.rankingsMetric === "elo") return;
+        this.rankingsMetric = "elo";
+        localStorage.setItem("remi.rankingsMetric", "elo");
+        this.transitionTo(SettingsState.RANKINGS);
+      });
+      this.addToGroup(group, winsBtn);
+      this.addToGroup(group, eloBtn);
+
+      // Set layout dimensions for the leaderboard box
+      const width = Math.round(safeZone.width * 0.7);
+      const height = Math.round(safeZone.height * 0.58);
+      const yCenter = safeZone.top + safeZone.height * 0.58;
+
+      // Generate responsive HTML Table layout with fixed headers
+      const containerHtml = `
+        <div style="
+          width: ${width}px;
+          height: ${height}px;
+          overflow-y: auto;
+          touch-action: pan-y;
+          background: #111a24;
+          border: 2px solid #FFD700;
+          border-radius: 12px;
+          font-family: ${font.fontFamily};
+          color: white;
+          padding: 10px;
+          box-sizing: border-box;
+        ">
+          <style>
+            .rank-table { width: 100%; border-collapse: collapse; text-align: left; font-size: 16px; }
+            .rank-table th { padding: 12px 10px; border-bottom: 2px solid #3a4f66; color: #FFD700; position: sticky; top: 0; background: #111a24; z-index: 2; }
+            .rank-table td { padding: 10px; border-bottom: 1px solid #243447; }
+            .rank-table tr:nth-child(even) { background: #162230; }
+            .top-three { color: #FFD700; font-weight: bold; }
+          </style>
+          <table class="rank-table">
+            <thead>
+              <tr>
+                <th>Pozicija</th>
+                <th>Igrač</th>
+                <th>${this.rankingsMetric === "elo" ? "Poeni (ELO)" : "Pobjede"}</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${entries.map((e, i) => {
+                const value = this.rankingsMetric === "elo" ? (e.elo ?? 1000) : e.wins;
+                const rowClass = i < 3 ? 'class="top-three"' : '';
+                return `
+                  <tr ${rowClass}>
+                    <td>#${i + 1}</td>
+                    <td>${e.displayName}</td>
+                    <td>${value}</td>
+                  </tr>
+                `;
+              }).join('')}
+            </tbody>
+          </table>
+        </div>
+      `;
+
+      const domEl = this.add.dom(safeZone.centerX, yCenter).createFromHTML(containerHtml);
+      this.addToGroup(group, domEl);
     }
-  }
 
   // ==========================================================================
   // CHAT WHEEL STATE

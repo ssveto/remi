@@ -70,6 +70,8 @@ export interface MultiplayerSceneInterface {
   setIsMyTurn: (value: boolean) => void;
   setCurrentPhase: (phase: GamePhase) => void;
   setTurnNumber: (value: number) => void;
+  getTurnNumber: () => number;
+  setNumPlayers: (value: number) => void;
   updateLayout: (
     gameSize: Phaser.Structs.Size | Phaser.Scale.ScaleManager,
   ) => void;
@@ -268,6 +270,11 @@ export class MultiplayerHandler {
       return;
     }
 
+    if (this.gameScene.getTurnNumber() < (this.currentServerState?.players.length ?? 0)) {
+      this.gameScene.showMessage("Sacekaj da svi odigraju prvi krug");
+      return;
+    }
+
     this.isActionPending = true;
     this.pendingActionVersion = (this.currentServerState?.version ?? 0) + 1;
     this.startActionTimeout();
@@ -290,6 +297,10 @@ export class MultiplayerHandler {
 
     if (this.resyncPending) {
       this.gameScene.showMessage("Re‑syncing, please wait...");
+      return;
+    }
+    if (this.gameScene.getTurnNumber() < (this.currentServerState?.players.length ?? 0)) {
+      this.gameScene.showMessage("Sacekaj da svi odigraju prvi krug");
       return;
     }
 
@@ -1009,6 +1020,7 @@ export class MultiplayerHandler {
     this.gameScene.setIsMyTurn(StateSync.isMyTurn(state, this.myPlayerId));
     this.gameScene.setCurrentPhase(state.phase as GamePhase);
     this.gameScene.setTurnNumber(state.turnNumber);
+    this.gameScene.setNumPlayers(state.players.length);
 
     this.gameScene.updatePhaseUI();
 
@@ -1099,7 +1111,7 @@ export class MultiplayerHandler {
 
     this.currentRound = data.round;
     this.gameScene.setCurrentRound?.(this.currentRound);
-    this.gameScene.showMessage(`Round ${this.currentRound} started!`, 2000);
+    this.gameScene.showMessage(`Runda broj ${this.currentRound}`, 2000);
 
     // Reset scene state explicitly — prevents stale phase/turn blocking draws
     this.gameScene.setIsMyTurn(false); // ← add

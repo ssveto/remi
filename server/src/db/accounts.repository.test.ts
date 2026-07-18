@@ -17,8 +17,8 @@ describe("accounts.repository", () => {
   });
 
   it("upsert idempotency — existing player keeps their displayName, ignores provider profile", async () => {
-    const r1 = await upsertByProvider("instagram", "12345", "Alice");
-    const r2 = await upsertByProvider("instagram", "12345", "Alice Jr");   // provider re-sends "Alice Jr"
+    const r1 = await upsertByProvider("google", "12345", "Alice");
+    const r2 = await upsertByProvider("google", "12345", "Alice Jr");   // provider re-sends "Alice Jr"
     expect(r2.playerId).toBe(r1.playerId);
     expect(r2.displayName).toBe("Alice");             // ← persisted (renamed) value survives
     const [row] = await db.select().from(players).where(eq(players.id, r1.playerId)).limit(1);

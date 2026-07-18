@@ -41,7 +41,6 @@
     "cookie-parser": "^1.4.7",
     "jsonwebtoken": "^9.0.2",
     "passport": "^0.7.0",
-    "passport-instagram": "^1.0.0",
     "passport-google-oauth20": "^2.0.0"
   },
   "devDependencies": {
@@ -63,8 +62,7 @@
     "@types/cookie-parser": "^1.4.9",
     "@types/jsonwebtoken": "^9.0.10",
     "@types/passport": "^1.0.17",
-    "@types/passport-google-oauth20": "^2.0.16",
-    "@types/passport-instagram": "^1.0.5"
+    "@types/passport-google-oauth20": "^2.0.16"
   },
   "overrides": {
     "minimatch": "^9.0.7",

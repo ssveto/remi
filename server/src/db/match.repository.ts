@@ -153,7 +153,7 @@ export async function recordMatch(input: RecordMatchInput) {
 }
 export async function getMatchHistoryByPlayer(
   playerId: string,
-  limit = 20,
+  limit = 50,
 ): Promise<MatchHistoryEntry[]> {
   const matchRows = await db
     .select()

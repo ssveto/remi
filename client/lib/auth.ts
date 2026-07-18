@@ -3,10 +3,6 @@ import type { MatchHistoryEntry, LeaderboardEntry } from "../../shared/types/pla
 const serverUrl = (): string =>
   import.meta.env.VITE_SERVER_URL || window.location.origin;
 
-export function signInWithInstagram(): void {
-  window.location.href = `${serverUrl()}/api/auth/instagram`;
-}
-
 export function signInWithGoogle(): void {
   window.location.href = `${serverUrl()}/api/auth/google`;
 }
