@@ -93,7 +93,7 @@ export class ChatWheel {
     this.container.add(this.trigger);
 
     this.chatIcon = scene.add
-      .text(0, 0, "💬", { fontSize: "34px" })
+      .text(0, 0, "💬", { fontSize: "34px", padding: { top: 6, bottom: 2, left: 2, right: 2 } })
       .setOrigin(0.5)
       .setAlpha(0.7);
     this.container.add(this.chatIcon);
