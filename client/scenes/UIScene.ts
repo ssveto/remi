@@ -270,7 +270,9 @@ export class UIScene extends Phaser.Scene {
     `;
 
     // Render the instruction container overlay precisely centered on screen
-    const domInstructions = this.add.dom(width / 2, height / 2).createFromHTML(htmlContent); //[cite: 1, 2]
+    const domInstructions = this.add.dom(0, 0)
+        .createFromHTML(htmlContent)
+        .setOrigin(0, 0);
 
     // Wire up the close button listener to remove the DOM element on exit
     domInstructions.addListener('click'); //[cite: 1]
