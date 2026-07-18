@@ -3,6 +3,7 @@ import Phaser from "phaser";
 import { NetworkManager } from "./network-manager";
 import { DEPTHS } from "../scenes/common";
 import { FONT_FAMILIES } from "./fonts";
+import { argv0 } from "process";
 
 const WHEEL_OPTIONS = [
   "Kornjaca",
@@ -16,7 +17,7 @@ const WHEEL_OPTIONS = [
 
 const RADIUS = 180;
 const PILL_RADIUS = 18;
-const TRIGGER_RADIUS = 40;
+const TRIGGER_RADIUS = 50;
 const PILL_W = 150;
 const PILL_H = 46;
 
