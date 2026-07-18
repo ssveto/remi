@@ -477,9 +477,12 @@ export class SettingsScene extends Phaser.Scene {
         ">
           <style>
             .match-card { background: #162230; border-radius: 8px; padding: 12px; margin-bottom: 12px; border-left: 4px solid #9C27B0; }
-            .match-header { font-weight: bold; font-size: 16px; border-bottom: 1px solid #243447; padding-bottom: 6px; margin-bottom: 8px; color: #cccccc; }
-            .participant-row { display: flex; justify-content: space-between; padding: 4px 0; font-size: 15px; }
+            .match-header { font-weight: bold; font-size: 16px; border-bottom: 1px solid #243447; padding-bottom: 6px; margin-bottom: 8px; color: #b3e5fc; }
+            .participant-row { display: flex; justify-content: space-between; padding: 4px 0; font-size: 15px; color: #ffffff }
             .delta-plus { color: #4CAF50; font-weight: bold; }
+            .match-score {
+              color: #e0e0e0;
+            }
             .delta-minus { color: #f44336; }
           </style>
           ${matches.map(m => {
@@ -495,7 +498,7 @@ export class SettingsScene extends Phaser.Scene {
                   return `
                     <div class="participant-row">
                       <span>${p.position}. ${p.displayName}</span>
-                      <span>Score: ${p.finalScore} ${deltaText}</span>
+                      <span class="match-score">Score: ${p.finalScore} ${deltaText}</span>
                     </div>
                   `;
                 }).join('')}
@@ -589,7 +592,7 @@ export class SettingsScene extends Phaser.Scene {
           <style>
             .rank-table { width: 100%; border-collapse: collapse; text-align: left; font-size: 16px; }
             .rank-table th { padding: 12px 10px; border-bottom: 2px solid #3a4f66; color: #FFD700; position: sticky; top: 0; background: #111a24; z-index: 2; }
-            .rank-table td { padding: 10px; border-bottom: 1px solid #243447; }
+            .rank-table td { padding: 10px; border-bottom: 1px solid #243447; color: #ffffff }
             .rank-table tr:nth-child(even) { background: #162230; }
             .top-three { color: #FFD700; font-weight: bold; }
           </style>
