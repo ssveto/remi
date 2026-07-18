@@ -136,7 +136,7 @@ export class MenuScene extends Phaser.Scene {
       m.safeZone.centerX + m.safeZone.width * 0.1,
       m.safeZone.centerY * 0.7,
       "⚙️ Nalog",
-      "#757575",
+      "#9C27B0",
       m.button.width * 0.45,
       m.button.height,
     );
