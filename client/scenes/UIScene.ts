@@ -7,6 +7,7 @@ export class UIScene extends Phaser.Scene {
   private cornerArrow!: Phaser.GameObjects.Container;
   private fullscreenHint!: Phaser.GameObjects.Container;
   private orientationOverlay!: Phaser.GameObjects.Container;
+  private orientationPhoneIcon!: Phaser.GameObjects.Container;
   private layoutManager!: LayoutManager;
   private boundResize!: () => void;
   private boundOrientationChange!: () => void;
@@ -120,13 +121,15 @@ export class UIScene extends Phaser.Scene {
 
     // Update orientation overlay
     if (this.orientationOverlay) {
-      const bg = this.orientationOverlay.getAt(
-        0,
-      ) as Phaser.GameObjects.Rectangle;
-      const text = this.orientationOverlay.getAt(1) as Phaser.GameObjects.Text;
+      const bg = this.orientationOverlay.getAt(0) as Phaser.GameObjects.Rectangle;
+      const text = this.orientationOverlay.getAt(2) as Phaser.GameObjects.Text;
       if (bg && text) {
         bg.setSize(gameSize.width, gameSize.height);
-        text.setPosition(gameSize.width / 2, gameSize.height / 2);
+        this.orientationPhoneIcon?.setPosition(
+          gameSize.width / 2,
+          gameSize.height / 2 - 90,
+        );
+        text.setPosition(gameSize.width / 2, gameSize.height / 2 + 90);
       }
     }
 
@@ -337,8 +340,12 @@ export class UIScene extends Phaser.Scene {
     const bg = this.add
       .rectangle(0, 0, width, height, 0x000000, 0.9)
       .setOrigin(0);
+
+    this.orientationPhoneIcon = this.createRotatingPhoneIcon();
+    this.orientationPhoneIcon.setPosition(width / 2, height / 2 - 90);
+
     const text = this.add
-      .text(width / 2, height / 2, "OKRENI UREDJAJ!", {
+      .text(width / 2, height / 2 + 90, "OKRENI UREDJAJ!", {
         fontSize: "32px",
         fontFamily: FONT_FAMILIES.heading,
         color: "#ffffff",
@@ -346,13 +353,86 @@ export class UIScene extends Phaser.Scene {
       })
       .setOrigin(0.5);
 
-    this.orientationOverlay = this.add.container(0, 0, [bg, text]);
+    this.orientationOverlay = this.add.container(0, 0, [
+      bg,
+      this.orientationPhoneIcon,
+      text,
+    ]);
     this.orientationOverlay.setInteractive(
       new Phaser.Geom.Rectangle(0, 0, width, height),
       Phaser.Geom.Rectangle.Contains,
     );
     this.orientationOverlay.setDepth(999);
     this.orientationOverlay.setVisible(false);
+  }
+
+  private createRotatingPhoneIcon(): Phaser.GameObjects.Container {
+    const phoneW = 60;
+    const phoneH = 110;
+    const radius = 12;
+
+    // The phone body — this is the piece that actually rotates
+    const phone = this.add.graphics();
+    phone.fillStyle(0x0f1b26, 1);
+    phone.fillRoundedRect(-phoneW / 2, -phoneH / 2, phoneW, phoneH, radius);
+    phone.lineStyle(4, 0xffd93d, 1);
+    phone.strokeRoundedRect(-phoneW / 2, -phoneH / 2, phoneW, phoneH, radius);
+
+    // Screen
+    phone.fillStyle(0x1c2f3f, 1);
+    phone.fillRoundedRect(
+      -phoneW / 2 + 8,
+      -phoneH / 2 + 14,
+      phoneW - 16,
+      phoneH - 28,
+      6,
+    );
+
+    // Home indicator bar (also doubles as an "up" cue so the rotation reads clearly)
+    phone.fillStyle(0xffd93d, 1);
+    phone.fillRoundedRect(-10, phoneH / 2 - 8, 20, 4, 2);
+
+    // Curved arrow behind it — hints at *which way* to rotate, stays static
+    const arrow = this.add.graphics();
+    const arcRadius = 78;
+    arrow.lineStyle(4, 0xffffff, 0.8);
+    arrow.beginPath();
+    arrow.arc(
+      0,
+      0,
+      arcRadius,
+      Phaser.Math.DegToRad(-150),
+      Phaser.Math.DegToRad(30),
+      false,
+    );
+    arrow.strokePath();
+
+    const headAngle = Phaser.Math.DegToRad(30);
+    const headX = Math.cos(headAngle) * arcRadius;
+    const headY = Math.sin(headAngle) * arcRadius;
+    arrow.fillStyle(0xffffff, 0.8);
+    arrow.fillTriangle(
+      headX - 11, headY - 3,
+      headX + 3, headY - 13,
+      headX + 7, headY + 6,
+    );
+
+    const container = this.add.container(0, 0, [arrow, phone]);
+
+    // Rotate the phone from portrait -> landscape and back, with a brief
+    // hold in each state so it reads as "this is the before/after", not just spin
+    this.tweens.add({
+      targets: phone,
+      rotation: { from: 0, to: -Math.PI / 2 },
+      duration: 650,
+      ease: "Cubic.easeInOut",
+      yoyo: true,
+      hold: 550,
+      repeatDelay: 350,
+      repeat: -1,
+    });
+
+    return container;
   }
 
   private checkOrientation(gameSize: Phaser.Structs.Size): void {
