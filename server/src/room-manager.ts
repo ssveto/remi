@@ -4,6 +4,7 @@ import { Room, Player } from "./models/Room";
 import logger from "./utils/logger";
 import { ENV } from "./config/env";
 import { sanitizeForLog } from "./utils/sanitize";
+import { randomBytes } from "crypto";
 
 
 /**
@@ -342,7 +343,7 @@ export class RoomManager {
       return { success: false, error: "Room is full" };
     }
 
-    const botId = `bot_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`;
+    const botId = `bot_${Date.now()}_${randomBytes(4).toString("hex")}`;
     const name =
       botName || `Bot ${room.players.filter((p) => p.isBot).length + 1}`;
 

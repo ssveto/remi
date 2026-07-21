@@ -6,6 +6,7 @@ import cors from "cors";
 import { GameServer } from "./game-server";
 import path from "node:path";
 import helmet from "helmet";
+import proxyaddr from "proxy-addr";
 import rateLimit from "express-rate-limit";
 import { RateLimiterMemory } from "rate-limiter-memory";
 import { Request, Response, NextFunction } from "express";
@@ -32,6 +33,7 @@ import { requireAuth } from "./middleware/auth";
 import cookie from "cookie";
 import { verify, sign } from "./auth/jwt";
 import { createError, ErrorCode } from "../../shared/index";
+import { sanitizeChatMessage, sanitizePlayerName } from "./utils/sanitize";
 
 export function createGameApp() {
   const app = express();
@@ -67,6 +69,19 @@ export function createGameApp() {
   app.use(express.json({ limit: "100kb" }) as RequestHandler);
   app.use(passport.initialize() as RequestHandler);
   app.use(cookieParser());
+
+  // Custom header CSRF protection for state-changing routes
+  app.use("/api", (req: Request, res: Response, next: NextFunction) => {
+    if (["POST", "PUT", "PATCH", "DELETE"].includes(req.method)) {
+      const customHeader = req.headers["x-requested-with"];
+      if (!customHeader) {
+        res.status(403).json({ error: "CSRF validation failed: Missing custom header" });
+        return;
+      }
+    }
+    next();
+  });
+
   app.use("/api", authRoutes);
 
   const requestLogger = (req: Request, res: Response, next: NextFunction) => {
@@ -94,17 +109,20 @@ export function createGameApp() {
   });
 
   // Socket.io rate limiting + auth
-  const ioLimiter = new RateLimiterMemory({ points: 100, duration: 60 });
-  io.use((socket, next) => {
-    if (io.engine.clientsCount >= 500) {
-      return next(new Error("Server is full — try again later"));
-    }
-    const forwarded = socket.handshake.headers["x-forwarded-for"];
-    let clientIp = socket.handshake.address;
-    if (ENV.TRUST_PROXY && typeof forwarded === "string") {
-      const ips = forwarded.split(",").map((ip) => ip.trim()).filter(Boolean);
-      clientIp = ips.length > 0 ? ips[ips.length - 1] : socket.handshake.address;
-    }
+    const ioLimiter = new RateLimiterMemory({ points: 100, duration: 60 });
+
+    // Get Express's trust proxy configuration function
+    const trustProxyFn = app.get("trust proxy fn");
+
+    io.use((socket, next) => {
+      if (io.engine.clientsCount >= 500) {
+        return next(new Error("Server is full — try again later"));
+      }
+
+      // Safely parse IP from socket request using Express trust rules
+      const clientIp = ENV.TRUST_PROXY
+        ? proxyaddr(socket.request, trustProxyFn)
+        : socket.handshake.address;
     ioLimiter
       .consume(clientIp)
       .then(() => {
@@ -174,37 +192,27 @@ export function createGameApp() {
 
   app.patch("/api/players/me/display-name", requireAuth, async (req, res) => {
     const { displayName } = req.body as { displayName?: string };
-    const trimmed = displayName?.trim();
-    if (!trimmed || trimmed.length < 2 || trimmed.length > 30) {
+    // ✅ 1. Centralized sanitization (Unicode NFC, whitespace collapsing, emoji/control char stripping)
+    const sanitized = sanitizePlayerName(displayName ?? "");
+
+    // ✅ 2. Enforce length constraints on the post-sanitized string
+    if (!sanitized || sanitized.length < 2 || sanitized.length > 30) {
       res
         .status(400)
         .json(
           createError(
             ErrorCode.INVALID_PLAYER_NAME,
-            "Name must be 2-30 characters",
-          ),
-        );
-      return;
-    }
-    const NAME_SANITY_REGEX =
-      /[\p{Cc}\p{Cf}\p{Co}\p{Cs}\p{Extended_Pictographic}]/u;
-    if (NAME_SANITY_REGEX.test(trimmed)) {
-      res
-        .status(400)
-        .json(
-          createError(
-            ErrorCode.INVALID_PLAYER_NAME,
-            "Names can't include emoji or special symbols",
+            "Name must be 2-30 valid characters",
           ),
         );
       return;
     }
     try {
-      await updateDisplayName(req.user!.playerId, trimmed);
+      await updateDisplayName(req.user!.playerId, sanitized);
       const token = sign({
         playerId: req.user!.playerId,
         accountId: req.user!.accountId,
-        displayName: trimmed,
+        displayName: sanitized,
       });
       res.cookie("jwt", token, {
         httpOnly: true,
@@ -215,7 +223,7 @@ export function createGameApp() {
       res.json({
         playerId: req.user!.playerId,
         accountId: req.user!.accountId,
-        displayName: trimmed,
+        displayName: sanitized,
       });
     } catch (err) {
       logger.error({ err }, "display-name update failed");
@@ -235,6 +243,7 @@ export function createGameApp() {
 
   app.put("/api/players/me/chat-wheel", requireAuth, async (req, res) => {
     const { messages } = req.body as { messages?: unknown };
+
     if (
       !Array.isArray(messages) ||
       messages.length !== 7 ||
@@ -250,9 +259,13 @@ export function createGameApp() {
         );
       return;
     }
+
+    // ✅ Sanitize each chat wheel message before storing
+    const sanitized = (messages as string[]).map((m) => sanitizeChatMessage(m.trim()));
+
     try {
-      await setChatWheel(req.user!.playerId, messages as string[]);
-      res.json({ messages });
+      await setChatWheel(req.user!.playerId, sanitized);
+      res.json({ messages: sanitized });
     } catch (err) {
       logger.error({ err }, "chat-wheel save failed");
       res.status(500).json(createError(ErrorCode.INTERNAL_SERVER_ERROR));

@@ -166,6 +166,7 @@ export class GameServer {
    * Set up all Socket.io event handlers
    */
   private setupSocketHandlers(): void {
+
     this.io.on("connection", (socket: Socket) => {
       // 🔌 Monkeypatch socket.emit to automatically log private outgoing events
       const originalEmit = socket.emit;
@@ -335,19 +336,11 @@ export class GameServer {
               Date.now() - session.issuedAt <= GameServer.SESSION_TTL_MS;
 
             if (!sessionValid) {
-              const room = this.roomManager.getRoom(roomId);
-              const playerInRoom = room?.getPlayer(playerId);
-              if (!playerInRoom || playerInRoom.leftVoluntarily) {
-                socket.emit(
-                  SocketEvent.ERROR,
-                  createError(ErrorCode.UNAUTHORIZED, "Invalid session"),
-                );
-                return;
-              }
-              logger.warn(
-                { roomId, playerId },
-                "Session invalid but player found in room — issuing new session",
+              socket.emit(
+                SocketEvent.ERROR,
+                createError(ErrorCode.UNAUTHORIZED, "Invalid or expired session"),
               );
+              return; // Do NOT fall through to rejoin
             }
 
             const sanitizedName = sanitizePlayerName(playerName);

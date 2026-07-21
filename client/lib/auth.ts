@@ -31,7 +31,13 @@ export async function fetchMyMatches(): Promise<MatchHistoryEntry[]> {
 }
 
 export async function signOut(): Promise<void> {
-  await fetch(`${serverUrl()}/api/auth/logout`, { credentials: "include" });
+  await fetch(`${serverUrl()}/api/auth/logout`, {
+    method: "POST",
+    credentials: "include",
+    headers: {
+      "X-Requested-With": "XMLHttpRequest", // ✅ CSRF protection header
+    },
+  });
 }
 
 export async function updateDisplayName(name: string): Promise<{
@@ -40,7 +46,10 @@ export async function updateDisplayName(name: string): Promise<{
   const res = await fetch(`${serverUrl()}/api/players/me/display-name`, {
     method: "PATCH",
     credentials: "include",
-    headers: { "Content-Type": "application/json" },
+    headers: {
+      "Content-Type": "application/json",
+      "X-Requested-With": "XMLHttpRequest", // ✅ CSRF protection header
+    },
     body: JSON.stringify({ displayName: name }),
   });
   if (!res.ok) return null;
@@ -62,7 +71,10 @@ export async function saveChatWheel(messages: string[]): Promise<string[]> {
   const res = await fetch(`${serverUrl()}/api/players/me/chat-wheel`, {
     method: "PUT",
     credentials: "include",
-    headers: { "Content-Type": "application/json" },
+    headers: {
+      "Content-Type": "application/json",
+      "X-Requested-With": "XMLHttpRequest", // ✅ CSRF protection header
+    },
     body: JSON.stringify({ messages }),
   });
   if (!res.ok) return [];

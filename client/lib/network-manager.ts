@@ -34,13 +34,13 @@ const debug = (import.meta as any).env?.DEV
 
 export class NetworkManager extends EventEmitter {
   private socket: Socket | null = null;
-  private roomId: string | null = localStorage.getItem("currentRoomId");
-  private playerId: string | null = localStorage.getItem("playerId");
+  private roomId: string | null = sessionStorage.getItem("currentRoomId");
+    private playerId: string | null = sessionStorage.getItem("playerId");
+    private sessionToken: string | null = sessionStorage.getItem("sessionToken");
   private playerName: string | null = localStorage.getItem("playerName");
   private isConnected: boolean = false;
   private reconnectAttempts: number = 0;
   private lastGameState: GameStateUpdate | null = null;
-  private sessionToken: string | null = localStorage.getItem("sessionToken");
   private lastMyHand: CardData[] = [];
   private lastDrewFinishingCard: boolean = false;
 
@@ -168,10 +168,10 @@ export class NetworkManager extends EventEmitter {
       debug("🎮 Room created:", data);
       this.roomId = data.roomId;
       this.playerId = data.playerId;
-      localStorage.setItem("currentRoomId", data.roomId);
-      localStorage.setItem("playerId", data.playerId);
+      sessionStorage.setItem("currentRoomId", data.roomId);
+      sessionStorage.setItem("playerId", data.playerId);
       if (this.playerName) localStorage.setItem("playerName", this.playerName);
-      localStorage.setItem("sessionToken", data.sessionToken || "");
+      sessionStorage.setItem("sessionToken", data.sessionToken || "");
       this.sessionToken = data.sessionToken || "";
       this.emit(SocketEvent.ROOM_CREATED, data);
     });
@@ -186,9 +186,9 @@ export class NetworkManager extends EventEmitter {
       });
       this.roomId = data.roomId;
       this.playerId = data.playerId;
-      localStorage.setItem("sessionToken", data.sessionToken || "");
-      localStorage.setItem("currentRoomId", data.roomId);
-      localStorage.setItem("playerId", data.playerId);
+      sessionStorage.setItem("sessionToken", data.sessionToken || "");
+      sessionStorage.setItem("currentRoomId", data.roomId);
+      sessionStorage.setItem("playerId", data.playerId);
       if (this.playerName) localStorage.setItem("playerName", this.playerName);
       this.sessionToken = data.sessionToken || "";
       this.emit(SocketEvent.ROOM_JOINED, data);
@@ -339,10 +339,10 @@ export class NetworkManager extends EventEmitter {
     this.socket.emit(SocketEvent.JOIN_ROOM, request);
   }
   rejoinRoom(): void {
-    const savedRoomId = localStorage.getItem("currentRoomId");
-    const savedPlayerId = localStorage.getItem("playerId");
+    const savedRoomId = sessionStorage.getItem("currentRoomId");
+    const savedPlayerId = sessionStorage.getItem("playerId");
     const savedPlayerName = localStorage.getItem("playerName");
-    const savedSessionToken = localStorage.getItem("sessionToken");
+    const savedSessionToken = sessionStorage.getItem("sessionToken");
 
     debug("🔄 [REJOIN] attempt", {
       savedRoomId,
@@ -373,9 +373,9 @@ export class NetworkManager extends EventEmitter {
   async leaveRoom(): Promise<void> {
     if (!this.roomId) {
       console.warn("leaveRoom called but no roomId set");
-      localStorage.removeItem("currentRoomId");
-      localStorage.removeItem("playerId");
-      localStorage.removeItem("sessionToken");
+      sessionStorage.removeItem("currentRoomId");
+      sessionStorage.removeItem("playerId");
+      sessionStorage.removeItem("sessionToken");
       return;
     }
     if (!this.socket) return;
@@ -397,9 +397,9 @@ export class NetworkManager extends EventEmitter {
       setTimeout(finish, 2000);
     });
 
-    localStorage.removeItem("currentRoomId");
-    localStorage.removeItem("playerId");
-    localStorage.removeItem("sessionToken");
+    sessionStorage.removeItem("currentRoomId");
+    sessionStorage.removeItem("playerId");
+    sessionStorage.removeItem("sessionToken");
 
     // Clear state
     this.lastGameState = null;
@@ -647,10 +647,9 @@ export class NetworkManager extends EventEmitter {
       this.socket = null;
     }
 
-    localStorage.removeItem("currentRoomId");
-    localStorage.removeItem("playerId");
-    localStorage.removeItem("sessionToken");
-    localStorage.removeItem("playerName");
+    sessionStorage.removeItem("currentRoomId");
+    sessionStorage.removeItem("playerId");
+    sessionStorage.removeItem("sessionToken");
 
     this.roomId = null;
     this.playerId = null;

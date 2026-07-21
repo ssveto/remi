@@ -1,5 +1,5 @@
 // server/src/models/Room.ts
-// import { v4 as uuidv4 } from 'uuid';
+import { randomInt } from "crypto";
 
 import { ENV } from "../config/env";
 
@@ -300,7 +300,7 @@ export class Room {
     let result = "";
 
     for (let i = 0; i < 6; i++) {
-      result += chars.charAt(Math.floor(Math.random() * chars.length));
+      result += chars.charAt(randomInt(0, chars.length));
     }
 
     return result;
