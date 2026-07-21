@@ -42,6 +42,8 @@ export interface IRemiGame {
   /** Overrides internal state to force the phase to 'MELD' (recovery) */
   forceMeldPhase?(playerIndex: number): void;
 
+  peekDeckCard?(): Card | null;
+
   validateMelds(
     playerIndex: number,
     selectedCards: Card[],

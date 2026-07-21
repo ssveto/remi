@@ -144,6 +144,13 @@ export class RemiGameStateAdapter {
     return (this.gameState as any).finishingCardDrawn ?? false;
   }
 
+  peekDeckCard(): Card | null {
+    const pile = (this.gameState as any).drawPile;
+    if (!pile || pile.length === 0) return null;
+    const top = pile[pile.length - 1];
+    return new Card(top.suit, top.value, top.isFaceUp, top.id);
+  }
+
   getState(): any {
     const handSizes = this.playerOrder.map(
       (playerId, idx) => this.getPlayerHand(idx).length,

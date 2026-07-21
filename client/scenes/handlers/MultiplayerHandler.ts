@@ -125,6 +125,7 @@ export class MultiplayerHandler {
   private lastProcessedVersion: number = 0;
   private isActionPending: boolean = false;
   private pendingActionVersion: number | null = null;
+  private jokerBonusPending: boolean = false;
 
   // Undo/guard tracking
   private drewFromDiscardId: string | null = null;
@@ -331,7 +332,7 @@ export class MultiplayerHandler {
   }
 
   handleDiscard(card: Card, cardGO: CardGameObject): boolean {
-    if (this.isActionPending) {
+    if (this.isActionPending && !this.jokerBonusPending) {
       this.snapBackCard(cardGO);
       this.gameScene.showMessage("Please wait...");
       return false;
@@ -345,7 +346,7 @@ export class MultiplayerHandler {
     const cardId = (card as any).serverId;
     const { width, height } = this.gameScene.scale;
 
-    if (this.isDiscardInProgress) {
+    if (this.isDiscardInProgress && !this.jokerBonusPending) {
       this.snapBackCard(cardGO);
       return false;
     }
@@ -357,9 +358,13 @@ export class MultiplayerHandler {
       return false;
     }
 
-    this.isActionPending = true;
-    this.pendingActionVersion = (this.currentServerState?.version ?? 0) + 1;
-    this.startActionTimeout();
+    if (this.jokerBonusPending) {
+        this.jokerBonusPending = false;
+    } else {
+        this.isActionPending = true;
+        this.pendingActionVersion = (this.currentServerState?.version ?? 0) + 1;
+        this.startActionTimeout();
+    }
 
     // Guard: Wait for server state to be ready (especially after round transitions)
     if (!this.currentServerState) {
@@ -455,6 +460,8 @@ export class MultiplayerHandler {
       ease: "Power2",
       onComplete: () => {
         this.isDiscardInProgress = false;
+        this.isActionPending = false;
+        this.clearActionTimeout();
         this.networkManager.discardCard(cardId);
         this.gameScene.handManager.destroyCardSafely(cardGO);
 
@@ -981,7 +988,7 @@ export class MultiplayerHandler {
       this.updateMelds(state);
       this.handleJokerReplacementFromServer(state, previousState);
     }
-
+    this.jokerBonusPending = state.jokerDiscardPending ?? false;
     this.checkForNewlyOpenedPlayers(state, previousState);
 
     if (changes.discardChanged) {
@@ -1456,6 +1463,7 @@ export class MultiplayerHandler {
     this.drawnCardUsedInMeld = false;
     this.drawnFinishingCardId = null;
     this.isDiscardInProgress = false;
+    this.jokerBonusPending = false;
   }
 
   private startActionTimeout(): void {

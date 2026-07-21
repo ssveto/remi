@@ -27,7 +27,7 @@ export const GAME_CONFIG = {
   // Scoring
   ACE_VALUE: 10,
   FACE_CARD_VALUE: 10, // J, Q, K
-  JOKER_VALUE: 0, // Jokers have no fixed value
+  JOKER_VALUE: 25,
 
   // Game timing
   TURN_TIMEOUT: 60000, // 60 seconds per turn

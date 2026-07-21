@@ -167,7 +167,7 @@ export class MenuScene extends Phaser.Scene {
       this,
       m.safeZone.centerX - 100,
       m.safeZone.centerY,
-      "G+",
+      "Google",
       "#dd4b39",
       m.button.width / 2,
       m.button.height,

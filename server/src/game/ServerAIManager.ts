@@ -8,6 +8,11 @@ import {
 } from "../../../shared/types/card-data.types";
 import logger from "../utils/logger";
 import { MeldValidator } from "../../../shared/index";
+import { AIWorkerPool } from "./ai-worker-pool";
+import {
+  type OpponentActionEntry,
+  extractFullTurnTaskData,
+} from "./ai-task-data";
 
 // Extend the interface locally or globally to support emergency recovery methods cleanly
 export interface IRecoverableRemiGame extends IRemiGame {
@@ -24,8 +29,9 @@ export interface ServerAIConfig {
 export class ServerAIManager {
   private aiPlayers = new Map<number, AIPlayer>();
   private config: ServerAIConfig;
+  private actionHistory: Map<number, OpponentActionEntry[]> = new Map();
 
-  constructor(config?: Partial<ServerAIConfig>) {
+  constructor(config?: Partial<ServerAIConfig>, private pool?: AIWorkerPool) {
     this.config = {
       difficulty: config?.difficulty ?? AIDifficulty.EXPERT,
       thinkDelay: config?.thinkDelay ?? 0,
@@ -36,14 +42,17 @@ export class ServerAIManager {
   /** Call when starting a game – creates AIs for all bot players */
   initialize(botIndices: number[]): void {
     this.aiPlayers.clear();
+    this.actionHistory.clear();
     for (const idx of botIndices) {
       this.aiPlayers.set(idx, new AIPlayer(this.config));
+      this.actionHistory.set(idx, []);
     }
   }
   // Lazy getter: creates AI on demand for any player index (bot or human)
   private getOrCreateAI(playerIndex: number): AIPlayer {
     if (!this.aiPlayers.has(playerIndex)) {
       this.aiPlayers.set(playerIndex, new AIPlayer(this.config));
+      this.actionHistory.set(playerIndex, []);
     }
     return this.aiPlayers.get(playerIndex)!;
   }
@@ -55,6 +64,7 @@ export class ServerAIManager {
     cardData?: CardData,
     meldsData?: CardData[][],
   ): void {
+    // Existing: update main-thread AI players for opponent modeling
     for (const [idx, ai] of this.aiPlayers) {
       if (idx === actorIndex) continue;
       const card = cardData
@@ -67,338 +77,395 @@ export class ServerAIManager {
         : undefined;
       ai.updateOpponentModel(actorIndex, action, card, melds);
     }
+
+    // NEW: Record action for worker replay (skip self — one player doesn't model itself)
+    const entry: OpponentActionEntry = { actorIndex, action };
+    if (cardData) entry.card = { ...cardData };
+    if (meldsData) entry.melds = meldsData.map(m => m.map(c => ({ ...c })));
+
+    for (const [idx] of this.aiPlayers) {
+      if (idx === actorIndex) continue;
+      const history = this.actionHistory.get(idx);
+      if (history) {
+        history.push(entry);
+      }
+    }
   }
 
   /** Run a single AI turn – returns a Promise that resolves when turn is complete */
-  async runTurn(
-    remi: IRemiGame,
-    playerIndex: number,
-    broadcast: () => void,
-  ): Promise<{ roundOver: boolean; winner?: string }> {
-    logger.debug({ playerIndex }, "AI turn started");
-    const ai = this.getOrCreateAI(playerIndex);
-    if (!ai) throw new Error(`No AI for player ${playerIndex}`);
+    async runTurn(
+      remi: IRemiGame,
+      playerIndex: number,
+      broadcast: () => void,
+    ): Promise<{ roundOver: boolean; winner?: string }> {
+      logger.debug({ playerIndex }, "AI turn started");
+      const ai = this.getOrCreateAI(playerIndex);
+      if (!ai) throw new Error(`No AI for player ${playerIndex}`);
 
-    // --- DRAW PHASE ---
-    const handSizeBeforeDraw = remi.getPlayerHand(playerIndex).length;
+      // --- DRAW PHASE ---
+      const handSizeBeforeDraw = remi.getPlayerHand(playerIndex).length;
 
-    let drawSuccess = false;
-    let drawnCardId: string | null = null;
+      let drawSuccess = false;
+      let drawnCardId: string | null = null;
+      let planResult: any = null;
 
-    if (handSizeBeforeDraw >= 15) {
-      // Recovery: previous turn ended without discarding. Skip draw, go to meld/discard.
-      logger.warn(
-        { playerIndex, handSizeBeforeDraw },
-        "AI recovery: skipping draw, already at 15",
-      );
-      remi.forceMeldPhase?.(playerIndex);
-      broadcast();
-    } else {
-      await this.delay(this.config.thinkDelay);
-      const discardPileBeforeDraw = remi.getDiscardPile();
-      const topDiscardBeforeDraw =
-        discardPileBeforeDraw[discardPileBeforeDraw.length - 1] || null;
-      if (await ai.shouldDrawFromDiscard(remi, playerIndex)) {
-        logger.debug({ playerIndex }, "AI drawing from discard");
-        drawSuccess = remi.drawFromDiscard(playerIndex);
-        if (drawSuccess && topDiscardBeforeDraw) {
-          drawnCardId = topDiscardBeforeDraw.id;
-        }
-        if (drawSuccess && topDiscardBeforeDraw) {
-          this.notifyOpponentAction(playerIndex, "pick_discard", {
-            id: topDiscardBeforeDraw.id,
-            suit: topDiscardBeforeDraw.suit,
-            value: topDiscardBeforeDraw.value,
-            isFaceUp: topDiscardBeforeDraw.isFaceUp,
-          });
-        }
+      if (handSizeBeforeDraw >= 15) {
+        logger.warn(
+          { playerIndex, handSizeBeforeDraw },
+          "AI recovery: skipping draw, already at 15",
+        );
+        remi.forceMeldPhase?.(playerIndex);
+        broadcast();
       } else {
-        logger.debug({ playerIndex }, "AI drawing from deck");
-        drawSuccess = remi.drawCard(playerIndex);
-        if (drawSuccess) {
-          this.notifyOpponentAction(playerIndex, "draw_deck");
-        }
-      }
-      if (!drawSuccess) {
-        remi.forceNextTurn?.();
-        broadcast(); // still broadcast to avoid stuck state
-        return { roundOver: false };
-      }
-      broadcast();
-    }
+        await this.delay(this.config.thinkDelay);
+        const discardPileBeforeDraw = remi.getDiscardPile();
+        const topDiscardBeforeDraw =
+          discardPileBeforeDraw[discardPileBeforeDraw.length - 1] || null;
 
-    // --- MELD PHASE (optional) ---
-    await this.delay(this.config.thinkDelay);
-    let plan;
-    try {
-      plan = await ai.planMeldAndDiscard(remi, playerIndex);
-    } catch (err) {
-      logger.error({ playerIndex, err }, "AI planning failed");
-      plan = { meldsToLay: [], cardToDiscard: null, cardsToAddToMelds: [] };
-    }
+        let drawFromDiscard: boolean;
 
-    const hadOpenedBeforeMelds = remi.hasPlayerOpened(playerIndex);
-
-    // Validate melds before attempting to lay them (to avoid CARD_NOT_IN_HAND)
-    if (plan.meldsToLay && plan.meldsToLay.length > 0) {
-      logger.debug({ playerIndex }, "AI validating melds");
-      const handBefore = remi.getPlayerHand(playerIndex).map((c) => c.id);
-      let allMeldsValid = true;
-      for (const meld of plan.meldsToLay) {
-        const validation = remi.validateMelds(playerIndex, meld);
-        const missing = meld.filter((c) => !handBefore.includes(c.id));
-
-        if (
-          !validation.validMelds ||
-          validation.validMelds.length === 0 ||
-          missing.length
-        ) {
-          logger.warn({ playerIndex }, "AI meld validation failed, skipping");
-          allMeldsValid = false;
-          break;
-        }
-      }
-      if (allMeldsValid) {
-        const success = remi.layDownMelds(playerIndex, plan.meldsToLay);
-        logger.debug({ playerIndex, success }, "AI layDownMelds result");
-
-        if (!success) {
-          logger.error({ playerIndex }, "AI layDownMelds returned false");
+        if (this.pool) {
+          const snapshot = extractFullTurnTaskData(
+            remi, playerIndex,
+            this.config.difficulty, this.config.randomness,
+            this.actionHistory.get(playerIndex),
+          );
+          const result = await this.pool.exec(snapshot);
+          if (!("drawFromDiscard" in result)) throw new Error("Unexpected worker result");
+          drawFromDiscard = result.drawFromDiscard;
+          planResult = result;
         } else {
-          broadcast();
-          await this.delay(300);
-          const meldsData = plan.meldsToLay.map((meld) =>
-            meld.map((c) => ({
-              id: c.id,
-              suit: c.suit,
-              value: c.value,
-              isFaceUp: c.isFaceUp,
-            })),
-          );
-          this.notifyOpponentAction(
-            playerIndex,
-            "lay_melds",
-            undefined,
-            meldsData,
-          );
-          if (!hadOpenedBeforeMelds) {
-            this.notifyOpponentAction(playerIndex, "open");
+          drawFromDiscard = await ai.shouldDrawFromDiscard(remi, playerIndex);
+        }
+
+        if (drawFromDiscard) {
+          logger.debug({ playerIndex }, "AI drawing from discard");
+          drawSuccess = remi.drawFromDiscard(playerIndex);
+          if (drawSuccess && topDiscardBeforeDraw) {
+            drawnCardId = topDiscardBeforeDraw.id;
+          }
+          if (drawSuccess && topDiscardBeforeDraw) {
+            this.notifyOpponentAction(playerIndex, "pick_discard", {
+              id: topDiscardBeforeDraw.id,
+              suit: topDiscardBeforeDraw.suit,
+              value: topDiscardBeforeDraw.value,
+              isFaceUp: topDiscardBeforeDraw.isFaceUp,
+            });
+          }
+        } else {
+          logger.debug({ playerIndex }, "AI drawing from deck");
+          drawSuccess = remi.drawCard(playerIndex);
+          if (drawSuccess) {
+            this.notifyOpponentAction(playerIndex, "draw_deck");
           }
         }
-      } else {
-        logger.warn(
-          { playerIndex },
-          "AI meld validation failed, skipping melds",
-        );
-        plan.meldsToLay = [];
-        plan.cardsToAddToMelds = [];
+        if (!drawSuccess) {
+          remi.forceNextTurn?.();
+          broadcast();
+          return { roundOver: false };
+        }
+        broadcast();
       }
-    }
 
-    if (drawnCardId) {
-      const planMelds = plan.meldsToLay ?? [];
-      const planAdditions = plan.cardsToAddToMelds ?? [];
-      const usedCardIds = new Set<string>([
-        ...planMelds.flatMap((m) => m.map((c) => c.id)),
-        ...planAdditions.map((a) => a.card.id),
-      ]);
+      // --- MELD PHASE (optional) ---
+      await this.delay(this.config.thinkDelay);
+      let plan: {
+        meldsToLay: Card[][];
+        cardToDiscard: Card | null;
+        cardsToAddToMelds: Array<{ card: Card; meldOwner: number; meldIndex: number }>;
+      };
+      try {
+        if (this.pool && planResult) {
+          const freshHand = remi.getPlayerHand(playerIndex);
+          const cardMap = new Map<string, Card>(freshHand.map(c => [c.id, c]));
+          const lookupCard = (cd: CardData): Card =>
+            cardMap.get(cd.id) ?? new Card(cd.suit, cd.value, cd.isFaceUp, cd.id);
 
-      if (!usedCardIds.has(drawnCardId)) {
-        const drawnCard = remi
-          .getPlayerHand(playerIndex)
-          .find((c) => c.id === drawnCardId);
+          plan = {
+            meldsToLay: (planResult.meldsToLay || []).map((meld: CardData[]) =>
+              meld.map((cd) => lookupCard(cd)),
+            ),
+            cardToDiscard: planResult.cardToDiscard
+              ? lookupCard(planResult.cardToDiscard)
+              : null,
+            cardsToAddToMelds: (planResult.cardsToAddToMelds ?? []).map((a: any) => ({
+              card: lookupCard(a.card),
+              meldOwner: a.meldOwner,
+              meldIndex: a.meldIndex,
+            })),
+          };
 
-        if (drawnCard) {
-          const drawnCardData = cardsToCardData([drawnCard])[0];
-          const state = remi.getState();
-          const hasOpened = remi.hasPlayerOpened(playerIndex);
-          // Opening this turn enables lay-offs because layDownMelds runs
-          // before the additions loop sets hasOpened[player] = true
-          const isOpeningThisTurn = planMelds.length > 0;
-          const legallyAllowedToLayOff = hasOpened || isOpeningThisTurn;
+        } else {
+          const aiPlan = await ai.planMeldAndDiscard(remi, playerIndex);
+            plan = {
+              meldsToLay: aiPlan.meldsToLay,
+              cardToDiscard: aiPlan.cardToDiscard ?? null,
+              cardsToAddToMelds: aiPlan.cardsToAddToMelds ?? [],
+            };
+        }
+      } catch (err) {
+        logger.error({ playerIndex, err }, "AI planning failed");
+        plan = { meldsToLay: [], cardToDiscard: null, cardsToAddToMelds: [] };
+      }
 
-          let injected = false;
+      // --- Everything below this line is UNCHANGED from the original ---
 
-          if (legallyAllowedToLayOff) {
-            for (
-              let owner = 0;
-              owner < state.numPlayers && !injected;
-              owner++
-            ) {
-              const ownerMelds = remi.getPlayerMelds(owner);
-              for (let mIdx = 0; mIdx < ownerMelds.length; mIdx++) {
-                const meldData = cardsToCardData(ownerMelds[mIdx]);
-                if (MeldValidator.canAddToMeld(drawnCardData, meldData)) {
-                  plan.cardsToAddToMelds = [
-                    ...(plan.cardsToAddToMelds ?? []),
-                    { card: drawnCard, meldOwner: owner, meldIndex: mIdx },
-                  ];
-                  logger.warn(
-                    {
-                      playerIndex,
-                      drawnCardId,
-                      meldOwner: owner,
-                      meldIndex: mIdx,
-                    },
-                    "AI plan missing discard-drawn card; injected into table meld",
-                  );
-                  injected = true;
-                  break;
+      const hadOpenedBeforeMelds = remi.hasPlayerOpened(playerIndex);
+
+      // Validate melds before attempting to lay them (to avoid CARD_NOT_IN_HAND)
+      if (plan.meldsToLay && plan.meldsToLay.length > 0) {
+        logger.debug({ playerIndex }, "AI validating melds");
+        const handBefore = remi.getPlayerHand(playerIndex).map((c) => c.id);
+        let allMeldsValid = true;
+        for (const meld of plan.meldsToLay) {
+          const validation = remi.validateMelds(playerIndex, meld);
+          const missing = meld.filter((c) => !handBefore.includes(c.id));
+
+          if (
+            !validation.validMelds ||
+            validation.validMelds.length === 0 ||
+            missing.length
+          ) {
+            logger.warn({ playerIndex }, "AI meld validation failed, skipping");
+            allMeldsValid = false;
+            break;
+          }
+        }
+        if (allMeldsValid) {
+          const success = remi.layDownMelds(playerIndex, plan.meldsToLay);
+          logger.debug({ playerIndex, success }, "AI layDownMelds result");
+
+          if (!success) {
+            logger.error({ playerIndex }, "AI layDownMelds returned false");
+          } else {
+            broadcast();
+            await this.delay(300);
+            const meldsData = plan.meldsToLay.map((meld) =>
+              meld.map((c) => ({
+                id: c.id,
+                suit: c.suit,
+                value: c.value,
+                isFaceUp: c.isFaceUp,
+              })),
+            );
+            this.notifyOpponentAction(
+              playerIndex,
+              "lay_melds",
+              undefined,
+              meldsData,
+            );
+            if (!hadOpenedBeforeMelds) {
+              this.notifyOpponentAction(playerIndex, "open");
+            }
+          }
+        } else {
+          logger.warn(
+            { playerIndex },
+            "AI meld validation failed, skipping melds",
+          );
+          plan.meldsToLay = [];
+          plan.cardsToAddToMelds = [];
+        }
+      }
+
+      if (drawnCardId) {
+        const planMelds = plan.meldsToLay ?? [];
+        const planAdditions = plan.cardsToAddToMelds ?? [];
+        const usedCardIds = new Set<string>([
+          ...planMelds.flatMap((m) => m.map((c) => c.id)),
+          ...planAdditions.map((a) => a.card.id),
+        ]);
+
+        if (!usedCardIds.has(drawnCardId)) {
+          const drawnCard = remi
+            .getPlayerHand(playerIndex)
+            .find((c) => c.id === drawnCardId);
+
+          if (drawnCard) {
+            const drawnCardData = cardsToCardData([drawnCard])[0];
+            const state = remi.getState();
+            const hasOpened = remi.hasPlayerOpened(playerIndex);
+            const isOpeningThisTurn = planMelds.length > 0;
+            const legallyAllowedToLayOff = hasOpened || isOpeningThisTurn;
+
+            let injected = false;
+
+            if (legallyAllowedToLayOff) {
+              for (
+                let owner = 0;
+                owner < state.numPlayers && !injected;
+                owner++
+              ) {
+                const ownerMelds = remi.getPlayerMelds(owner);
+                for (let mIdx = 0; mIdx < ownerMelds.length; mIdx++) {
+                  const meldData = cardsToCardData(ownerMelds[mIdx]);
+                  if (MeldValidator.canAddToMeld(drawnCardData, meldData)) {
+                    plan.cardsToAddToMelds = [
+                      ...(plan.cardsToAddToMelds ?? []),
+                      { card: drawnCard, meldOwner: owner, meldIndex: mIdx },
+                    ];
+                    logger.warn(
+                      {
+                        playerIndex,
+                        drawnCardId,
+                        meldOwner: owner,
+                        meldIndex: mIdx,
+                      },
+                      "AI plan missing discard-drawn card; injected into table meld",
+                    );
+                    injected = true;
+                    break;
+                  }
                 }
               }
-            }
-            if (!injected) {
+              if (!injected) {
+                logger.error(
+                  { playerIndex, drawnCardId },
+                  "AI drew from discard but no table meld accepts the card; turn will be skipped",
+                );
+              }
+            } else {
               logger.error(
                 { playerIndex, drawnCardId },
-                "AI drew from discard but no table meld accepts the card; turn will be skipped",
+                "AI drew from discard but cannot lay off (not opened and not opening this turn)",
               );
             }
-          } else {
-            logger.error(
-              { playerIndex, drawnCardId },
-              "AI drew from discard but cannot lay off (not opened and not opening this turn)",
-            );
           }
         }
       }
-    }
 
-    const count = (plan.cardsToAddToMelds ?? []).length;
-    const details = JSON.stringify(
-      (plan.cardsToAddToMelds ?? []).map((a) => ({
-        card: `${a.card.suit}-${a.card.value}`,
-        owner: a.meldOwner,
-        meldIndex: a.meldIndex,
-      })),
-    );
-    logger.debug({ playerIndex, count, details });
-
-    for (const addition of plan.cardsToAddToMelds || []) {
-      // The AI plans all additions against a snapshot taken at plan time.
-      // Each successful addition mutates the live meld, so later entries in
-      // the batch may no longer be valid (e.g. a SET that is now full, or a
-      // RUN whose Ace interpretation was pinned by the previous addition).
-      // Re-validate against the CURRENT meld state before calling the engine.
-      const currentMeld = remi.getPlayerMelds(addition.meldOwner)[
-        addition.meldIndex
-      ];
-      if (!currentMeld) {
-        logger.warn(
-          {
-            playerIndex,
-            cardId: addition.card.id,
-            meldOwner: addition.meldOwner,
-            meldIndex: addition.meldIndex,
-          },
-          "AI addition target meld no longer exists; skipping",
-        );
-        continue;
-      }
-      const cardData = cardsToCardData([addition.card])[0];
-      const meldData = cardsToCardData(currentMeld);
-      if (!MeldValidator.canAddToMeld(cardData, meldData)) {
-        logger.warn(
-          {
-            playerIndex,
-            cardId: addition.card.id,
-            meldOwner: addition.meldOwner,
-            meldIndex: addition.meldIndex,
-          },
-          "AI addition no longer valid after previous addition; skipping",
-        );
-        continue;
-      }
-      const ok = remi.addCardToMeld(
-        playerIndex,
-        addition.card,
-        addition.meldOwner,
-        addition.meldIndex,
+      const count = (plan.cardsToAddToMelds ?? []).length;
+      const details = JSON.stringify(
+        (plan.cardsToAddToMelds ?? []).map((a) => ({
+          card: `${a.card.suit}-${a.card.value}`,
+          owner: a.meldOwner,
+          meldIndex: a.meldIndex,
+        })),
       );
-      if (ok) {
-        broadcast();
-        await this.delay(200);
-      } else {
-        logger.warn({
+      logger.debug({ playerIndex, count, details });
+
+      for (const addition of plan.cardsToAddToMelds || []) {
+        const currentMeld = remi.getPlayerMelds(addition.meldOwner)[
+          addition.meldIndex
+        ];
+        if (!currentMeld) {
+          logger.warn(
+            {
+              playerIndex,
+              cardId: addition.card.id,
+              meldOwner: addition.meldOwner,
+              meldIndex: addition.meldIndex,
+            },
+            "AI addition target meld no longer exists; skipping",
+          );
+          continue;
+        }
+        const cardData = cardsToCardData([addition.card])[0];
+        const meldData = cardsToCardData(currentMeld);
+        if (!MeldValidator.canAddToMeld(cardData, meldData)) {
+          logger.warn(
+            {
+              playerIndex,
+              cardId: addition.card.id,
+              meldOwner: addition.meldOwner,
+              meldIndex: addition.meldIndex,
+            },
+            "AI addition no longer valid after previous addition; skipping",
+          );
+          continue;
+        }
+        const ok = remi.addCardToMeld(
           playerIndex,
-          cardId: addition.card.id,
-          meldOwner: addition.meldOwner,
-          meldIndex: addition.meldIndex,
-        });
+          addition.card,
+          addition.meldOwner,
+          addition.meldIndex,
+        );
+        if (ok) {
+          broadcast();
+          await this.delay(200);
+        } else {
+          logger.warn({
+            playerIndex,
+            cardId: addition.card.id,
+            meldOwner: addition.meldOwner,
+            meldIndex: addition.meldIndex,
+          });
+        }
       }
-    }
-    // --- FORCE REFRESH HAND before discard phase ---
-    let freshHand = remi.getPlayerHand(playerIndex);
-    if (freshHand.length === 0) {
-      logger.error({ playerIndex }, "AI no cards in hand");
-      remi.forceNextTurn?.();
-      broadcast();
-      return { roundOver: false };
-    }
 
-    // Map AI's preferred card to an actual server card (by suit & value)
-    let cardToDiscard: Card | null = null;
-    if (plan.cardToDiscard) {
-      cardToDiscard =
-        freshHand.find((c) => c.id === plan.cardToDiscard.id) || null;
-    }
-    if (!cardToDiscard) {
-      // Fallback: discard first non‑joker, or first card
-      cardToDiscard =
-        freshHand.find(
-          (c) => c.suit !== "JOKER_RED" && c.suit !== "JOKER_BLACK",
-        ) || freshHand[0];
-    }
+      // --- FORCE REFRESH HAND before discard phase ---
+      let freshHand = remi.getPlayerHand(playerIndex);
+      if (freshHand.length === 0) {
+        logger.error({ playerIndex }, "AI no cards in hand");
+        remi.forceNextTurn?.();
+        broadcast();
+        return { roundOver: false };
+      }
 
-    if (!cardToDiscard) {
-      logger.error({ playerIndex }, "AI no discardable card found");
-      remi.forceNextTurn?.();
-      broadcast();
-      return { roundOver: false };
-    }
+      // Map AI's preferred card to an actual server card (by id)
+      let cardToDiscard: Card | null = null;
+        const preferredCard = plan.cardToDiscard;
+        if (preferredCard) {
+          cardToDiscard =
+            freshHand.find((c) => c.id === preferredCard.id) || null;
+        }
+      if (!cardToDiscard) {
+        cardToDiscard =
+          freshHand.find(
+            (c) => c.suit !== "JOKER_RED" && c.suit !== "JOKER_BLACK",
+          ) || freshHand[0];
+      }
 
-    // --- Ensure we are in DISCARD phase ---
-    let phase = remi.getPhase();
-    if (phase !== "DISCARD") {
-      logger.debug({ playerIndex, phase });
-      const skipOk = remi.skipMeld?.(playerIndex) ?? false;
-      if (!skipOk) remi.forceDiscardPhase?.(playerIndex);
-      broadcast();
-      await this.delay(100);
-    }
+      if (!cardToDiscard) {
+        logger.error({ playerIndex }, "AI no discardable card found");
+        remi.forceNextTurn?.();
+        broadcast();
+        return { roundOver: false };
+      }
 
-    // --- DISCARD the server‑side card ---
-    logger.debug({
-      playerIndex,
-      cardId: cardToDiscard.id,
-      suit: cardToDiscard.suit,
-      value: cardToDiscard.value,
-    });
+      // --- Ensure we are in DISCARD phase ---
+      let phase = remi.getPhase();
+      if (phase !== "DISCARD") {
+        logger.debug({ playerIndex, phase });
+        const skipOk = remi.skipMeld?.(playerIndex) ?? false;
+        if (!skipOk) remi.forceDiscardPhase?.(playerIndex);
+        broadcast();
+        await this.delay(100);
+      }
 
-    const discardSuccess = remi.discardCard(playerIndex, cardToDiscard);
-    if (discardSuccess) {
-      this.notifyOpponentAction(playerIndex, "discard", {
-        id: cardToDiscard.id,
+      // --- DISCARD the server‑side card ---
+      logger.debug({
+        playerIndex,
+        cardId: cardToDiscard.id,
         suit: cardToDiscard.suit,
         value: cardToDiscard.value,
-        isFaceUp: cardToDiscard.isFaceUp,
       });
-    }
 
-    if (!discardSuccess) {
-      logger.error({ playerIndex }, "AI discard failed");
-      remi.forceNextTurn?.();
-    }
+      const discardSuccess = remi.discardCard(playerIndex, cardToDiscard);
+      if (discardSuccess) {
+        this.notifyOpponentAction(playerIndex, "discard", {
+          id: cardToDiscard.id,
+          suit: cardToDiscard.suit,
+          value: cardToDiscard.value,
+          isFaceUp: cardToDiscard.isFaceUp,
+        });
+      }
 
-    if (remi.checkGameOver()) {
+      if (!discardSuccess) {
+        logger.error({ playerIndex }, "AI discard failed");
+        remi.forceNextTurn?.();
+      }
+
+      if (remi.checkGameOver()) {
+        broadcast();
+        const winner = (remi as any).getRoundWinner?.();
+        logger.debug({ playerIndex, winner });
+        return { roundOver: true, winner };
+      }
+
       broadcast();
-      const winner = (remi as any).getRoundWinner?.();
-      logger.debug({ playerIndex, winner });
-      return { roundOver: true, winner };
+      return { roundOver: false };
     }
-
-    broadcast();
-    return { roundOver: false };
-  }
   private delay(ms: number): Promise<void> {
     return new Promise((resolve) => setTimeout(resolve, ms));
   }

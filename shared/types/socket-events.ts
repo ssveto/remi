@@ -238,6 +238,7 @@ export interface GameStateUpdate {
   finishingCard: CardData | null;
   finishingCardDrawn: boolean;
   drewFinishingCard?: boolean;
+  jokerDiscardPending?: boolean;
   // My hand (only sent to the specific player)
   myHand?: CardData[];
 

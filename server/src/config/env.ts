@@ -72,6 +72,14 @@ export const ENV = {
     process.env.RATE_LIMIT_MAX_REQUESTS || "100",
     10,
   ),
+  // AI worker pool
+    // Number of worker_threads used for AI decisions.
+    // 0 (default) = use os.availableParallelism() (or os.cpus().length as fallback).
+    // Set to a positive integer to pin the pool size (e.g. 1 for a 2-core VPS).
+    AI_WORKER_POOL_SIZE: parseInt(
+      process.env.AI_WORKER_POOL_SIZE || "0",
+      10,
+    ),
   // Auth / JWT
     JWT_SECRET: process.env.JWT_SECRET || "",
     OAUTH_GOOGLE_CLIENT_ID: process.env.OAUTH_GOOGLE_CLIENT_ID || "",
@@ -109,6 +117,12 @@ export function validateEnv(): void {
       `MAX_PLAYERS_PER_ROOM must be between ${GAME_CONFIG.MIN_PLAYERS} and ${GAME_CONFIG.MAX_PLAYERS}`,
     );
   }
+  if (
+      !Number.isInteger(ENV.AI_WORKER_POOL_SIZE) ||
+      ENV.AI_WORKER_POOL_SIZE < 0
+    ) {
+      errors.push("AI_WORKER_POOL_SIZE must be a non-negative integer (0 = auto)");
+    }
   if (!ENV.DATABASE_URL.startsWith("postgresql://")) {
      errors.push("DATABASE_URL must start with 'postgresql://'");
    }

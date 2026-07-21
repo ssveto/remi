@@ -3,7 +3,9 @@ import Phaser from "phaser";
 import { FONT_FAMILIES } from "../lib/fonts";
 
 export class UIScene extends Phaser.Scene {
-  private fullScreenText!: Phaser.GameObjects.Text;
+  private fullScreenButton!: Phaser.GameObjects.Container;
+  private cornerArrow!: Phaser.GameObjects.Container;
+  private fullscreenHint!: Phaser.GameObjects.Container;
   private orientationOverlay!: Phaser.GameObjects.Container;
   private layoutManager!: LayoutManager;
   private boundResize!: () => void;
@@ -17,8 +19,6 @@ export class UIScene extends Phaser.Scene {
 
   create() {
     this.layoutManager = new LayoutManager(this.scale.width, this.scale.height);
-    this.createFullScreenButton();
-    this.createOrientationOverlay();
 
     // 1. Future-proof iOS/iPadOS detection (Zero deprecated properties)
     this.isIOS =
@@ -29,6 +29,9 @@ export class UIScene extends Phaser.Scene {
     this.isStandalone =
       (window.navigator as any).standalone === true ||
       window.matchMedia("(display-mode: standalone)").matches;
+
+    this.createFullScreenButton();
+    this.createOrientationOverlay();
 
     // Register events
     this.scale.on("resize", this.handleResize, this);
@@ -53,7 +56,7 @@ export class UIScene extends Phaser.Scene {
   }
 
   update(): void {
-    if (this.orientationOverlay?.visible) {
+    if (this.orientationOverlay?.visible || this.fullscreenHint?.visible) {
       this.scene.bringToTop("UIScene");
     }
   }
@@ -63,19 +66,56 @@ export class UIScene extends Phaser.Scene {
   }
 
   private handleResize(gameSize: Phaser.Structs.Size): void {
-    if (!this.fullScreenText) return;
+    if (!this.fullScreenButton) return;
     const metrics = this.layoutManager.resize(gameSize.width, gameSize.height);
 
     const cornerX = metrics.safeZone.right;
     const cornerY = metrics.safeZone.top;
 
+    const buttonX = cornerX - 50;
+    const buttonY = cornerY + metrics.safeZone.height * 0.20;
+
     if (this.scale.isFullscreen) {
-      this.fullScreenText.setVisible(false);
+      this.fullScreenButton.setVisible(false);
+      this.cornerArrow?.setVisible(false);
+      this.fullscreenHint?.setVisible(false);
     } else {
-      this.fullScreenText
-        .setPosition(cornerX - 50, cornerY + metrics.safeZone.height * 0.15)
-        .setFontSize(30)
+      // Container is centered on itself, so offset by half its size to
+      // keep the same top-right anchor point the old text object used
+      const btnWidth = this.fullScreenButton.width;
+      const btnHeight = this.fullScreenButton.height;
+      this.fullScreenButton
+        .setPosition(buttonX - btnWidth / 2, buttonY + btnHeight / 2)
         .setDepth(100);
+
+      const bounds = this.fullScreenButton.getBounds();
+
+      if (this.cornerArrow) {
+        const arrowX = bounds.centerX - 250;
+        const arrowY = bounds.centerY + 100;
+        const angle = Phaser.Math.Angle.Between(
+          arrowX,
+          arrowY,
+          bounds.centerX,
+          bounds.centerY,
+        );
+        this.cornerArrow.setPosition(arrowX, arrowY).setRotation(angle);
+      }
+    }
+
+    // Update the fullscreen hint overlay to cover the current screen size
+    if (this.fullscreenHint) {
+      const bg = this.fullscreenHint.getAt(
+        0,
+      ) as Phaser.GameObjects.Rectangle;
+      const text = this.fullscreenHint.getAt(
+        1,
+      ) as Phaser.GameObjects.Text;
+      if (bg && text) {
+        bg.setSize(gameSize.width, gameSize.height);
+        text.setPosition(gameSize.width / 2, gameSize.height / 2);
+        text.setWordWrapWidth(gameSize.width * 0.8);
+      }
     }
 
     // Update orientation overlay
@@ -98,22 +138,86 @@ export class UIScene extends Phaser.Scene {
 
     if (this.isStandalone) return;
 
-    this.fullScreenText = this.add
-      .text(0, 0, " >>[ Cijeli Ekran ]<<", {
+    const label = this.add
+      .text(0, 0, "CIJELI EKRAN", {
         fontSize: "30px",
         fontFamily: FONT_FAMILIES.heading,
         color: "#ffffff",
-        padding: { x: 10, y: 10 },
+        fontStyle: "bold",
       })
-      .setOrigin(1, 0)
-      .setInteractive({ useHandCursor: true })
-      .on("pointerover", () =>
-        this.fullScreenText.setStyle({ color: "#ff0000" }),
-      )
-      .on("pointerout", () =>
-        this.fullScreenText.setStyle({ color: "#ffffff" }),
-      )
+      .setOrigin(0, 0.5)
+      .setShadow(0, 2, "#000000", 3, true, true);
+
+    if ("letterSpacing" in label.style) {
+      (label.style as any).letterSpacing = 1;
+      label.updateText();
+    }
+
+    const iconSize = 30;
+    const paddingX = 30;
+    const paddingY = 18;
+    const gap = 14;
+
+    const btnWidth = iconSize + gap + label.width + paddingX * 2;
+    const btnHeight = Math.max(iconSize, label.height) + paddingY * 2;
+
+    const bg = this.add.graphics();
+    const icon = this.add.graphics();
+    this.drawExpandIcon(icon, iconSize);
+
+    icon.setPosition(-btnWidth / 2 + paddingX + iconSize / 2, 0);
+    label.setPosition(-btnWidth / 2 + paddingX + iconSize + gap, 0);
+
+    const setButtonHovered = (hovered: boolean) => {
+      this.drawFullScreenButtonBg(bg, btnWidth, btnHeight, hovered);
+      label.setColor(hovered ? "#ffe66d" : "#ffffff");
+    };
+    setButtonHovered(false);
+
+    this.fullScreenButton = this.add.container(0, 0, [bg, icon, label]);
+    this.fullScreenButton.setSize(btnWidth, btnHeight);
+    this.fullScreenButton.setInteractive({ useHandCursor: true });
+
+    // Gentle breathing pulse — noticeable without feeling gimmicky
+    const breathingTween = this.tweens.add({
+      targets: this.fullScreenButton,
+      scaleX: { from: 1, to: 1.06 },
+      scaleY: { from: 1, to: 1.06 },
+      duration: 900,
+      yoyo: true,
+      repeat: -1,
+      ease: "Sine.easeInOut",
+    });
+
+    const resetPress = () => {
+      this.tweens.add({
+        targets: this.fullScreenButton,
+        scaleX: 1,
+        scaleY: 1,
+        duration: 120,
+        ease: "Quad.easeOut",
+        onComplete: () => breathingTween.resume(),
+      });
+    };
+
+    this.fullScreenButton
+      .on("pointerover", () => setButtonHovered(true))
+      .on("pointerout", () => {
+        setButtonHovered(false);
+        resetPress();
+      })
+      .on("pointerdown", () => {
+        breathingTween.pause();
+        this.tweens.add({
+          targets: this.fullScreenButton,
+          scaleX: 0.95,
+          scaleY: 0.95,
+          duration: 80,
+          ease: "Quad.easeOut",
+        });
+      })
       .on("pointerup", () => {
+        resetPress();
         if (this.isIOS && !this.isStandalone) {
           this.showIOSInstallInstructions();
           return;
@@ -125,16 +229,106 @@ export class UIScene extends Phaser.Scene {
         }
       })
       .setVisible(false);
-    this.tweens.add({
-      targets: this.fullScreenText,
-      scaleX: { from: 1, to: 1.4 },
-      scaleY: { from: 1, to: 1.4 },
-      duration: 800,
-      yoyo: true,
-      repeat: -1,
-      ease: "Sine.easeInOut",
-    });
 
+    this.createCornerArrow();
+    this.createFullscreenHint();
+  }
+
+  private drawFullScreenButtonBg(
+    g: Phaser.GameObjects.Graphics,
+    width: number,
+    height: number,
+    hovered: boolean,
+  ) {
+    const radius = 14;
+    g.clear();
+
+    // Soft gold glow behind the panel, same accent used by the arrow/hint
+    g.fillStyle(0xffd93d, hovered ? 0.25 : 0.12);
+    g.fillRoundedRect(
+      -width / 2 - 4,
+      -height / 2 - 4,
+      width + 8,
+      height + 8,
+      radius + 4,
+    );
+
+    g.fillStyle(hovered ? 0x1c2f3f : 0x0f1b26, 0.92);
+    g.fillRoundedRect(-width / 2, -height / 2, width, height, radius);
+
+    g.lineStyle(2, hovered ? 0xffe66d : 0xffd93d, 1);
+    g.strokeRoundedRect(-width / 2, -height / 2, width, height, radius);
+  }
+
+  private drawExpandIcon(g: Phaser.GameObjects.Graphics, size: number) {
+    const half = size / 2;
+    const arm = size * 0.45;
+    g.clear();
+    g.lineStyle(3, 0xffd93d, 1);
+
+    const corners: [number, number, number, number, number, number][] = [
+      [-half + arm, -half, -half, -half, -half, -half + arm],
+      [half - arm, -half, half, -half, half, -half + arm],
+      [-half + arm, half, -half, half, -half, half - arm],
+      [half - arm, half, half, half, half, half - arm],
+    ];
+
+    for (const [x1, y1, x2, y2, x3, y3] of corners) {
+      g.beginPath();
+      g.moveTo(x1, y1);
+      g.lineTo(x2, y2);
+      g.lineTo(x3, y3);
+      g.strokePath();
+    }
+  }
+
+  private createFullscreenHint() {
+    const { width, height } = this.scale.gameSize;
+
+    const bg = this.add
+      .rectangle(0, 0, width, height, 0x000000, 0.8)
+      .setOrigin(0);
+    const text = this.add
+      .text(
+        width / 2,
+        height / 2,
+        "Pritisni dugme CIJELI EKRAN u gornjem desnom uglu",
+        {
+          fontSize: "50px",
+          fontFamily: FONT_FAMILIES.heading,
+          color: "#ffffff",
+          align: "center",
+          wordWrap: { width: width * 0.8 },
+        },
+      )
+      .setOrigin(0.5);
+
+    this.fullscreenHint = this.add.container(0, 0, [bg, text]);
+    // Sits below both the button and the arrow so they read on top of it
+    this.fullscreenHint.setDepth(90);
+    this.fullscreenHint.setVisible(false);
+  }
+
+  private createCornerArrow() {
+    // Arrow art, drawn pointing along +x from its own origin so that
+    // rotating the parent container aims it at the fullscreen button.
+    const arrow = this.add.graphics();
+
+    // Soft glow pass behind the solid arrow for a bit of pop
+    arrow.fillStyle(0xffffff, 0.3);
+    arrow.fillRect(-60, -12, 82, 24);
+    arrow.fillTriangle(18, -36, 18, 36, 75, 0);
+
+    // Solid gold arrow on top
+    arrow.fillStyle(0xffd93d, 1);
+    arrow.fillRect(-52, -6, 75, 12);
+    arrow.fillTriangle(22, -27, 22, 27, 67, 0);
+    arrow.lineStyle(2, 0xffffff, 0.9);
+    arrow.strokeTriangle(22, -27, 22, 27, 67, 0);
+
+    this.cornerArrow = this.add.container(0, 0, [arrow]);
+    this.cornerArrow.setDepth(99);
+    this.cornerArrow.setVisible(false);
   }
 
   private createOrientationOverlay() {
@@ -167,14 +361,19 @@ export class UIScene extends Phaser.Scene {
     if (isPortrait) {
       this.orientationOverlay?.setVisible(true);
       this.scene.bringToTop("UIScene");
-      this.fullScreenText?.setVisible(false);
+      this.fullScreenButton?.setVisible(false);
+      this.cornerArrow?.setVisible(false);
+      this.fullscreenHint?.setVisible(false);
       if (this.scene.isActive("GameScene")) {
         this.scene.pause("GameScene");
       }
     } else {
       this.orientationOverlay?.setVisible(false);
       if (!this.scale.isFullscreen && !this.isStandalone) {
-        this.fullScreenText?.setVisible(true);
+        this.fullScreenButton?.setVisible(true);
+        this.cornerArrow?.setVisible(true);
+        this.fullscreenHint?.setVisible(true);
+        this.scene.bringToTop("UIScene");
       }
 
       if (this.scene.isPaused("GameScene")) {
@@ -294,5 +493,7 @@ export class UIScene extends Phaser.Scene {
     );
     // Destroy custom objects
     if (this.orientationOverlay) this.orientationOverlay.destroy();
+    if (this.cornerArrow) this.cornerArrow.destroy();
+    if (this.fullscreenHint) this.fullscreenHint.destroy();
   }
 }

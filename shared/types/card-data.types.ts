@@ -13,7 +13,7 @@ export type Suit =
 export interface CardData {
   id: string;
   suit: Suit;
-  value: number; // 1-13 for regular cards, 14 for jokers
+  value: number; // 1-13 for regular cards, 14 for jokers (or Ace high in runs)
   isFaceUp: boolean;
 }
 
@@ -29,7 +29,7 @@ export function isJoker(card: CardData): boolean {
  */
 export function getCardPoints(card: CardData): number {
   if (isJoker(card)) {
-    return 0; // Jokers have no inherent point value
+    return 25; // Jokers have no inherent point value
   }
 
   if (card.value === 1) return 10; // Ace = 10 points

@@ -64,6 +64,7 @@ export class Remi {
   #discardCardDrawnId: string | null = null;
   #openedThisTurn = false;
   #addedToMeldThisTurn = false;
+  #jokerDiscardPending: boolean = false;
 
   constructor() {}
 
@@ -172,6 +173,11 @@ export class Remi {
   public hasDrawnFinishingCard(): boolean {
     return this.#finishingCardDrawn;
   }
+
+  public peekDeckCard(): Card | null {
+      if (this.#deck.drawPile.length === 0) return null;
+      return this.#deck.drawPile[this.#deck.drawPile.length - 1];
+    }
 
   #createValidatableState(): ValidatableGameState {
     const state = this.getState();
@@ -591,6 +597,25 @@ export class Remi {
       handSize: hand.length,
     });
 
+    // Joker bonus discard logic
+    if (this.#jokerDiscardPending) {
+        this.#jokerDiscardPending = false;
+
+        if (hand.length === 0) {
+            this.endGame(playerIndex);
+            return true;
+        }
+
+        this.endTurn();
+        return true;
+    }
+
+    if (card.isJoker && hand.length < 14) {
+        if (hand.length < 1) return false;
+        this.#jokerDiscardPending = true;
+        return true;
+    }
+
     // Check win condition
     if (hand.length === 0) {
       this.endGame(playerIndex);
@@ -666,6 +691,8 @@ export class Remi {
     this.#turnNumber++;
     this.#openedThisTurn = false;
     this.#addedToMeldThisTurn = false;
+
+    this.#jokerDiscardPending = false;
 
     this.#drewFromDiscard = false;
     this.#discardCardDrawnId = null;
@@ -760,6 +787,10 @@ export class Remi {
 
   public getCurrentPlayer(): number {
     return this.#currentPlayer;
+  }
+
+  public get jokerDiscardPending(): boolean {
+      return this.#jokerDiscardPending;
   }
 
   public getPhase(): GamePhase {

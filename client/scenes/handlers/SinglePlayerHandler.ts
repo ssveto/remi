@@ -135,6 +135,8 @@ export class SinglePlayerHandler {
 
   private undo = new SinglePlayerUndo();
   private discardCardDrawn: Card | null = null;
+  private jokerBonusPending: boolean = false;
+
 
   constructor(gameScene: GameSceneInterface, config: SinglePlayerConfig) {
     this.gameScene = gameScene;
@@ -341,6 +343,12 @@ export class SinglePlayerHandler {
           this.gameScene.handManager.destroyCardSafely(cardGO);
         },
       });
+
+      if (this.logic.jokerDiscardPending) {
+          this.jokerBonusPending = true;
+          this.gameScene.showMessage("Odloži još jednu kartu (joker bonus)");
+          return true;
+      }
 
       this.gameScene.playerIconManager.updateAll();
       this.undoEnabled = false;
@@ -817,6 +825,8 @@ export class SinglePlayerHandler {
     this.undoEnabled = false;
     this.discardCardDrawn = null;
     this.undo.clear();
+    this.jokerBonusPending = false;
+
   }
 
   private onPlayerTurnStarted(event: any): void {

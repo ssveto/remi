@@ -10,6 +10,7 @@ import {
   createError,
   type GameError,
   getNumDecks,
+  isJoker,
 } from "../../../shared";
 
 import logger from "../utils/logger";
@@ -58,6 +59,7 @@ export class ServerGameState {
   // Track discard draw to prevent immediate discard of same card
   private drewFromDiscard: boolean = false;
   private discardCardDrawnId: string | null = null;
+  private jokerDiscardPending: boolean = false;
 
   private openedThisTurn: boolean = false;
   private addedToOpponentMeldThisTurn: boolean = false;
@@ -587,7 +589,9 @@ export class ServerGameState {
     roundOver?: boolean;
     winner?: string;
     usedFinishingCard?: boolean;
-    openedAndFinished?: boolean;
+      openedAndFinished?: boolean;
+      jokerDiscardBonus?: boolean;
+
   } {
     if (this.getCurrentPlayerId() !== playerId) {
       return {
@@ -640,25 +644,84 @@ export class ServerGameState {
     // Add to discard pile
     this.discardPile.push(card);
 
-    // Check win condition
-    if (hand.length === 0 && this.playersOpened.has(playerId)) {
-      const usedFinishingCard = this.finishingCardDrawn;
+    // --- Joker bonus discard logic ---
+    if (this.jokerDiscardPending) {
+        // This is the bonus discard after a joker — end turn normally
+        this.jokerDiscardPending = false;
 
-      const openedAndFinished =
-        this.openedThisTurn && !this.addedToOpponentMeldThisTurn;
-      this.logMutation("DISCARD_CARD", playerId, {
-        cardId,
-        roundOver: !!(hand.length === 0 && this.playersOpened.has(playerId)),
-      });
-      this.incrementVersion();
-      return {
-        success: true,
-        card,
-        roundOver: true,
-        winner: playerId,
-        usedFinishingCard,
-        openedAndFinished,
-      };
+        if (hand.length === 0 && this.playersOpened.has(playerId)) {
+            const usedFinishingCard = this.finishingCardDrawn;
+            const openedAndFinished =
+                this.openedThisTurn && !this.addedToOpponentMeldThisTurn;
+            this.logMutation("DISCARD_CARD", playerId, {
+                cardId,
+                roundOver: true,
+            });
+            this.incrementVersion();
+            return {
+                success: true,
+                card,
+                roundOver: true,
+                winner: playerId,
+                usedFinishingCard,
+                openedAndFinished,
+            };
+        }
+
+        this.openedThisTurn = false;
+        this.addedToOpponentMeldThisTurn = false;
+        this.nextTurn();
+        this.logMutation("DISCARD_CARD", playerId, {
+            cardId,
+            roundOver: false,
+        });
+        this.incrementVersion();
+        return { success: true, card };
+    }
+
+    if (isJoker(card) && hand.length < 1) {
+        // Joker discard — set bonus flag, don't end turn yet
+        // Must have at least 1 other card to discard as bonus
+        if (hand.length < 1) {
+            hand.push(card);
+            this.discardPile.pop();
+            return {
+                success: false,
+                error: createError(
+                    ErrorCode.INVALID_MOVE,
+                    "You need at least one more card to discard after a joker",
+                ),
+            };
+        }
+
+        this.jokerDiscardPending = true;
+        this.logMutation("DISCARD_CARD", playerId, {
+            cardId,
+            roundOver: false,
+            jokerDiscardBonus: true,
+        });
+        this.incrementVersion();
+        return { success: true, card, jokerDiscardBonus: true };
+    }
+    // --- End joker bonus logic ---
+
+    if (hand.length === 0 && this.playersOpened.has(playerId)) {
+        const usedFinishingCard = this.finishingCardDrawn;
+        const openedAndFinished =
+            this.openedThisTurn && !this.addedToOpponentMeldThisTurn;
+        this.logMutation("DISCARD_CARD", playerId, {
+            cardId,
+            roundOver: !!(hand.length === 0 && this.playersOpened.has(playerId)),
+        });
+        this.incrementVersion();
+        return {
+            success: true,
+            card,
+            roundOver: true,
+            winner: playerId,
+            usedFinishingCard,
+            openedAndFinished,
+        };
     }
 
     this.openedThisTurn = false;
@@ -863,7 +926,7 @@ export class ServerGameState {
       players: this.playerOrder.map((id) =>
         this.getPlayerStateForClient(id, currentPlayerId),
       ),
-
+      jokerDiscardPending: this.jokerDiscardPending,
       discardCardDrawnId: this.drewFromDiscard ? this.discardCardDrawnId : null,
       drewFinishingCard: this.finishingCardDrewByPlayerId === forPlayerId,
       // Shared game elements
@@ -1156,6 +1219,7 @@ export class ServerGameState {
       "nextTurn executed",
     );
     this.drewFromDiscard = false;
+    this.jokerDiscardPending = false;
     this.discardCardDrawnId = null;
     this.undoSnapshot = null;
     this.phase = GamePhase.DRAW;
@@ -1517,6 +1581,7 @@ export class ServerGameState {
     this.discardCardDrawnId = null;
     this.undoSnapshot = null;
     this.finishingCardDrewByPlayerId = null;
+    this.jokerDiscardPending = false;
 
     this.openedThisTurn = false;
     this.addedToOpponentMeldThisTurn = false;

@@ -1329,7 +1329,7 @@ export class LobbyScene extends Phaser.Scene {
         this,
         safeZone.centerX,
         yPos,
-        `Join ${room.hostName}'s Room (${room.playerCount}/${room.maxPlayers})`,
+        `${room.hostName} (${room.playerCount}/${room.maxPlayers})`,
         CONFIG.colors.buttons.join,
         Math.round(300 * this.metrics.uiScale),
           Math.round(50 * this.metrics.uiScale),

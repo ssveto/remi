@@ -74,6 +74,7 @@ export class AIPlayer {
   // Cache for expensive computations
   private solutionCache: Map<string, HandSolution> = new Map();
   private _recursionCounter = 0;
+  private MAX_CACHE_SIZE = 500;
   constructor(config: AIConfig) {
     this.config = config;
     this.resetTracking();
@@ -219,10 +220,20 @@ export class AIPlayer {
         logic,
         playerIndex,
       );
+      this.pruneCache();
       return solution.totalScore - currentSolution.totalScore >= 5;
     } catch (error) {
       console.error("[AI] Error in shouldDrawFromDiscard:", error);
+      this.pruneCache();
       return false;
+    }
+  }
+
+  private pruneCache(): void {
+    if (this.solutionCache.size > this.MAX_CACHE_SIZE) {
+      const entries = [...this.solutionCache.entries()];
+      const toDelete = entries.slice(0, entries.length - Math.floor(this.MAX_CACHE_SIZE / 2));
+      for (const [key] of toDelete) this.solutionCache.delete(key);
     }
   }
 
@@ -398,7 +409,7 @@ export class AIPlayer {
       }
 
       this.trackSeenCard(cardToDiscard);
-
+      this.pruneCache();
       return { meldsToLay, cardToDiscard, cardsToAddToMelds };
     } catch (error) {
       console.error("[AI] Error in planMeldAndDiscard:", error);
@@ -406,6 +417,7 @@ export class AIPlayer {
       // Emergency fallback - discard first non-joker card
       const hand = logic.getPlayerHand(playerIndex);
       const nonJoker = hand.find((c) => !this.isJoker(c));
+      this.pruneCache();
       return {
         meldsToLay: [],
         cardToDiscard: nonJoker || hand[0], // Only joker as absolute last resort
@@ -1095,7 +1107,7 @@ export class AIPlayer {
     const jokerCount = meld.filter((c) => this.isJoker(c)).length;
     priority += jokerCount * 5;
     if (type === "RUN") priority += 3;
-    const highValueCards = meld.filter((c) => this.getCardPoints(c) >= 10);
+    const highValueCards = meld.filter((c) => !this.isJoker(c) && this.getCardPoints(c) >= 10);
     priority += highValueCards.length * 2;
     return priority;
   }
@@ -1382,7 +1394,7 @@ export class AIPlayer {
   }
 
   private getCardPoints(card: Card): number {
-    if (this.isJoker(card)) return 0;
+    if (this.isJoker(card)) return 25;
     if (card.value === 1) return 10;
     if (card.value >= 2 && card.value <= 10) return card.value;
     if (card.value >= 11 && card.value <= 13) return 10;
@@ -1391,7 +1403,7 @@ export class AIPlayer {
   }
 
   private calcScore(meld: Card[]): number {
-    return meld.reduce((sum, c) => sum + this.getCardPoints(c), 0);
+    return MeldValidator.calculateMeldScore(cardsToCardData(meld));
   }
 
   private calculateDeadwood(cards: Card[]): number {

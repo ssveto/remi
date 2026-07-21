@@ -25,6 +25,8 @@ import {
   MyHandUpdatePayload,
 } from "../../shared";
 
+import { AIWorkerPool } from "./game/ai-worker-pool";
+
 import { ServerAIManager } from "./game/ServerAIManager";
 import { Remi } from "../../shared/AI/remi"; // your shared Remi class
 import { RateLimiterMemory } from "rate-limiter-memory";
@@ -46,6 +48,7 @@ import {
 } from "./utils/sanitize";
 import { recordMatch } from "./db/match.repository";
 import { PersistMatchParticipantInput } from "@shared/types/player.types";
+import { ENV } from "./config/env";
 
 /**
  * Main game server class
@@ -76,19 +79,19 @@ export class GameServer {
   private processingTurn: Map<string, boolean> = new Map();
   // Track timers for cleanup
   private activeTimers: Map<string, NodeJS.Timeout> = new Map();
+  aiWorkerPool?: AIWorkerPool;
+  private sessionCleanupTimer?: NodeJS.Timeout;
 
-  constructor(private io: Server) {
-    setInterval(
-      () => {
-        const now = Date.now();
-        for (const [playerId, session] of this.sessions) {
-          if (now - session.issuedAt > GameServer.SESSION_TTL_MS) {
-            this.sessions.delete(playerId);
-          }
+  constructor(private io: Server, private skipAiPool = false) {
+    this.sessionCleanupTimer = setInterval(() => { // ← assign
+      const now = Date.now();
+      for (const [playerId, session] of this.sessions) {
+        if (now - session.issuedAt > GameServer.SESSION_TTL_MS) {
+          this.sessions.delete(playerId);
         }
-      },
-      60 * 60 * 1000,
-    ); // hourly
+      }
+    }, 60 * 60 * 1000);
+
     this.roomManager = new RoomManager((playerId, roomId) => {
       this.sessions.delete(playerId);
       const room = this.roomManager.getRoom(roomId);
@@ -137,6 +140,23 @@ export class GameServer {
       );
       this.broadcastPublicRooms();
     });
+
+    // AI_WORKER_POOL_SIZE=0  -> auto (availableParallelism / cpus().length)
+    // AI_WORKER_POOL_SIZE=N  -> exactly N workers
+    const poolSize =
+      ENV.AI_WORKER_POOL_SIZE > 0 ? ENV.AI_WORKER_POOL_SIZE : undefined;
+    this.aiWorkerPool = new AIWorkerPool(poolSize);
+    this.aiWorkerPool.initialize().catch((err) => {
+      logger.error({ err }, "Failed to initialize AI worker pool");
+    });
+
+    if (!this.skipAiPool) {
+        const poolSize = ENV.AI_WORKER_POOL_SIZE > 0 ? ENV.AI_WORKER_POOL_SIZE : undefined;
+        this.aiWorkerPool = new AIWorkerPool(poolSize);
+        this.aiWorkerPool.initialize().catch((err) => {
+          logger.error({ err }, "Failed to initialize AI worker pool");
+        });
+      }
 
     this.setupSocketHandlers();
     logger.info("GameServer initialized");
@@ -983,13 +1003,14 @@ export class GameServer {
     this.broadcastRoomUpdate(roomId);
     this.broadcastPublicRooms();
 
+
     // Create game state with total rounds
     const playerIds = room.players.map((p) => p.id);
     const playerNames = new Map(room.players.map((p) => [p.id, p.name]));
     const gameState = new ServerGameState(playerIds, playerNames, totalRounds);
     this.gameStates.set(roomId, gameState);
 
-    const aiManager = new ServerAIManager();
+    const aiManager = new ServerAIManager(undefined, this.aiWorkerPool);
     this.aiManagers.set(roomId, aiManager);
 
     const playerOrder = gameState.playerOrderIds; // array of player IDs
@@ -1277,7 +1298,10 @@ export class GameServer {
     }
 
     this.broadcastGameState(data.roomId);
-    this.checkAndRunAITurn(data.roomId);
+    // Don't advance AI turn if a joker bonus discard is pending
+    if (!result.jokerDiscardBonus) {
+        this.checkAndRunAITurn(data.roomId);
+    }
   }
 
   private handleRoundEnd(
@@ -1803,12 +1827,17 @@ export class GameServer {
   shutdown(): void {
     logger.info("[GameServer] Shutdown complete");
 
-    // 1. Clear all scheduled timers
-    for (const [timerId, timer] of this.activeTimers) {
-      clearTimeout(timer);
-      logger.info({ timerId }, "Timer cleared during shutdown");
-    }
-    this.activeTimers.clear();
+    // 1. Clear the session cleanup timer
+      if (this.sessionCleanupTimer) {
+        clearInterval(this.sessionCleanupTimer);
+        this.sessionCleanupTimer = undefined;
+      }
+
+      // 2. Clear all scheduled timers (existing code)
+      for (const [timerId, timer] of this.activeTimers) {
+        clearTimeout(timer);
+      }
+      this.activeTimers.clear();
 
     // 2. Notify all players in active games
     for (const [roomId] of this.gameStates) {
@@ -1819,6 +1848,10 @@ export class GameServer {
           createError(ErrorCode.INTERNAL_SERVER_ERROR, "Server shutting down"),
         );
     }
+
+    this.aiWorkerPool?.shutdown().catch((err) => {
+      logger.error({ err }, "AI worker pool shutdown error");
+    });
 
     // 3. Clear all game states
     this.gameStates.clear();
