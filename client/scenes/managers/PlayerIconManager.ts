@@ -9,9 +9,9 @@ import { FONT_FAMILIES } from "../../lib/fonts";
 // =============================================================================
 
 export const PLAYER_ICON_CONFIG = {
-  SPACING: 90,
-  CIRCLE_RADIUS: 40,
-  INDICATOR_RADIUS: 6,
+  SPACING: 95,
+  CIRCLE_RADIUS: 45,
+  INDICATOR_RADIUS: 7,
 
   // Halo
   INNER_RADIUS_OFFSET: 2,
@@ -68,7 +68,7 @@ export const PLAYER_ICON_CONFIG = {
 
   // Text styles
   NAME_FONT_SIZE: "16px",
-  COUNT_FONT_SIZE: "16px",
+  COUNT_FONT_SIZE: "18px",
 } as const;
 
 //const HALO_DEBUG_STATE: TensionState = "WARNING";
