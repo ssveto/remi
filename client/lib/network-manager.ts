@@ -20,6 +20,7 @@ import {
 } from "../../shared/";
 import {
   CardData,
+  PredictionRevealData,
   RoundEndedData,
   RoundStartedData,
 } from "../../shared/types/socket-events";
@@ -223,6 +224,10 @@ export class NetworkManager extends EventEmitter {
     this.socket.on(SocketEvent.GAME_STARTED, () => {
       debug("🎲 Game started!");
       this.emit(SocketEvent.GAME_STARTED);
+    });
+
+    this.socket.on(SocketEvent.PREDICTION_REVEAL, (data: PredictionRevealData) => {
+      this.emit(SocketEvent.PREDICTION_REVEAL, data);
     });
 
     // Game state events
@@ -570,6 +575,11 @@ export class NetworkManager extends EventEmitter {
       fromIndex,
       toIndex,
     });
+  }
+
+  predictWin(): void {
+    if (!this.validateGameAction()) return;
+    this.socket!.emit(SocketEvent.PREDICT_WIN, { roomId: this.roomId! });
   }
 
   // =============================================================================

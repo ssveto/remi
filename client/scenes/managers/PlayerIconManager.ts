@@ -21,9 +21,47 @@ export const PLAYER_ICON_CONFIG = {
     PANIC: { color: 0xff3333, cycleMs: 600, scalePeak: 1.15 },
   } as const,
 
+  // Prediction crown
+  CROWN: {
+    FONT_SIZE: "20px",
+    OFFSET_Y: -22,        // sits just above the name text, inside the circle
+    POP_DURATION: 220,
+    POP_EASE: "Back.easeOut",
+    IDLE_FLOAT_PX: 3,      // gentle bob once it's settled — keeps it feeling alive
+    IDLE_FLOAT_MS: 1400,
+  },
+
+  // Prediction streak badge (next to the crown)
+  STREAK: {
+    FONT_SIZE: "12px",
+    OFFSET_X: 16,          // sits to the right of the crown
+    BADGE_BG: "#3a2a00",
+    TEXT_COLOR: "#ffd94a",
+  },
+
+  // Per-player avatar color, keyed by playerIndex % length
+  PLAYER_PALETTE: [
+    0x6b7280, // slate gray
+    0x7a7267, // warm taupe
+    0x6b7a72, // sage gray
+    0x76707a, // muted plum-gray
+    0x7a6f6f, // dusty rose-gray
+    0x707a6b, // olive-gray
+    0x6b7178, // cool steel
+    0x7a746b, // sand gray
+  ] as const,
+
+  // Card count "pill" badge
+  CARD_COUNT: {
+    PADDING_X: 8,
+    PADDING_Y: 4,
+    CORNER_RADIUS: 10,
+    BG_COLOR: 0x333333,
+    BG_ALPHA: 0.9,
+  },
+
   // Colors
-  CIRCLE_FILL: 0x666666,
-  CIRCLE_FILL_ACTIVE: 0x888888,
+
   CIRCLE_STROKE: 0x333333,
   CIRCLE_STROKE_ACTIVE: 0xffff00,
   MELD_INDICATOR_COLOR: 0x00ff00,
@@ -47,6 +85,7 @@ export interface PlayerDisplayInfo {
   isCurrentPlayer: boolean;
   isMe: boolean;
   score?: number;
+  predictionStreak?: number;
 }
 
 export type TensionState = "SAFE" | "WARNING" | "PANIC";
@@ -58,6 +97,8 @@ export interface SelfPlayerIcon {
   nameText: Phaser.GameObjects.Text;
   innerGlow: Phaser.GameObjects.Arc;
   haloState: TensionState;
+  predictionCrown?: Phaser.GameObjects.Text;
+  predictionStreakText?: Phaser.GameObjects.Text;
 }
 
 export interface PlayerIcon {
@@ -66,10 +107,13 @@ export interface PlayerIcon {
   circle: Phaser.GameObjects.Arc;
   nameText: Phaser.GameObjects.Text;
   cardCount: Phaser.GameObjects.Text;
+  cardCountBg: Phaser.GameObjects.Graphics;
   meldIndicator: Phaser.GameObjects.Arc;
   viewIndicator: Phaser.GameObjects.Image;
   innerGlow: Phaser.GameObjects.Arc;
   haloState: TensionState;
+  predictionCrown?: Phaser.GameObjects.Text;
+  predictionStreakText?: Phaser.GameObjects.Text;
 }
 
 export interface PlayerIconManagerConfig {
@@ -102,6 +146,8 @@ export class PlayerIconManager {
   private layoutMetrics: LayoutMetrics | null = null;
   private displayedOpponentIndex: number | null = null;
   private disconnectedPlayers: Set<number> = new Set();
+
+
 
   constructor(scene: Phaser.Scene, config: PlayerIconManagerConfig) {
     this.scene = scene;
@@ -163,7 +209,7 @@ export class PlayerIconManager {
         0,
         0,
         PLAYER_ICON_CONFIG.CIRCLE_RADIUS,
-        PLAYER_ICON_CONFIG.CIRCLE_FILL,
+        this.getPlayerColor(playerIndex),
         1,
       )
       .setStrokeStyle(3, PLAYER_ICON_CONFIG.CIRCLE_STROKE);
@@ -216,7 +262,7 @@ export class PlayerIconManager {
         0,
         0,
         PLAYER_ICON_CONFIG.CIRCLE_RADIUS,
-        PLAYER_ICON_CONFIG.CIRCLE_FILL,
+        this.getPlayerColor(playerIndex),
         1,
       )
       .setStrokeStyle(3, PLAYER_ICON_CONFIG.CIRCLE_STROKE);
@@ -231,16 +277,16 @@ export class PlayerIconManager {
       })
       .setOrigin(0.5);
 
-    // Card count badge
-    const cardCount = this.scene.add
-      .text(-50, 0, `${player.handSize}`, {
-        fontSize: PLAYER_ICON_CONFIG.COUNT_FONT_SIZE,
-        fontFamily: FONT_FAMILIES.data,
-        color: "#ffffff",
-        backgroundColor: "#333333",
-        padding: { x: 4, y: 2 },
-      })
-      .setOrigin(0.5);
+    // Card count "pill" — rounded background drawn behind a plain text label
+      const cardCountBg = this.scene.add.graphics().setPosition(-50, 0);
+      const cardCount = this.scene.add
+        .text(-50, 0, `${player.handSize}`, {
+          fontSize: PLAYER_ICON_CONFIG.COUNT_FONT_SIZE,
+          fontFamily: FONT_FAMILIES.data,
+          color: "#ffffff",
+        })
+        .setOrigin(0.5);
+      this.drawCardCountBadge(cardCountBg, cardCount);
 
     const meldIndicator = this.scene.add
       .circle(
@@ -298,6 +344,7 @@ export class PlayerIconManager {
       circle,
       nameText,
       cardCount,
+      cardCountBg,
       meldIndicator,
       viewIndicator,
       innerGlow,
@@ -405,38 +452,36 @@ export class PlayerIconManager {
   /**
    * Update a single player's icon
    */
-  private updateIcon(icon: PlayerIcon, player: PlayerDisplayInfo): void {
-    // Update name
-    icon.nameText.setText(this.truncateName(player.name));
+   private updateIcon(icon: PlayerIcon, player: PlayerDisplayInfo): void {
+     icon.nameText.setText(this.truncateName(player.name));
 
-    // Update card count
-    icon.cardCount.setText(`${player.handSize}`);
+     icon.cardCount.setText(`${player.handSize}`);
+     this.drawCardCountBadge(icon.cardCountBg, icon.cardCount);
 
-    // Update opened indicator
-    icon.meldIndicator.setVisible(player.hasOpened);
-    icon.viewIndicator.setVisible(
-      this.displayedOpponentIndex === icon.playerIndex,
-    );
+     icon.meldIndicator.setVisible(player.hasOpened);
+     icon.viewIndicator.setVisible(
+       this.displayedOpponentIndex === icon.playerIndex,
+     );
 
-    // Update current player highlight
-    this.setCurrentPlayerStyle(icon.circle, player.isCurrentPlayer);
-    this.applyHaloState(icon, this.resolveTensionState(player.handSize));
-  }
+     this.setCurrentPlayerStyle(icon.circle, player.isCurrentPlayer);
+     this.applyHaloState(icon, this.resolveTensionState(player.handSize));
+   }
 
   /**
    * Update only the card count for a specific player
    */
-  updateCardCount(playerIndex: number): void {
-    const players = this.config.getPlayersInfo();
-    const player = players[playerIndex];
-    if (!player) return;
+   updateCardCount(playerIndex: number): void {
+     const players = this.config.getPlayersInfo();
+     const player = players[playerIndex];
+     if (!player) return;
 
-    const icon = this.playerIcons.get(playerIndex);
-    if (!icon) return;
+     const icon = this.playerIcons.get(playerIndex);
+     if (!icon) return;
 
-    icon.cardCount.setText(`${player.handSize}`);
-    this.applyHaloState(icon, this.resolveTensionState(player.handSize));
-  }
+     icon.cardCount.setText(`${player.handSize}`);
+     this.drawCardCountBadge(icon.cardCountBg, icon.cardCount);
+     this.applyHaloState(icon, this.resolveTensionState(player.handSize));
+   }
 
   /**
    * Update only the meld indicator for a specific player
@@ -446,6 +491,97 @@ export class PlayerIconManager {
     if (!icon) return;
 
     icon.meldIndicator.setVisible(hasOpened);
+  }
+
+  updatePredictions(predictorIds: Set<string>, myPlayerId: string): void {
+    const players = this.config.getPlayersInfo();
+
+    if (!players.length) return;
+
+    players.forEach((player, playerIndex) => {
+      const icon = player.isMe ? this.selfIcon : this.playerIcons.get(playerIndex);
+      if (!icon) return;
+
+      const predictedWin = predictorIds.has(String(player.id));
+      const streak = player.predictionStreak ?? 0;
+
+      // --- Crown ---
+      if (predictedWin && !icon.predictionCrown) {
+        const crown = this.scene.add
+          .text(0, PLAYER_ICON_CONFIG.CROWN.OFFSET_Y, "👑", {
+            fontSize: PLAYER_ICON_CONFIG.CROWN.FONT_SIZE,
+          })
+          .setOrigin(0.5)
+          .setDepth(DEPTHS.UI + 1)
+          .setShadow(0, 2, "#000000", 3, false, true)
+          .setScale(0);
+
+        icon.container.add(crown);
+        icon.predictionCrown = crown;
+
+        this.scene.tweens.add({
+          targets: crown,
+          scale: 1,
+          duration: PLAYER_ICON_CONFIG.CROWN.POP_DURATION,
+          ease: PLAYER_ICON_CONFIG.CROWN.POP_EASE,
+          onComplete: () => this.startCrownIdleFloat(crown),
+        });
+      } else if (!predictedWin && icon.predictionCrown) {
+        this.scene.tweens.killTweensOf(icon.predictionCrown);
+        icon.predictionCrown.destroy();
+        icon.predictionCrown = undefined;
+      }
+
+      // --- Streak badge ---
+      const showStreak = predictedWin && streak > 1;
+      const label = `×${streak}`;
+
+      if (showStreak && !icon.predictionStreakText) {
+        const streakText = this.scene.add
+          .text(
+            PLAYER_ICON_CONFIG.STREAK.OFFSET_X,
+            PLAYER_ICON_CONFIG.CROWN.OFFSET_Y + 2,
+            label,
+            {
+              fontSize: PLAYER_ICON_CONFIG.STREAK.FONT_SIZE,
+              fontFamily: FONT_FAMILIES.data,
+              color: PLAYER_ICON_CONFIG.STREAK.TEXT_COLOR,
+              backgroundColor: PLAYER_ICON_CONFIG.STREAK.BADGE_BG,
+              padding: { x: 3, y: 1 },
+            },
+          )
+          .setOrigin(0, 0.5)
+          .setDepth(DEPTHS.UI + 1)
+          .setScale(0);
+
+        icon.container.add(streakText);
+        icon.predictionStreakText = streakText;
+
+        this.scene.tweens.add({
+          targets: streakText,
+          scale: 1,
+          duration: PLAYER_ICON_CONFIG.CROWN.POP_DURATION,
+          ease: PLAYER_ICON_CONFIG.CROWN.POP_EASE,
+        });
+      } else if (showStreak && icon.predictionStreakText) {
+        icon.predictionStreakText.setText(label); // streak count changed, badge already showing
+      } else if (!showStreak && icon.predictionStreakText) {
+        this.scene.tweens.killTweensOf(icon.predictionStreakText);
+        icon.predictionStreakText.destroy();
+        icon.predictionStreakText = undefined;
+      }
+    });
+  }
+
+  private startCrownIdleFloat(crown: Phaser.GameObjects.Text): void {
+    this.scene.tweens.add({
+      targets: crown,
+      y: crown.y - PLAYER_ICON_CONFIG.CROWN.IDLE_FLOAT_PX,
+      duration: PLAYER_ICON_CONFIG.CROWN.IDLE_FLOAT_MS,
+      yoyo: true,
+      repeat: -1,
+      ease: "Sine.easeInOut",
+    });
   }
 
   /**
@@ -592,6 +728,26 @@ export class PlayerIconManager {
     });
   }
 
+  private getPlayerColor(playerIndex: number): number {
+    const palette = PLAYER_ICON_CONFIG.PLAYER_PALETTE;
+    return palette[playerIndex % palette.length];
+  }
+
+  private drawCardCountBadge(
+    bg: Phaser.GameObjects.Graphics,
+    text: Phaser.GameObjects.Text,
+  ): void {
+    const { PADDING_X, PADDING_Y, CORNER_RADIUS, BG_COLOR, BG_ALPHA } =
+      PLAYER_ICON_CONFIG.CARD_COUNT;
+
+    const width = text.width + PADDING_X * 2;
+    const height = text.height + PADDING_Y * 2;
+
+    bg.clear();
+    bg.fillStyle(BG_COLOR, BG_ALPHA);
+    bg.fillRoundedRect(-width / 2, -height / 2, width, height, CORNER_RADIUS);
+  }
+
   // ===========================================================================
   // PUBLIC API - QUERIES
   // ===========================================================================
@@ -624,15 +780,17 @@ export class PlayerIconManager {
   /**
    * Remove a specific player's icon
    */
-  removeIcon(playerIndex: number): void {
-    const icon = this.playerIcons.get(playerIndex);
-    if (!icon) return;
+   removeIcon(playerIndex: number): void {
+     const icon = this.playerIcons.get(playerIndex);
+     if (!icon) return;
 
-    this.scene.tweens.killTweensOf(icon.innerGlow);
-    icon.circle.removeAllListeners();
-    icon.container.destroy();
-    this.playerIcons.delete(playerIndex);
-  }
+     this.scene.tweens.killTweensOf(icon.innerGlow);
+     if (icon.predictionCrown) this.scene.tweens.killTweensOf(icon.predictionCrown);
+     if (icon.predictionStreakText) this.scene.tweens.killTweensOf(icon.predictionStreakText);
+     icon.circle.removeAllListeners();
+     icon.container.destroy();
+     this.playerIcons.delete(playerIndex);
+   }
 
   private resolveTensionState(handSize: number): TensionState {
     //if (HALO_DEBUG_STATE !== "SAFE") return HALO_DEBUG_STATE; // TEMP DEBUG
@@ -678,18 +836,24 @@ export class PlayerIconManager {
     });
   }
 
+
+
   /**
    * Destroy all icons and clean up
    */
   destroy(): void {
     this.playerIcons.forEach((icon) => {
       this.scene.tweens.killTweensOf(icon.innerGlow);
+      if (icon.predictionCrown) this.scene.tweens.killTweensOf(icon.predictionCrown);
+      if (icon.predictionStreakText) this.scene.tweens.killTweensOf(icon.predictionStreakText);
       icon.circle.removeAllListeners();
       icon.container.destroy();
     });
     this.playerIcons.clear();
     if (this.selfIcon) {
       this.scene.tweens.killTweensOf(this.selfIcon.innerGlow);
+      if (this.selfIcon.predictionCrown) this.scene.tweens.killTweensOf(this.selfIcon.predictionCrown);
+        if (this.selfIcon.predictionStreakText) this.scene.tweens.killTweensOf(this.selfIcon.predictionStreakText);
       this.selfIcon.circle.removeAllListeners();
       this.selfIcon.container.destroy();
       this.selfIcon = null;
@@ -703,18 +867,17 @@ export class PlayerIconManager {
   /**
    * Apply current player styling to circle
    */
-  private setCurrentPlayerStyle(
-    circle: Phaser.GameObjects.Arc,
-    isCurrent: boolean,
-  ): void {
-    if (isCurrent) {
-      circle.setStrokeStyle(3, PLAYER_ICON_CONFIG.CIRCLE_STROKE_ACTIVE);
-      circle.setFillStyle(PLAYER_ICON_CONFIG.CIRCLE_FILL_ACTIVE);
-    } else {
-      circle.setStrokeStyle(3, PLAYER_ICON_CONFIG.CIRCLE_STROKE);
-      circle.setFillStyle(PLAYER_ICON_CONFIG.CIRCLE_FILL);
-    }
-  }
+   private setCurrentPlayerStyle(
+     circle: Phaser.GameObjects.Arc,
+     isCurrent: boolean,
+   ): void {
+     circle.setStrokeStyle(
+       isCurrent ? 4 : 3,
+       isCurrent
+         ? PLAYER_ICON_CONFIG.CIRCLE_STROKE_ACTIVE
+         : PLAYER_ICON_CONFIG.CIRCLE_STROKE,
+     );
+   }
 
   /**
    * Truncate long names with ellipsis

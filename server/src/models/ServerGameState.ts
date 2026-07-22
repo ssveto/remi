@@ -70,6 +70,10 @@ export class ServerGameState {
   private playersOpened: Set<string> = new Set();
   private playerConnected: Map<string, boolean> = new Map();
 
+  private predictionStreaks: Map<string, number> = new Map(); // persists across rounds
+  private roundPredictions: Map<string, boolean> = new Map(); // "NONE" → true/false per deal
+  private predictionRevealed: boolean = false;
+
   private undoSnapshot: {
     hand: CardData[];
     melds: CardData[][];
@@ -135,6 +139,8 @@ export class ServerGameState {
       this.cumulativeScores.set(id, 0);
     });
 
+    playerIds.forEach(id => this.predictionStreaks.set(id, 0))
+
     // Initialize decks
     this.initializeDecks();
 
@@ -143,6 +149,7 @@ export class ServerGameState {
 
     // Select finishing card
     this.selectFinishingCard();
+    this.phase = GamePhase.MELD;
 
     this.incrementVersion(); // Initial state version = 1
 
@@ -731,6 +738,10 @@ export class ServerGameState {
       { playerId, currentIndex: this.currentPlayerIndex },
       "Advancing turn after discard",
     );
+    // Auto-pass prediction if player hasn't predicated during their first turn
+    if (this.isPredictionWindowOpen() && !this.roundPredictions.has(playerId)) {
+      this.roundPredictions.set(playerId, false);
+    }
     this.nextTurn();
     logger.debug(
       { playerId, newIndex: this.currentPlayerIndex },
@@ -934,6 +945,13 @@ export class ServerGameState {
       discardPileTop: this.discardPile[this.discardPile.length - 1] || null,
       finishingCard: this.finishingCard,
       finishingCardDrawn: this.finishingCardDrawn,
+      predictionRevealed: this.predictionRevealed,
+      playerPredictions: this.predictionRevealed
+        ? this.playerOrder.map(id => ({
+            playerId: id,
+            predictedWin: this.roundPredictions.get(id) || false,
+          }))
+        : undefined,
 
       // THIS PLAYER'S HAND - the key fix!
       myHand: this.getPlayerHand(forPlayerId),
@@ -964,6 +982,13 @@ export class ServerGameState {
       discardPileTop: this.discardPile[this.discardPile.length - 1] || null,
       finishingCard: this.finishingCard,
       finishingCardDrawn: this.finishingCardDrawn,
+      predictionRevealed: this.predictionRevealed,
+      playerPredictions: this.predictionRevealed
+        ? this.playerOrder.map(id => ({
+            playerId: id,
+            predictedWin: this.roundPredictions.get(id) || false,
+          }))
+        : undefined,
       version: this.version,
       turnNumber: this.turnNumber,
       gameStartTime: this.gameStartedAt,
@@ -1028,6 +1053,7 @@ export class ServerGameState {
       isCurrentPlayer: playerId === currentPlayerId,
       isConnected: this.playerConnected.get(playerId) ?? true,
       score: this.cumulativeScores.get(playerId) || 0,
+      predictionStreak: this.predictionStreaks.get(playerId) || 0,
     };
   }
 
@@ -1224,6 +1250,14 @@ export class ServerGameState {
     this.undoSnapshot = null;
     this.phase = GamePhase.DRAW;
     this.turnNumber++;
+    // Check if all players have completed their first turn
+    if (this.turnNumber >= this.playerOrder.length && !this.predictionRevealed) {
+      this.predictionRevealed = true;
+      logger.debug(
+        { turnNumber: this.turnNumber, playerCount: this.playerOrder.length },
+        "🔮 Prediction window closed — all first turns complete",
+      );
+    }
     this.openedThisTurn = false;
     this.addedToOpponentMeldThisTurn = false;
   }
@@ -1342,6 +1376,12 @@ export class ServerGameState {
         this.shouldReshuffleHand(this.getPlayerHand(id)),
       );
     } while (attempt < MAX_ATTEMPTS && handsNeedReshuffle);
+
+    const startingPlayerId = this.playerOrder[this.currentPlayerIndex];
+    const startingHand = this.getPlayerHand(startingPlayerId);
+    const extraCard = this.drawPile.pop()!;
+    extraCard.isFaceUp = true;
+    startingHand.push(extraCard);
 
     // --- Logging and Guardrails ---
 
@@ -1520,6 +1560,59 @@ export class ServerGameState {
     }, 0);
   }
 
+  private applyPredictionScoring(winnerId: string, roundScores: Map<string, number>): void {
+    for (const playerId of this.playerOrder) {
+      const predicted = this.roundPredictions.get(playerId);
+      if (!predicted) continue; // didn't predict win
+
+      const streak = this.predictionStreaks.get(playerId) || 0;
+      const points = streak >= 3 ? 10 : [5, 7, 9][streak]; // 0→5, 1→7, 2→9, 3+→10
+      const current = roundScores.get(playerId) || 0;
+
+      if (playerId === winnerId) {
+        roundScores.set(playerId, current - points); // bonus = subtract (more negative = better)
+        const newStreak = Math.min(streak + 1, 3); // cap at 3
+        this.predictionStreaks.set(playerId, newStreak);
+      } else {
+        roundScores.set(playerId, current + points); // penalty = add (more positive = worse)
+        this.predictionStreaks.set(playerId, 0); // reset
+      }
+    }
+  }
+
+  registerPrediction(playerId: string): { success: boolean; error?: GameError } {
+      if (!this.isPredictionWindowOpen()) {
+        return { success: false, error: createError(ErrorCode.INVALID_MOVE, "Prediction window is closed") };
+      }
+      if (this.roundPredictions.has(playerId)) {
+        return { success: false, error: createError(ErrorCode.INVALID_MOVE, "Already registered a prediction") };
+      }
+      this.roundPredictions.set(playerId, true);
+      this.logMutation("PREDICT_WIN", playerId);
+      return { success: true };
+    }
+
+    isPredictionWindowOpen(): boolean {
+      return this.turnNumber < this.playerOrder.length && !this.predictionRevealed;
+    }
+
+    isPredictionRevealed(): boolean {
+      return this.predictionRevealed;
+    }
+
+    getPredictionRevealData(): { predictors: Array<{ playerId: string; playerName: string }> } {
+      const predictors: Array<{ playerId: string; playerName: string }> = [];
+      for (const [playerId, predicted] of this.roundPredictions) {
+        if (predicted) {
+          predictors.push({
+            playerId,
+            playerName: this.playerNames.get(playerId) || "Unknown",
+          });
+        }
+      }
+      return { predictors };
+    }
+
   /**
    * Handle round end logic
    */
@@ -1539,6 +1632,8 @@ export class ServerGameState {
       openedAndFinished,
     );
 
+    // Apply prediction bonuses/penalties
+    this.applyPredictionScoring(winnerId, roundScores);
     // Store winner
     this.roundWinners.set(this.currentRound, winnerId);
 
@@ -1590,10 +1685,13 @@ export class ServerGameState {
     this.playerMelds.clear();
     this.playersOpened.clear();
 
+    this.roundPredictions.clear();
+    this.predictionRevealed = false;
+
     const totalPlayers = this.playerOrder.length;
     const startingIndex = (this.currentRound - 1) % totalPlayers;
     this.currentPlayerIndex = startingIndex;
-    this.phase = GamePhase.DRAW;
+    this.phase = GamePhase.MELD;
     this.turnNumber = 0;
 
     this.initializeDecks();

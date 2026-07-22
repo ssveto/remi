@@ -371,21 +371,14 @@ export class AIPlayer {
         (c) => !usedCardIds.has(c.id),
       );
 
-      // Cards that could extend a laid meld for an open opponent
+      // Cards that could extend any laid meld on the table
       const dangerousDiscardIds = new Set<string>();
-      const anyOpponentOpen = Array.from(
-        { length: state.numPlayers },
-        (_, i) => i !== playerIndex && logic.hasPlayerOpened(i),
-      ).some(Boolean);
-
-      if (anyOpponentOpen) {
-        for (let i = 0; i < state.numPlayers; i++) {
-          const melds = logic.getPlayerMelds(i);
-          for (const meld of melds) {
-            for (const card of cardsAvailableToDiscard) {
-              if (this.canAddCardToMeld(card, meld)) {
-                dangerousDiscardIds.add(card.id);
-              }
+      for (let i = 0; i < state.numPlayers; i++) {
+        const melds = logic.getPlayerMelds(i);
+        for (const meld of melds) {
+          for (const card of cardsAvailableToDiscard) {
+            if (this.canAddCardToMeld(card, meld)) {
+              dangerousDiscardIds.add(card.id);
             }
           }
         }

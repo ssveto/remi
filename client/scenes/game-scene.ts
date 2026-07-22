@@ -107,6 +107,9 @@ export class GameScene extends Phaser.Scene {
   private chatWheel: ChatWheel | null = null;
   private chatMessageDisplay: ChatMessageDisplay | null = null;
   private roundEndBanner?: Phaser.GameObjects.Text;
+  private predictWinContainer: Phaser.GameObjects.Container | null = null;
+  private predictionUIClosed: boolean = false;
+  private predictionRevealed: boolean = false;
 
   // -------------------------------------------------------------------------
   // State (public for handlers)
@@ -197,6 +200,7 @@ export class GameScene extends Phaser.Scene {
     this.chatWheel = null;
     this.chatMessageDisplay?.destroy();
     this.chatMessageDisplay = null;
+    this.predictWinContainer?.destroy();
 
     this.singlePlayerHandler?.destroy();
     this.multiplayerHandler?.destroy();
@@ -498,6 +502,12 @@ export class GameScene extends Phaser.Scene {
         safeZone.left,
         safeZone.top + safeZone.height * 0.2,
       );
+    if (this.predictWinContainer) {
+      this.predictWinContainer.setPosition(
+        safeZone.centerX - safeZone.width * 0.2,
+        safeZone.bottom - safeZone.height * 0.3,
+      );
+    }
   }
 
   private handleHandReorder(from: number, to: number): void {
@@ -591,11 +601,16 @@ export class GameScene extends Phaser.Scene {
       return;
     }
 
-    if (this.isMultiplayer) {
-      this.multiplayerHandler?.handleFinishingCardClick();
-    } else {
-      this.singlePlayerHandler?.handleFinishingCardClick();
-    }
+    UIHelpers.createModal(this, "Remi karta", "Jesi li siguran da želiš uzeti remi kartu? \n Imaj na umu da onda moraš i završiti igru u ovom potezu.", [
+      { text: "Da", callback: () => {
+        if (this.isMultiplayer) {
+          this.multiplayerHandler?.handleFinishingCardClick();
+        } else {
+          this.singlePlayerHandler?.handleFinishingCardClick();
+        }
+      }},
+      { text: "Ne, greška", callback: () => {} },
+    ]);
   }
 
   private handleLayMelds(): void {
@@ -612,6 +627,40 @@ export class GameScene extends Phaser.Scene {
       this.updateMeldUI();
     }
   }
+
+  private handlePredictWinClick(): void {
+      if (!this.isMultiplayer || !this.multiplayerHandler) return;
+      this.multiplayerHandler.predictWin();
+      this.hidePredictionUI();
+    }
+
+    private handleSkipPrediction(): void {
+      this.multiplayerHandler?.skipPrediction();
+      this.hidePredictionUI();
+    }
+
+    private showPredictionUI(): void {
+        if (!this.predictWinContainer) return;
+        if (this.predictionUIClosed) return;
+        if (this.predictionRevealed) return;
+        if (!this.isMyTurn) return;
+        if (this.turnNumber >= this.numPlayers) return;
+        if (this.multiplayerHandler?.hasPredicted()) return;
+
+        const players = this.getPlayersDisplayInfo();
+        const myInfo = players.find(p => p.isMe);
+        const streak = myInfo?.predictionStreak ?? 0;
+        const points = streak >= 3 ? 10 : [5, 7, 9][streak];
+        const stakesText = this.predictWinContainer.getAt(1) as Phaser.GameObjects.Text;
+        stakesText.setText(`Ako pogodiš +${points}, ako izgubiš -${points}`);
+
+        this.predictWinContainer.setVisible(true);
+      }
+
+    private hidePredictionUI(): void {
+      this.predictionUIClosed = true;
+      this.predictWinContainer?.setVisible(false);
+    }
 
   private viewPlayerMelds(playerIndex: number): void {
     const hasMelds = this.isMultiplayer
@@ -698,11 +747,38 @@ export class GameScene extends Phaser.Scene {
     );
     backBtn.setDepth(DEPTHS.UI);
     backBtn.on("pointerup", () => this.handleBackToMenu());
+
+    const questionText = this.add.text(0, -55,
+      "Šta misliš, hoćeš li pobijediti ovu rundu?",
+      { fontSize: "20px", fontFamily: FONT_FAMILIES.data, color: "#FFC107", fontStyle: "bold", align: "center" }
+    ).setOrigin(0.5);
+
+    const stakesText = this.add.text(0, -32,
+      "Ako pogodiš +X, ako izgubiš -X",
+      { fontSize: "17px", fontFamily: FONT_FAMILIES.data, color: "#cccccc" }
+    ).setOrigin(0.5);
+
+    const yesBtn = UIHelpers.createButton(this, -65, +10, "👑 Da", COLORS.WARNING, 100, 36,
+      { fillColor: 0x8b6914, textStyle: { fontSize: "15px" }, noScale: true }
+    );
+    yesBtn.on("pointerup", () => this.handlePredictWinClick());
+
+    const skipBtn = UIHelpers.createButton(this, 65, +10, "Preskoči", COLORS.SECONDARY, 100, 36,
+      { fillColor: 0x444444, textStyle: { fontSize: "15px" }, noScale: true }
+    );
+    skipBtn.on("pointerup", () => this.handleSkipPrediction());
+
+    this.predictWinContainer = this.add.container(
+      safeZone.centerX - safeZone.width * 0.3,
+      safeZone.bottom - safeZone.height * 0.5,
+      [questionText, stakesText, yesBtn, skipBtn],
+    );
+    this.predictWinContainer.setDepth(DEPTHS.UI + 1);
+    this.predictWinContainer.setVisible(false);
   }
 
 
   private createScoreDisplay(): void {
-    // Create container for score display
     const safeZone = this.currentMetrics.safeZone;
     this.scoreDisplay = this.add.container(
       safeZone.left,
@@ -717,20 +793,29 @@ export class GameScene extends Phaser.Scene {
         color: "#FFC107",
         fontStyle: "bold",
       })
-      .setOrigin(0, 0);
+      .setOrigin(0, 0)
+      .setShadow(0, 2, "rgba(0,0,0,0.6)", 4, false, true);
 
     this.standingsTitleText = this.add
-      .text(0, 35, "Rezultat ▼", {
+      .text(0, 32, "Rezultat  ▾", {
         fontSize: this.currentMetrics.fontSize.small,
         fontFamily: FONT_FAMILIES.data,
         color: "#4CAF50",
         fontStyle: "bold",
       })
       .setOrigin(0, 0)
+      .setShadow(0, 2, "rgba(0,0,0,0.6)", 4, false, true)
       .setInteractive({ useHandCursor: true });
 
-    this.standingsListContainer = this.add.container(20, 100);
-    this.standingsListContainer.setVisible(false); // Hidden by default
+    this.standingsTitleText.on("pointerover", () => {
+      this.standingsTitleText?.setAlpha(0.75);
+    });
+    this.standingsTitleText.on("pointerout", () => {
+      this.standingsTitleText?.setAlpha(1);
+    });
+
+    this.standingsListContainer = this.add.container(0, 68);
+    this.standingsListContainer.setVisible(false);
 
     this.scoreDisplay.add([
       this.roundTitleText,
@@ -743,10 +828,9 @@ export class GameScene extends Phaser.Scene {
       this.scoreDisplayShown = !this.scoreDisplayShown;
       if (this.standingsListContainer === null) return;
       this.standingsListContainer.setVisible(this.scoreDisplayShown);
-
       if (this.standingsTitleText === null) return;
       this.standingsTitleText.setText(
-        this.scoreDisplayShown ? "Rezultat ▲" : "Rezultat ▼",
+        this.scoreDisplayShown ? "Rezultat  ▴" : "Rezultat  ▾",
       );
       this.updateScoreDisplay();
     });
@@ -756,11 +840,7 @@ export class GameScene extends Phaser.Scene {
     const m = this.currentMetrics;
     if (!this.scoreDisplay || !this.standingsListContainer) return;
 
-    // 1. Always clear the old list inside the nested container
     this.standingsListContainer.removeAll(true);
-
-    // 2. If the menu is closed, we stop here
-    if (!this.scoreDisplayShown) return;
 
     if (this.standingsTitleText != null) {
       this.standingsTitleText.setFontSize(m.fontSize.small);
@@ -768,43 +848,42 @@ export class GameScene extends Phaser.Scene {
     if (this.roundTitleText != null) {
       this.roundTitleText.setFontSize(m.fontSize.small);
     }
-
     if (this.meldScoreText != null) {
       this.meldScoreText.setFontSize(m.fontSize.normal);
     }
-    // Get current standings
-    const standings = this.getCurrentStandings();
 
-    // Display rankings
+    if (!this.scoreDisplayShown) return;
+
+    const standings = this.getCurrentStandings();
+    const rowHeight = 32;
+
     standings.forEach((player, index) => {
-      const yPos = index * 40;
+      const yPos = index * rowHeight;
       const place = index + 1;
-      const crown = place === 1 ? "👑 " : "";
-      const medal =
-        place === 1
-          ? "🥇"
-          : place === 2
-            ? "🥈"
-            : place === 3
-              ? "🥉"
-              : `${place}.`;
+
+      const rankLabel =
+        place === 1 ? "🥇" : place === 2 ? "🥈" : place === 3 ? "🥉" : `${place}.`;
+
+      const color = player.isMe
+        ? "#4CAF50"
+        : player.isCurrentPlayer
+          ? "#FFC107"
+          : "#E6E6E6";
 
       const scoreText = this.add
         .text(
           0,
           yPos,
-          `${crown}${medal} ${player.name}: ${player.totalScore} pts`,
+          `${rankLabel}  ${player.name} · ${player.totalScore} pts`,
           {
             fontSize: m.fontSize.small,
             fontFamily: FONT_FAMILIES.data,
-            color: player.isMe
-              ? "#4CAF50"
-              : player.isCurrentPlayer
-                ? "#FFC107"
-                : "#FFFFFF",
+            color,
+            fontStyle: player.isMe ? "bold" : "normal",
           },
         )
-        .setOrigin(0, 0);
+        .setOrigin(0, 0)
+        .setShadow(0, 2, "rgba(0,0,0,0.6)", 4, false, true);
 
       this.standingsListContainer!.add(scoreText);
     });
@@ -832,6 +911,10 @@ export class GameScene extends Phaser.Scene {
 
   public getTotalScores(): Map<number | string, number> {
     return this.totalScores;
+  }
+  public resetPredictionUI(): void {
+    this.predictionUIClosed = false;
+    this.predictionRevealed = false;
   }
 
   // ==========================================================================
@@ -1017,6 +1100,7 @@ export class GameScene extends Phaser.Scene {
     this.phaseText?.setText(this.isMyTurn ? phaseNames[this.currentPhase] : "");
     this.turnIndicator?.setText(this.isMyTurn ? "TI SI NA REDU" : "SACEKAJ...");
     this.turnIndicator?.setColor(this.isMyTurn ? "#4CAF50" : "#FFC107");
+    this.showPredictionUI();
   }
 
   updateMeldUI(): void {
@@ -1053,6 +1137,11 @@ export class GameScene extends Phaser.Scene {
         validation.meetsOpenRequirement;
       this.meldButton.setVisible(show);
     }
+  }
+
+  public setPredictionRevealed(value: boolean): void {
+    this.predictionRevealed = value;
+    if (value) this.hidePredictionUI();
   }
 
   public updateScores(): void {
@@ -1276,6 +1365,7 @@ export class GameScene extends Phaser.Scene {
         isCurrentPlayer: p.id === state.currentPlayerId,
         isMe: p.id === this.myPlayerId,
         score: this.totalScores.get(p.id) || 0, // Get cumulative score
+        predictionStreak: (p as any).predictionStreak || 0,
       }));
     } else if (this.singlePlayerHandler) {
       const logic = this.singlePlayerHandler.getLogic();

@@ -76,6 +76,9 @@ export const SocketEvent = {
   CARD_ADDED_TO_MELD: "cardAddedToMeld",
   GAME_OVER: "gameOver",
 
+  PREDICT_WIN: "predictWin",
+  PREDICTION_REVEAL: "predictionReveal",
+
   // Chat & Social
   CHAT_MESSAGE: "chatMessage",
   EMOTE: "emote",
@@ -244,6 +247,9 @@ export interface GameStateUpdate {
 
   discardCardDrawnId?: string | null;
 
+  predictionRevealed: boolean;
+  playerPredictions?: Array<{ playerId: string; predictedWin: boolean }>;
+
   // Game metadata
   turnNumber: number;
   gameStartTime: number;
@@ -267,6 +273,7 @@ export interface PlayerState {
   isCurrentPlayer: boolean;
   isConnected: boolean;
   score: number;
+  predictionStreak: number; // 0–3+ (always visible)
 }
 
 export interface RoomState {
@@ -339,4 +346,12 @@ export interface Emote {
   playerName: string;
   emoteType: EmoteType;
   timestamp: number;
+}
+
+export interface PredictWinRequest {
+  roomId: string;
+}
+
+export interface PredictionRevealData {
+  predictors: Array<{ playerId: string; playerName: string }>;
 }

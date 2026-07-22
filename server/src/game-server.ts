@@ -35,6 +35,7 @@ import type {
   CreateRoomRequest,
   LeaveRoomRequest,
   LeaveRoomResponse,
+  PredictWinRequest,
   RejoinRoomRequest,
   RoundEndedData,
   RoundStartedData,
@@ -561,6 +562,16 @@ export class GameServer {
           },
         ),
       );
+
+      socket.on(SocketEvent.PREDICT_WIN, wrapHandler(SocketEvent.PREDICT_WIN, (socket, data: PredictWinRequest) => {
+        const { playerId, gameState } = this.getGameContext(socket, data.roomId);
+        if (!playerId || !gameState) return;
+        const result = gameState.registerPrediction(playerId);
+        if (!result.success) {
+          socket.emit(SocketEvent.ERROR, result.error);
+        }
+        // No broadcast needed — prediction is private until reveal
+      }));
 
       // Game actions
       socket.on(
@@ -1275,6 +1286,11 @@ export class GameServer {
     if (aiManager) {
       const actorIndex = gameState.playerOrderIds.indexOf(playerId);
       aiManager.notifyOpponentAction(actorIndex, "discard", result.card);
+    }
+
+    // Check if predictions were just revealed (all first turns complete)
+    if (gameState.isPredictionRevealed()) {
+      this.emitToRoom(data.roomId, SocketEvent.PREDICTION_REVEAL, gameState.getPredictionRevealData());
     }
 
     // Check for round end (not necessarily game end)

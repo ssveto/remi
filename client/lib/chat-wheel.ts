@@ -17,7 +17,7 @@ const WHEEL_OPTIONS = [
 
 const RADIUS = 180;
 const PILL_RADIUS = 18;
-const TRIGGER_RADIUS = 50;
+const TRIGGER_RADIUS = 45;
 const PILL_W = 150;
 const PILL_H = 46;
 

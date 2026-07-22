@@ -13,6 +13,7 @@ import {
   ChatMessage,
   GamePhase,
   MyHandUpdatePayload,
+  PredictionRevealData,
 } from "../../../shared/types/socket-events";
 
 import {
@@ -78,6 +79,8 @@ export interface MultiplayerSceneInterface {
   showConnectionOverlay: (message: string) => void;
   hideConnectionOverlay: () => void;
 
+  setPredictionRevealed: (value: boolean) => void;
+  resetPredictionUI: () => void;
 
   showUndoOption: (
     cardGO: CardGameObject,
@@ -136,6 +139,10 @@ export class MultiplayerHandler {
   private currentRound: number = 1;
   private totalRounds: number = 10;
 
+  private hasPredictedThisRound: boolean = false;
+  private predictorIds: Set<string> = new Set(); // player IDs who predicted win
+  private predictionRevealed: boolean = false;
+
   private actionTimeoutId: ReturnType<typeof setTimeout> | null = null;
   private resyncTimeoutId: ReturnType<typeof setTimeout> | null = null;
 
@@ -172,6 +179,18 @@ export class MultiplayerHandler {
     return this.currentServerState;
   }
 
+  predictWin(): void {
+      this.hasPredictedThisRound = true;
+      this.networkManager.predictWin();
+  }
+  skipPrediction(): void {
+     this.hasPredictedThisRound = true;
+   }
+
+   hasPredicted(): boolean {
+     return this.hasPredictedThisRound;
+   }
+
   getMyPlayerId(): string {
     return this.myPlayerId;
   }
@@ -190,6 +209,7 @@ export class MultiplayerHandler {
   getPlayerMelds(playerIndex: number): CardData[][] {
     return this.currentServerState?.players[playerIndex]?.melds ?? [];
   }
+
 
   destroy(): void {
     const events = [
@@ -768,6 +788,12 @@ export class MultiplayerHandler {
       this.handlePlayerReconnected(data);
     });
 
+    this.networkManager.on(SocketEvent.PREDICTION_REVEAL, (data: PredictionRevealData) => {
+      this.predictionRevealed = true;
+      this.predictorIds = new Set(data.predictors.map(p => p.playerId));
+      this.gameScene.playerIconManager.updatePredictions(this.predictorIds, this.myPlayerId);
+    });
+
     this.networkManager.on(
       SocketEvent.UNDO_CONFIRMED,
       (data: { type: string }) => {
@@ -1024,6 +1050,17 @@ export class MultiplayerHandler {
       this.gameScene.finishingCardSprite.setVisible(false);
     }
 
+    if (state.predictionRevealed) {
+      this.predictionRevealed = true;
+      if (state.playerPredictions) {
+        this.predictorIds = new Set(
+          state.playerPredictions.filter(p => p.predictedWin).map(p => p.playerId),
+        );
+        this.gameScene.playerIconManager.updatePredictions(this.predictorIds, this.myPlayerId);
+      }
+      this.gameScene.setPredictionRevealed?.(true);
+    }
+
     this.gameScene.setIsMyTurn(StateSync.isMyTurn(state, this.myPlayerId));
     this.gameScene.setCurrentPhase(state.phase as GamePhase);
     this.gameScene.setTurnNumber(state.turnNumber);
@@ -1122,7 +1159,6 @@ export class MultiplayerHandler {
 
     // Reset scene state explicitly — prevents stale phase/turn blocking draws
     this.gameScene.setIsMyTurn(false); // ← add
-    this.gameScene.setCurrentPhase(GamePhase.DRAW); // ← add
     this.gameScene.updatePhaseUI(); // ← add
 
     this.boardCreated = false;
@@ -1132,6 +1168,13 @@ export class MultiplayerHandler {
     this.resetDrawTracking();
     this.stateChangeTracker.reset();
     this.currentServerState = null;
+    this.hasPredictedThisRound = false;
+    this.predictionRevealed = false;
+    this.predictorIds.clear();
+    this.gameScene.resetPredictionUI();
+
+    this.hasPredictedThisRound = false;
+    this.predictorIds.clear();
 
     this.isActionPending = false;
     this.clearActionTimeout();

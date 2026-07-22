@@ -78,7 +78,7 @@ export class Remi {
   public newGame(numPlayers: number = 2, startingPlayer: number = 0): void {
     this.#numPlayers = numPlayers;
     this.#currentPlayer = startingPlayer;
-    this.#phase = GamePhase.DRAW;
+    this.#phase = GamePhase.MELD;
     this.#turnNumber = 0;
 
     this.#drewFromDiscard = false;
@@ -135,6 +135,10 @@ export class Remi {
         this.#deck.shuffle();
       }
     }
+
+    const startingPlayerCard = this.#deck.draw()!;
+    startingPlayerCard.flip();
+    this.#playerHands[startingPlayer].push(startingPlayerCard);
 
     const nonJokers = this.#deck.drawPile.filter(
       (card) => !this.#isJoker(card),

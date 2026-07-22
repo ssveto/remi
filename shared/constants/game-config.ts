@@ -13,6 +13,7 @@ export const GAME_CONFIG = {
 
   // Hand configuration
   INITIAL_HAND_SIZE: 14,
+  STARTING_PLAYER_HAND_SIZE: 15,
   MAX_HAND_SIZE: 15,
 
   // Deck configuration

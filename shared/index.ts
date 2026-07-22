@@ -31,7 +31,9 @@ export type {
   ChatMessage,
   RoomState,
   Emote,
-  MyHandUpdatePayload
+  MyHandUpdatePayload,
+  PredictWinRequest,
+  PredictionRevealData,
 } from "./types/socket-events";
 
 // Validation
