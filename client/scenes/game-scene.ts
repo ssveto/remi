@@ -749,7 +749,7 @@ export class GameScene extends Phaser.Scene {
     backBtn.on("pointerup", () => this.handleBackToMenu());
 
     const questionText = this.add.text(0, -55,
-      "Šta misliš, hoćeš li pobijediti ovu rundu?",
+      "Šta misliš, hoćeš li uzeti ovu rundu?",
       { fontSize: "27px", fontFamily: FONT_FAMILIES.data, color: "#FFC107", fontStyle: "bold", align: "center" }
     ).setOrigin(0.5);
 

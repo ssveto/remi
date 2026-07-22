@@ -280,7 +280,7 @@ export class PlayerIconManager {
     // Card count "pill" — rounded background drawn behind a plain text label
       const cardCountBg = this.scene.add.graphics().setPosition(-50, 0);
       const cardCount = this.scene.add
-        .text(-50, 0, `${player.handSize}`, {
+        .text(-55, 0, `${player.handSize}`, {
           fontSize: PLAYER_ICON_CONFIG.COUNT_FONT_SIZE,
           fontFamily: FONT_FAMILIES.data,
           color: "#ffffff",
@@ -370,35 +370,34 @@ export class PlayerIconManager {
     if (totalPlayers > 6) {
         // Two-column layout
       const columnWidth = 140 * uiScale;
-        const perColumn = Math.ceil(opponentCount / 2);
+      const maxRightIcons = 6;
+      let rightIndex = 1;  // self is at index 0
+      let leftIndex = 0;
 
-        let col2Index = 0;
-        let col1Index = 0;
+      players.forEach((player, playerIndex) => {
+        const container = player.isMe
+            ? (this.selfIcon?.container ?? null)
+            : (this.playerIcons.get(playerIndex)?.container ?? null);
+        if (!container) return;
 
-        players.forEach((player, playerIndex) => {
-            const container = player.isMe
-                ? (this.selfIcon?.container ?? null)
-                : (this.playerIcons.get(playerIndex)?.container ?? null);
-            if (!container) return;
+        container.setScale(uiScale);
 
-            container.setScale(uiScale);
+        if (player.isMe) {
+          container.setPosition(anchorX, anchorY);
+          rightIndex = 1;
+            return;
+        }
 
-            if (player.isMe) {
-              container.setPosition(anchorX, anchorY);
-              col1Index = 1;
-                return;
-            }
-
-            if (col1Index < perColumn) {
-                const y = anchorY + col1Index * PLAYER_ICON_CONFIG.SPACING * uiScale;
-                container.setPosition(anchorX, y);
-                col1Index++;
-            } else {
-                const y = anchorY + col2Index * PLAYER_ICON_CONFIG.SPACING * uiScale;
-                container.setPosition(anchorX - columnWidth, y);
-                col2Index++;
-            }
-        });
+        if (rightIndex < maxRightIcons) {
+            const y = anchorY + rightIndex * PLAYER_ICON_CONFIG.SPACING * uiScale;
+            container.setPosition(anchorX, y);
+            rightIndex++;
+        } else {
+            const y = anchorY + leftIndex * PLAYER_ICON_CONFIG.SPACING * uiScale;
+            container.setPosition(anchorX - columnWidth, y);
+            leftIndex++;
+        }
+      });
     } else {
         // Single column (current behavior)
         let iconIndex = 0;
