@@ -750,12 +750,12 @@ export class GameScene extends Phaser.Scene {
 
     const questionText = this.add.text(0, -55,
       "Šta misliš, hoćeš li pobijediti ovu rundu?",
-      { fontSize: "20px", fontFamily: FONT_FAMILIES.data, color: "#FFC107", fontStyle: "bold", align: "center" }
+      { fontSize: "23px", fontFamily: FONT_FAMILIES.data, color: "#FFC107", fontStyle: "bold", align: "center" }
     ).setOrigin(0.5);
 
     const stakesText = this.add.text(0, -32,
       "Ako pogodiš +X, ako izgubiš -X",
-      { fontSize: "17px", fontFamily: FONT_FAMILIES.data, color: "#cccccc" }
+      { fontSize: "20px", fontFamily: FONT_FAMILIES.data, color: "#cccccc" }
     ).setOrigin(0.5);
 
     const yesBtn = UIHelpers.createButton(this, -65, +10, "👑 Da", COLORS.WARNING, 100, 36,
@@ -814,7 +814,7 @@ export class GameScene extends Phaser.Scene {
       this.standingsTitleText?.setAlpha(1);
     });
 
-    this.standingsListContainer = this.add.container(0, 68);
+    this.standingsListContainer = this.add.container(10, 68);
     this.standingsListContainer.setVisible(false);
 
     this.scoreDisplay.add([

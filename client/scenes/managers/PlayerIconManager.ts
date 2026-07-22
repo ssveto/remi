@@ -68,7 +68,7 @@ export const PLAYER_ICON_CONFIG = {
 
   // Text styles
   NAME_FONT_SIZE: "16px",
-  COUNT_FONT_SIZE: "14px",
+  COUNT_FONT_SIZE: "16px",
 } as const;
 
 //const HALO_DEBUG_STATE: TensionState = "WARNING";
