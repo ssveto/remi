@@ -686,7 +686,7 @@ export class ServerGameState {
         return { success: true, card };
     }
 
-    if (isJoker(card) && hand.length < 1) {
+    if (isJoker(card)) {
         // Joker discard — set bonus flag, don't end turn yet
         // Must have at least 1 other card to discard as bonus
         if (hand.length < 1) {

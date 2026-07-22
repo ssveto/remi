@@ -24,7 +24,7 @@ export const PLAYER_ICON_CONFIG = {
   // Prediction crown
   CROWN: {
     FONT_SIZE: "20px",
-    OFFSET_Y: -22,        // sits just above the name text, inside the circle
+    OFFSET_Y: -20,        // sits just above the name text, inside the circle
     POP_DURATION: 220,
     POP_EASE: "Back.easeOut",
     IDLE_FLOAT_PX: 3,      // gentle bob once it's settled — keeps it feeling alive
