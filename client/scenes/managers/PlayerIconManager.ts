@@ -369,7 +369,7 @@ export class PlayerIconManager {
 
     if (totalPlayers > 6) {
         // Two-column layout
-      const columnWidth = 140 * uiScale;
+      const columnWidth = 145 * uiScale;
       const maxRightIcons = 6;
       let rightIndex = 1;  // self is at index 0
       let leftIndex = 0;

@@ -641,11 +641,15 @@ export class GameScene extends Phaser.Scene {
 
     private showPredictionUI(): void {
         if (!this.predictWinContainer) return;
-        if (this.predictionUIClosed) return;
-        if (this.predictionRevealed) return;
-        if (!this.isMyTurn) return;
-        if (this.turnNumber >= this.numPlayers) return;
-        if (this.multiplayerHandler?.hasPredicted()) return;
+
+        const shouldShow = !this.predictionUIClosed
+          && !this.predictionRevealed
+          && this.isMyTurn
+          && this.turnNumber < this.numPlayers
+          && !this.multiplayerHandler?.hasPredicted();
+
+        this.predictWinContainer.setVisible(shouldShow);
+        if (!shouldShow) return;
 
         const players = this.getPlayersDisplayInfo();
         const myInfo = players.find(p => p.isMe);
@@ -653,8 +657,6 @@ export class GameScene extends Phaser.Scene {
         const points = streak >= 3 ? 10 : [5, 7, 9][streak];
         const stakesText = this.predictWinContainer.getAt(1) as Phaser.GameObjects.Text;
         stakesText.setText(`Ako pogodiš +${points}, ako izgubiš -${points}`);
-
-        this.predictWinContainer.setVisible(true);
       }
 
     private hidePredictionUI(): void {
