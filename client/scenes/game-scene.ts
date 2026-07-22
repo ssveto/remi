@@ -753,17 +753,17 @@ export class GameScene extends Phaser.Scene {
       { fontSize: "27px", fontFamily: FONT_FAMILIES.data, color: "#FFC107", fontStyle: "bold", align: "center" }
     ).setOrigin(0.5);
 
-    const stakesText = this.add.text(0, -32,
+    const stakesText = this.add.text(0, -28,
       "Ako pogodiš +X, ako izgubiš -X",
       { fontSize: "24px", fontFamily: FONT_FAMILIES.data, color: "#cccccc" }
     ).setOrigin(0.5);
 
-    const yesBtn = UIHelpers.createButton(this, -65, +20, "👑 Da", COLORS.WARNING, 100, 36,
-      { fillColor: 0x8b6914, textStyle: { fontSize: "29px" }, noScale: true }
+    const yesBtn = UIHelpers.createButton(this, -65, +20, "👑 Da", COLORS.WARNING, 120, 50,
+      { fillColor: 0x8b6914, textStyle: { fontSize: "20px" }, noScale: true }
     );
     yesBtn.on("pointerup", () => this.handlePredictWinClick());
 
-    const skipBtn = UIHelpers.createButton(this, 65, +20, "Preskoči", COLORS.SECONDARY, 100, 36,
+    const skipBtn = UIHelpers.createButton(this, 65, +20, "Preskoči", COLORS.SECONDARY, 120, 50,
       { fillColor: 0x444444, textStyle: { fontSize: "20px" }, noScale: true }
     );
     skipBtn.on("pointerup", () => this.handleSkipPrediction());
