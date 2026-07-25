@@ -11,6 +11,19 @@ export function setAccessToken(token: string): void {
   localStorage.setItem("accessToken", token);
 }
 
+export function getJwtExpiry(token: string): number | null {
+  try {
+    const payloadBase64 = token.split(".")[1];
+    if (!payloadBase64) return null;
+    const base64 = payloadBase64.replace(/-/g, "+").replace(/_/g, "/");
+    const json = atob(base64);
+    const payload = JSON.parse(json);
+    return typeof payload.exp === "number" ? payload.exp : null;
+  } catch {
+    return null;
+  }
+}
+
 function authHeaders(isStateChange: boolean): Record<string, string> {
   const headers: Record<string, string> = {};
   const tok = getAccessToken();
@@ -20,21 +33,35 @@ function authHeaders(isStateChange: boolean): Record<string, string> {
   return headers;
 }
 
-// Retry once on 401 by calling /api/auth/refresh (uses the httpOnly refresh cookie)
-async function refreshAccessToken(): Promise<string | null> {
-  try {
-    const res = await fetch(`${serverUrl()}/api/auth/refresh`, {
-      method: "POST",
-      credentials: "include",
-      headers: { "X-Requested-With": "XMLHttpRequest" }, // CSRF guard
-    });
-    if (!res.ok) return null;
-    const data = (await res.json()) as { accessToken: string };
-    setAccessToken(data.accessToken);
-    return data.accessToken;
-  } catch {
-    return null;
-  }
+let activeRefreshPromise: Promise<string | null> | null = null;
+
+export async function refreshAccessToken(): Promise<string | null> {
+  if (activeRefreshPromise) return activeRefreshPromise;
+
+  activeRefreshPromise = (async () => {
+    try {
+      const res = await fetch(`${serverUrl()}/api/auth/refresh`, {
+        method: "POST",
+        credentials: "include",
+        headers: { "X-Requested-With": "XMLHttpRequest" }, // CSRF guard
+      });
+      if (!res.ok) {
+        // refresh token invalid/expired — drop the stale access token
+        localStorage.removeItem("accessToken");
+        return null;
+      }
+      const data = (await res.json()) as { accessToken: string };
+      setAccessToken(data.accessToken);
+      return data.accessToken;
+    } catch {
+      localStorage.removeItem("accessToken");
+      return null;
+    } finally {
+      activeRefreshPromise = null;
+    }
+  })();
+
+  return activeRefreshPromise;
 }
 
 // The single fetch wrapper every endpoint in this file should use.

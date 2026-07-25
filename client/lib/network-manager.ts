@@ -29,6 +29,7 @@ import {
   RoundEndedData,
   RoundStartedData,
 } from "../../shared/types/socket-events";
+import { getJwtExpiry, refreshAccessToken } from "./auth";
 
 const debug = (import.meta as any).env?.DEV
   ? (...args: unknown[]) => console.log(...args)
@@ -90,23 +91,6 @@ export class NetworkManager extends EventEmitter {
       this.socket = null;
     }
 
-    const savedToken = localStorage.getItem("accessToken");
-    let accessToken: string | undefined = savedToken ?? undefined;
-      if (!accessToken) {
-        try {
-          const res = await fetch(`${url}/api/auth/refresh`, {
-            method: "POST",
-            credentials: "include",
-            headers: { "X-Requested-With": "XMLHttpRequest" },
-          });
-          if (res.ok) {
-            const data = await res.json() as { accessToken: string };
-            accessToken = data.accessToken;
-            localStorage.setItem("accessToken", accessToken) ;
-          }
-        } catch { /* not logged in */ }
-      }
-
     const socket = io(url, {
       reconnection: true,
       reconnectionAttempts: 15,
@@ -115,7 +99,14 @@ export class NetworkManager extends EventEmitter {
       timeout: 5000,
       rememberUpgrade: true,
       withCredentials: true,
-      auth: { token: accessToken },
+      auth: async (cb) => {
+        let tok = localStorage.getItem("accessToken");
+        const exp = tok ? getJwtExpiry(tok) : null;
+        if (!tok || !exp || exp * 1000 < Date.now() + 30000) {
+          tok = await refreshAccessToken();
+        }
+        cb({ token: tok ?? undefined });
+      },
     });
     this.socket = socket;
     return new Promise((resolve, reject) => {
