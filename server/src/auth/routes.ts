@@ -4,6 +4,7 @@ import { ENV } from "../config/env";
 import { verify, JwtPayload } from "./jwt";
 import crypto from "crypto";
 import rateLimit from "express-rate-limit";
+import { getAvatarUrl } from "src/db/player.repository";
 
 interface AuthUser extends JwtPayload {
   token: string;
@@ -75,16 +76,17 @@ router.get(
 );
 
 // Get current user from JWT cookie
-router.get("/auth/me", authDefaultLimiter, (req: Request, res: Response) => {
+router.get("/auth/me", authDefaultLimiter, async (req: Request, res: Response) => {
   try {
     const token = req.cookies?.jwt;
     if (!token) return res.status(401).json({ error: "Not authenticated" });
     const payload = verify(token);
+    const avatarUrl = await getAvatarUrl(payload.playerId);
     res.json({
       playerId: payload.playerId,
       accountId: payload.accountId,
       displayName: payload.displayName,
-      avatarUrl: payload.avatarUrl,
+      avatarUrl: avatarUrl ?? undefined,
     });
   } catch {
     res.status(401).json({ error: "Invalid or expired token" });
