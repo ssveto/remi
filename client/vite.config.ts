@@ -23,8 +23,9 @@ export default defineConfig({
   // },
   server: {
     // 1. Allow Vite to respond to the Cloudflare tunnel domain
-    allowedHosts: [".trycloudflare.com"],
-
+    //allowedHosts: [".trycloudflare.com"],
+    //The developer should only add the specific tunnel host (e.g. allowedHosts: ["remi-abc123.trycloudflare.com"]) when actively tunneling — not a catch-all.
+    //Also add a comment above explaining: "Set specific tunnel host here when using cloudflared; never use a wildcard suffix."
     // 2. Map incoming tunnel endpoints down to your local backend server port
     proxy: {
       // For real-time WebSockets (e.g., Socket.io)
@@ -37,6 +38,10 @@ export default defineConfig({
       "/api": {
         target: "http://localhost:3000",
         changeOrigin: true,
+      },
+      "/uploads": {
+          target: "http://127.0.0.1:3000",
+          changeOrigin: true,
       },
     },
   },

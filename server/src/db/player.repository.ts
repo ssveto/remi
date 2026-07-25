@@ -28,6 +28,29 @@ export async function updateDisplayName(playerId: string, newName: string) {
     .where(eq(players.id, playerId));
 }
 
+export async function getAvatarUrl(playerId: string): Promise<string | null> {
+  const rows = await db
+    .select({ avatarUrl: players.avatarUrl })
+    .from(players)
+    .where(eq(players.id, playerId))
+    .limit(1);
+  return rows[0]?.avatarUrl ?? null;
+}
+
+export async function updateAvatarUrl(playerId: string, url: string) {
+  await db
+    .update(players)
+    .set({ avatarUrl: url })
+    .where(eq(players.id, playerId));
+}
+
+export async function clearAvatarUrl(playerId: string) {
+  await db
+    .update(players)
+    .set({ avatarUrl: null })
+    .where(eq(players.id, playerId));
+}
+
 export async function getChatWheel(playerId: string): Promise<string[]> {
   const rows = await db
     .select({ messages: players.chatWheelMessages })

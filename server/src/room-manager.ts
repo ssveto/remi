@@ -47,6 +47,9 @@ export class RoomManager {
       throw createError(ErrorCode.ROOM_LIMIT_REACHED, "Server is full");
     }
     if (password) {
+      if (password.length > 200) {
+        password = password.slice(0, 200);
+      }
       const { hashPassword } = await import("./utils/password-hash");
       password = await hashPassword(password);
     }
@@ -116,6 +119,14 @@ export class RoomManager {
         "Player reconnected; grace timeout cancelled",
       );
       return { success: true, room };
+    }
+
+    if (password) {
+      if (password.length > 200) {
+        password = password.slice(0, 200);
+      }
+      const { hashPassword } = await import("./utils/password-hash");
+      password = await hashPassword(password);
     }
 
     // Check password for private rooms
@@ -198,6 +209,7 @@ export class RoomManager {
     // Update socket and reconnect status
     existingPlayer.isConnected = true;
     existingPlayer.name = player.name;
+    if (player.avatarUrl) existingPlayer.avatarUrl = player.avatarUrl;
     if (room.hostId === player.id) {
       existingPlayer.isHost = true;
     }

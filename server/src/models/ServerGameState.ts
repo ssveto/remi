@@ -37,6 +37,7 @@ export class ServerGameState {
   private gameId: string;
   private playerOrder: string[]; // Player IDs in turn order
   private playerNames: Map<string, string> = new Map();
+  private playerAvatarUrls: Map<string, string> = new Map();
   private currentPlayerIndex: number = 0;
   private phase: GamePhase = GamePhase.DRAW;
   private turnNumber: number = 0;
@@ -103,10 +104,12 @@ export class ServerGameState {
     playerIds: string[],
     playerNames: Map<string, string>,
     totalRounds: number = 10,
+    playerAvatarUrls?: Map<string, string>,
   ) {
     this.gameId = uuidv4();
     this.playerOrder = [...playerIds];
     this.playerNames = playerNames;
+    if (playerAvatarUrls) this.playerAvatarUrls = playerAvatarUrls
     this.gameStartedAt = Date.now();
     this.totalRounds = totalRounds;
     this.numDecks = getNumDecks(playerIds.length);
@@ -452,7 +455,7 @@ export class ServerGameState {
         {
           playerId,
           cardId,
-          handCardIds: hand.map((c) => c.id), // Let's see what they actually have
+          handCardCount: hand.length,
         },
         "⚠️ addToMeld failed: Card not found in player hand",
       );
@@ -1054,8 +1057,13 @@ export class ServerGameState {
       isConnected: this.playerConnected.get(playerId) ?? true,
       score: this.cumulativeScores.get(playerId) || 0,
       predictionStreak: this.predictionStreaks.get(playerId) || 0,
+      avatarUrl: this.playerAvatarUrls.get(playerId),
     };
   }
+
+  public updatePlayerAvatarUrl(playerId: string, url: string): void {
+      this.playerAvatarUrls.set(playerId, url);
+    }
 
   /**
    * Calculate a player's current meld score

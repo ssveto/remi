@@ -3,6 +3,7 @@ import express, { RequestHandler } from "express";
 import { createServer } from "http";
 import { Server } from "socket.io";
 import cors from "cors";
+import fs from "node:fs";
 import { GameServer } from "./game-server";
 import path from "node:path";
 import helmet from "helmet";
@@ -10,9 +11,10 @@ import proxyaddr from "proxy-addr";
 import rateLimit from "express-rate-limit";
 import { RateLimiterMemory } from "rate-limiter-memory";
 import { Request, Response, NextFunction } from "express";
-import { ENV, SERVER_ROOT } from "./config/env";
+import { ENV, SERVER_ROOT,  AVATAR_UPLOAD_PATH } from "./config/env";
 import logger from "./utils/logger";
 import { pool } from "./db";
+import multer from "multer";
 import {
   getLeaderboardByWins,
   getMatchHistoryByPlayer,
@@ -24,6 +26,9 @@ import {
   getStatsByPlayerId,
   setChatWheel,
   updateDisplayName,
+  getAvatarUrl,
+  updateAvatarUrl,
+  clearAvatarUrl,
 } from "./db/player.repository";
 import cookieParser from "cookie-parser";
 import passport from "passport";
@@ -34,6 +39,26 @@ import cookie from "cookie";
 import { verify, sign } from "./auth/jwt";
 import { createError, ErrorCode } from "../../shared/index";
 import { sanitizeChatMessage, sanitizePlayerName } from "./utils/sanitize";
+import sharp from "sharp";
+
+type AvatarImageType = "jpeg" | "png" | "webp";
+
+function detectImageType(buf: Buffer): AvatarImageType | null {
+  if (buf.length < 12) return null;
+  // JPEG: FF D8 FF
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return "jpeg";
+  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  if (
+    buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47 &&
+    buf[4] === 0x0d && buf[5] === 0x0a && buf[6] === 0x1a && buf[7] === 0x0a
+  ) return "png";
+  // WebP: "RIFF....WEBP"
+  if (
+    buf[0] === 0x52 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x46 &&
+    buf[8] === 0x57 && buf[9] === 0x45 && buf[10] === 0x42 && buf[11] === 0x50
+  ) return "webp";
+  return null;
+}
 
 export function createGameApp() {
   const app = express();
@@ -52,23 +77,43 @@ export function createGameApp() {
     helmet({
       contentSecurityPolicy: {
         directives: {
-          ...helmet.contentSecurityPolicy.getDefaultDirectives(),
-          "img-src": ["'self'", "data:", "blob:"],
+          "default-src": ["'self'"],
+          "img-src": ["'self'", "data:", "blob:", "https:"],
+          "connect-src": ["'self'", "wss:", "https:"],
+          "script-src": ["'self'"],
+          "style-src": ["'self'", "'unsafe-inline'"],
+          "frame-ancestors": ["'none'"],
+          "base-uri": ["'self'"],
+          "form-action": ["'self'"],
         },
       },
     }),
   );
 
   const limiter = rateLimit({
-    windowMs: ENV.RATE_LIMIT_WINDOW_MS,
-    max: ENV.RATE_LIMIT_MAX_REQUESTS,
-    message: { error: "Too many requests, please try again later." },
-  });
-  app.use("/rooms", limiter);
+      windowMs: ENV.RATE_LIMIT_WINDOW_MS,
+      max: ENV.RATE_LIMIT_MAX_REQUESTS,
+      message: { error: "Too many requests, please try again later." },
+    });
+    app.use("/rooms", limiter);
+    app.use("/health", limiter);
 
   app.use(express.json({ limit: "100kb" }) as RequestHandler);
   app.use(passport.initialize() as RequestHandler);
   app.use(cookieParser());
+
+  const avatarUpload = multer({
+    storage: multer.memoryStorage(),
+    limits: { fileSize: 5 * 1024 * 1024 },
+    fileFilter: (_req, file, cb) => {
+      const allowed = ["image/jpeg", "image/png", "image/webp"];
+      if (allowed.includes(file.mimetype)) {
+        cb(null, true);
+      } else {
+        cb(new Error("Only JPEG, PNG, and WebP images are allowed"));
+      }
+    },
+  });
 
   // Custom header CSRF protection for state-changing routes
   app.use("/api", (req: Request, res: Response, next: NextFunction) => {
@@ -108,41 +153,32 @@ export function createGameApp() {
     pingInterval: 15000,
   });
 
-  // Socket.io rate limiting + auth
-    const ioLimiter = new RateLimiterMemory({ points: 100, duration: 60 });
+  io.use((socket, next) => {
+    try {
+      const raw = socket.handshake.headers.cookie;
+      const parsed = raw ? cookie.parse(raw) : {};
+      const token = parsed.jwt;
 
-    // Get Express's trust proxy configuration function
-    const trustProxyFn = app.get("trust proxy fn");
-
-    io.use((socket, next) => {
-      if (io.engine.clientsCount >= 500) {
-        return next(new Error("Server is full — try again later"));
+      if (token) {
+        // Valid JWT found -> Registered User
+        const payload = verify(token);
+        socket.data.accountId = payload.accountId;
+        socket.data.playerId = payload.playerId;
+        socket.data.avatarUrl = payload.avatarUrl;
+        socket.data.isGuest = false;
+      } else {
+        // No token -> Guest User
+        socket.data.accountId = undefined;
+        socket.data.isGuest = true;
       }
 
-      // Safely parse IP from socket request using Express trust rules
-      const clientIp = ENV.TRUST_PROXY
-        ? proxyaddr(socket.request, trustProxyFn)
-        : socket.handshake.address;
-    ioLimiter
-      .consume(clientIp)
-      .then(() => {
-        try {
-          const rawCookie = socket.handshake.headers.cookie;
-          if (rawCookie) {
-            const parsed = cookie.parse(rawCookie);
-            const token = parsed.jwt;
-            if (token) {
-              const payload = verify(token);
-              socket.data.accountId = payload.accountId;
-              socket.data.playerId = payload.playerId;
-            }
-          }
-        } catch {
-          // invalid/expired → guest
-        }
-        next();
-      })
-      .catch(() => next(new Error("Too many connections")));
+      next();
+    } catch (err) {
+      // Expired or bad token -> Treat as Guest instead of throwing an error
+      socket.data.accountId = undefined;
+      socket.data.isGuest = true;
+      next();
+    }
   });
 
   const gameServer = new GameServer(io, process.env.SKIP_AI_POOL === "true");
@@ -168,10 +204,23 @@ export function createGameApp() {
     }
   });
 
+  const strictLimiter = rateLimit({
+      windowMs: 60000,
+      max: 10,
+      message: { error: "Too many requests, please try again later." },
+    });
+
   app.get(
     "/api/players/by-account/:accountId/matches",
+    strictLimiter,
     requireAuth,
     async (req, res) => {
+      if (req.params.accountId !== req.user!.accountId) {
+        res
+          .status(403)
+          .json(createError(ErrorCode.UNAUTHORIZED, "Cannot view other players' match history"));
+        return;
+      }
       try {
         const player = await findByAccountId(req.params.accountId);
         if (!player) {
@@ -190,7 +239,7 @@ export function createGameApp() {
     },
   );
 
-  app.patch("/api/players/me/display-name", requireAuth, async (req, res) => {
+  app.patch("/api/players/me/display-name", strictLimiter, requireAuth, async (req, res) => {
     const { displayName } = req.body as { displayName?: string };
     // ✅ 1. Centralized sanitization (Unicode NFC, whitespace collapsing, emoji/control char stripping)
     const sanitized = sanitizePlayerName(displayName ?? "");
@@ -213,6 +262,7 @@ export function createGameApp() {
         playerId: req.user!.playerId,
         accountId: req.user!.accountId,
         displayName: sanitized,
+        avatarUrl: req.user!.avatarUrl,
       });
       res.cookie("jwt", token, {
         httpOnly: true,
@@ -224,12 +274,146 @@ export function createGameApp() {
         playerId: req.user!.playerId,
         accountId: req.user!.accountId,
         displayName: sanitized,
+        avatarUrl: req.user!.avatarUrl,
       });
     } catch (err) {
       logger.error({ err }, "display-name update failed");
       res.status(500).json(createError(ErrorCode.INTERNAL_SERVER_ERROR));
     }
   });
+
+  const avatarUploadLimiter = rateLimit({
+    windowMs: 10 * 60 * 1000,  // 10 minutes
+    max: 5,                    // 5 uploads per IP per window
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { error: "Too many avatar uploads, please try later." },
+  });
+
+  app.post("/api/players/me/avatar", avatarUploadLimiter, requireAuth, (req, res) => {
+    avatarUpload.single("avatar")(req, res, async (err) => {
+      if (err) {
+        res.status(400).json(createError(ErrorCode.INVALID_INPUT, err.message));
+        return;
+      }
+      if (!req.file) {
+        res.status(400).json(createError(ErrorCode.INVALID_INPUT, "No file uploaded"));
+        return;
+      }
+
+      const buffer = req.file.buffer;
+      const detected = detectImageType(buffer);
+      if (!detected) {
+        res.status(400).json(createError(ErrorCode.INVALID_INPUT, "Invalid image file"));
+        return;
+      }
+
+      const playerId = req.user!.playerId;
+      const filename = `avatar_${playerId}.webp`;     // Step 2 + Step 5: forced extension + canonical format
+      const destPath = path.join(AVATAR_UPLOAD_PATH, filename);
+
+      try {
+        // Step 6: clean up any previous file with a different extension
+        const prevUrl = await getAvatarUrl(playerId);
+        if (prevUrl) {
+          const prevBasename = path.basename(prevUrl);
+          if (prevBasename !== filename) {
+            const prevPath = path.join(AVATAR_UPLOAD_PATH, prevBasename);
+            try { await fs.promises.unlink(prevPath); } catch { /* already gone */ }
+          }
+        }
+
+        // Step 4: decode + validate dimensions + strip metadata + re-encode to WebP 256²
+        const image = sharp(buffer, { animated: false });
+        const meta = await image.metadata();
+        if (!meta.width || !meta.height) {
+          res.status(400).json(createError(ErrorCode.INVALID_INPUT, "Unreadable image"));
+          return;
+        }
+        if (meta.width > 4096 || meta.height > 4096) {
+          // Decompression-bomb guard. The client already produces 256²; allow generous headroom only.
+          res.status(400).json(createError(ErrorCode.INVALID_INPUT, "Image dimensions too large"));
+          return;
+        }
+
+        const processed = await image
+          .resize(256, 256, { fit: "cover", position: "center" })
+          .webp({ quality: 82 })
+          .toBuffer();
+
+        await fs.promises.writeFile(destPath, processed);
+        const avatarUrl = `/uploads/avatars/${filename}`;
+        await updateAvatarUrl(playerId, avatarUrl);
+
+        const token = sign({
+          playerId,
+          accountId: req.user!.accountId,
+          displayName: req.user!.displayName,
+          avatarUrl,
+        });
+        res.cookie("jwt", token, {
+          httpOnly: true,
+          sameSite: "lax",
+          secure: ENV.NODE_ENV === "production",
+          maxAge: 7 * 24 * 60 * 60 * 1000,
+        });
+
+        res.json({ avatarUrl });
+        for (const sock of io.sockets.sockets.values()) {
+          if (sock.data.playerId === playerId) {
+            sock.data.avatarUrl = avatarUrl;
+          }
+        }
+        gameServer.updatePlayerAvatarUrl(playerId, avatarUrl);
+      } catch (err) {
+        logger.error({ err }, "avatar upload failed");
+        res.status(500).json(createError(ErrorCode.INTERNAL_SERVER_ERROR));
+      }
+    });
+  });
+
+  app.delete("/api/players/me/avatar", requireAuth, async (req, res) => {
+     try {
+       const playerId = req.user!.playerId;
+
+       // Delete file from disk
+       const currentUrl = await getAvatarUrl(playerId);
+       if (currentUrl) {
+         const filename = path.basename(currentUrl);
+         const filePath = path.join(AVATAR_UPLOAD_PATH, filename);
+         try { await fs.promises.unlink(filePath); } catch { /* file already gone */ }
+       }
+
+       // Clear DB
+       await clearAvatarUrl(playerId);
+
+       // Re-sign JWT without avatarUrl
+       const token = sign({
+         playerId,
+         accountId: req.user!.accountId,
+         displayName: req.user!.displayName,
+       });
+       res.cookie("jwt", token, {
+         httpOnly: true,
+         sameSite: "lax",
+         secure: ENV.NODE_ENV === "production",
+         maxAge: 7 * 24 * 60 * 60 * 1000,
+       });
+
+       // Update socket data + propagate
+       for (const sock of io.sockets.sockets.values()) {
+         if (sock.data.playerId === playerId) {
+           sock.data.avatarUrl = undefined;
+         }
+       }
+       gameServer.updatePlayerAvatarUrl(playerId, "");
+
+       res.json({ ok: true });
+     } catch (err) {
+       logger.error({ err }, "avatar delete failed");
+       res.status(500).json(createError(ErrorCode.INTERNAL_SERVER_ERROR));
+     }
+   });
 
   app.get("/api/players/me/chat-wheel", requireAuth, async (req, res) => {
     try {
@@ -306,6 +490,21 @@ export function createGameApp() {
   // Serve built client
   const clientDist = path.resolve(SERVER_ROOT, "../client/dist");
   app.use(express.static(clientDist));
+  app.use("/uploads", express.static(path.resolve(SERVER_ROOT, "uploads"), {
+    setHeaders: (res, filePath) => {
+      const ext = path.extname(filePath).toLowerCase();
+      const ct =
+        ext === ".webp"  ? "image/webp" :
+        ext === ".png"   ? "image/png"  :
+        ext === ".jpg"   || ext === ".jpeg" ? "image/jpeg" :
+        ext === ".gif"   ? "image/gif"  :
+        "application/octet-stream";
+      res.setHeader("Content-Type", ct);
+      res.setHeader("Content-Disposition", "inline");
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+    },
+  }));
   app.get("*", (_req, res) => {
     res.sendFile(path.join(clientDist, "index.html"));
   });

@@ -2,6 +2,7 @@
 import { GAME_CONFIG } from "../../../shared/constants/game-config";
 import dotenv from "dotenv";
 import path from "node:path";
+import fs from "node:fs";
 
 function findServerRoot(): string {
   const segments = __dirname.split(path.sep);
@@ -90,7 +91,10 @@ export const ENV = {
     OAUTH_FRONTEND_REDIRECT_URL:
       process.env.OAUTH_FRONTEND_REDIRECT_URL || "http://localhost:5173",
 } as const;
-
+export const AVATAR_UPLOAD_PATH = path.join(SERVER_ROOT, "uploads", "avatars");
+if (!fs.existsSync(AVATAR_UPLOAD_PATH)) {
+  fs.mkdirSync(AVATAR_UPLOAD_PATH, { recursive: true });
+}
 /**
  * Validate environment configuration
  */
@@ -99,6 +103,10 @@ export function validateEnv(): void {
 
   if (ENV.CORS_ORIGIN === "*") {
     errors.push("CORS_ORIGIN cannot be '*' when credentials are enabled");
+  }
+
+  if (ENV.NODE_ENV === "production" && ENV.CORS_ORIGIN.includes(".trycloudflare.com")) {
+    errors.push("CORS_ORIGIN cannot contain .trycloudflare.com in production");
   }
 
   if (ENV.PORT < 1 || ENV.PORT > 65535) {

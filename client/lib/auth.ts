@@ -11,6 +11,7 @@ export async function fetchCurrentUser(): Promise<{
   playerId: string;
   accountId: string;
   displayName: string;
+  avatarUrl?: string;
 } | null> {
   try {
     const res = await fetch(`${serverUrl()}/api/auth/me`, { credentials: "include" });
@@ -54,6 +55,33 @@ export async function updateDisplayName(name: string): Promise<{
   });
   if (!res.ok) return null;
   return await res.json();
+}
+
+export async function uploadAvatar(blob: Blob): Promise<{ avatarUrl: string } | null> {
+  const formData = new FormData();
+  formData.append("avatar", blob, "avatar.webp");
+
+  const res = await fetch(`${serverUrl()}/api/players/me/avatar`, {
+    method: "POST",
+    credentials: "include",
+    headers: {
+      "X-Requested-With": "XMLHttpRequest",
+    },
+    body: formData,
+  });
+  if (!res.ok) return null;
+  return await res.json();
+}
+
+export async function deleteAvatar(): Promise<boolean> {
+  const res = await fetch(`${serverUrl()}/api/players/me/avatar`, {
+    method: "DELETE",
+    credentials: "include",
+    headers: {
+      "X-Requested-With": "XMLHttpRequest",
+    },
+  });
+  return res.ok;
 }
 
 export async function fetchChatWheel(): Promise<string[]> {

@@ -3,6 +3,11 @@ import { io, Socket } from "socket.io-client";
 import { EventEmitter } from "eventemitter3";
 import {
   SocketEvent,
+  VoiceOfferData,
+    VoiceAnswerData,
+    VoiceIceCandidateData,
+    VoicePeerJoinedData,
+    VoicePeerLeftData,
   CreateRoomRequest,
   JoinRoomRequest,
   DrawCardRequest,
@@ -281,6 +286,23 @@ export class NetworkManager extends EventEmitter {
     this.socket.on(SocketEvent.CHAT_MESSAGE, (message: ChatMessage) => {
       this.emit(SocketEvent.CHAT_MESSAGE, message);
     });
+
+    // Voice signaling events
+        this.socket.on(SocketEvent.VOICE_OFFER, (data: VoiceOfferData) => {
+          this.emit(SocketEvent.VOICE_OFFER, data);
+        });
+        this.socket.on(SocketEvent.VOICE_ANSWER, (data: VoiceAnswerData) => {
+          this.emit(SocketEvent.VOICE_ANSWER, data);
+        });
+        this.socket.on(SocketEvent.VOICE_ICE_CANDIDATE, (data: VoiceIceCandidateData) => {
+          this.emit(SocketEvent.VOICE_ICE_CANDIDATE, data);
+        });
+        this.socket.on(SocketEvent.VOICE_PEER_JOINED, (data: VoicePeerJoinedData) => {
+          this.emit(SocketEvent.VOICE_PEER_JOINED, data);
+        });
+        this.socket.on(SocketEvent.VOICE_PEER_LEFT, (data: VoicePeerLeftData) => {
+          this.emit(SocketEvent.VOICE_PEER_LEFT, data);
+        });
 
     // Error and info
     this.socket.on(SocketEvent.ERROR, (error: ErrorResponse) => {

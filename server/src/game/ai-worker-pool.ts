@@ -100,7 +100,7 @@ export class AIWorkerPool {
     try {
       fs.accessSync(tsPath);
       workerPath = tsPath;
-      execArgv = ["-r", "ts-node/register"];
+      execArgv = ["-r", "tsx"];
     } catch {
       workerPath = jsPath;
     }

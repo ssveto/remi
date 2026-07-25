@@ -12,6 +12,7 @@ export interface Player {
   isBot: boolean;
   botDifficulty?: string;
   accountId?: string;
+  avatarUrl?: string;
   leftVoluntarily?: boolean;
 }
 
@@ -275,6 +276,7 @@ export class Room {
         isConnected: p.isConnected,
         isBot: p.isBot,
         botDifficulty: p.botDifficulty,
+        avatarUrl: p.avatarUrl,
       })),
     };
   }

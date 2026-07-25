@@ -3,6 +3,9 @@ import * as Phaser from "phaser";
 import { DEPTHS } from "../common";
 import { LayoutMetrics } from "../../lib/layout-manager";
 import { FONT_FAMILIES } from "../../lib/fonts";
+import { generateHumanAvatarTexture } from "../../lib/avatar-generator";
+import { isValidAvatarUrl } from "../../lib/utils";
+
 
 // =============================================================================
 // CONSTANTS
@@ -24,7 +27,7 @@ export const PLAYER_ICON_CONFIG = {
   // Prediction crown
   CROWN: {
     FONT_SIZE: "20px",
-    OFFSET_Y: -20,        // sits just above the name text, inside the circle
+    OFFSET_Y: -35,        // sits just above the name text, inside the circle
     POP_DURATION: 220,
     POP_EASE: "Back.easeOut",
     IDLE_FLOAT_PX: 3,      // gentle bob once it's settled — keeps it feeling alive
@@ -84,8 +87,10 @@ export interface PlayerDisplayInfo {
   hasOpened: boolean;
   isCurrentPlayer: boolean;
   isMe: boolean;
+  isBot?: boolean;
   score?: number;
   predictionStreak?: number;
+  avatarUrl?: string;
 }
 
 export type TensionState = "SAFE" | "WARNING" | "PANIC";
@@ -95,10 +100,12 @@ export interface SelfPlayerIcon {
   container: Phaser.GameObjects.Container;
   circle: Phaser.GameObjects.Arc;
   nameText: Phaser.GameObjects.Text;
+  nameTextBg?: Phaser.GameObjects.Graphics;
   innerGlow: Phaser.GameObjects.Arc;
   haloState: TensionState;
   predictionCrown?: Phaser.GameObjects.Text;
   predictionStreakText?: Phaser.GameObjects.Text;
+
 }
 
 export interface PlayerIcon {
@@ -106,6 +113,7 @@ export interface PlayerIcon {
   container: Phaser.GameObjects.Container;
   circle: Phaser.GameObjects.Arc;
   nameText: Phaser.GameObjects.Text;
+  nameTextBg?: Phaser.GameObjects.Graphics;
   cardCount: Phaser.GameObjects.Text;
   cardCountBg: Phaser.GameObjects.Graphics;
   meldIndicator: Phaser.GameObjects.Arc;
@@ -146,6 +154,8 @@ export class PlayerIconManager {
   private layoutMetrics: LayoutMetrics | null = null;
   private displayedOpponentIndex: number | null = null;
   private disconnectedPlayers: Set<number> = new Set();
+  private loadedAvatarIds: Set<string | number> = new Set();
+private avatarGeneration = 0;
 
 
 
@@ -162,14 +172,56 @@ export class PlayerIconManager {
    * Create player icons for all players (except self)
    */
 
+   private loadAvatarTexture(player: PlayerDisplayInfo): void {
+       if (player.avatarUrl) {
+         const key = `avatar_${player.id}`;
+         if (this.scene.textures.exists(key)) return;
+         const gen = this.avatarGeneration;
+         const img = new Image();
+         img.onerror = () => { /* fallback to circle color */ };
+         img.onload = () => {
+           if (gen !== this.avatarGeneration) return;
+           if (!this.scene || !this.scene.textures) return;
+           const canvas = document.createElement("canvas");
+           canvas.width = img.width;
+           canvas.height = img.height;
+           const ctx = canvas.getContext("2d")!;
+           ctx.drawImage(img, 0, 0);
+           this.scene.textures.addCanvas(key, canvas);
+
+           const allPlayers = this.config.getPlayersInfo();
+           const playerIdx = allPlayers.findIndex(p => `${p.id}` === `${player.id}`);
+           if (playerIdx !== -1) {
+             const matched = allPlayers[playerIdx];
+             if (matched.isMe && this.selfIcon) {
+               this.ensureAvatarImage(this.selfIcon, matched);
+             } else {
+               const icon = this.playerIcons.get(playerIdx);
+               if (icon) this.ensureAvatarImage(icon, matched);
+             }
+           }
+         };
+         const safeUrl = isValidAvatarUrl(player.avatarUrl);
+         if (!safeUrl) return;
+         img.src = safeUrl;
+       } else if (player.isBot) {
+         this.ensureBotTexture();
+       } else {
+         this.ensureHumanTexture();
+       }
+     }
+
   createIcons(): void {
     const savedDisconnected = new Set(this.disconnectedPlayers);
     // Clear any existing icons
     this.destroy();
+    this.avatarGeneration++;
 
     const players = this.config.getPlayersInfo();
+    players.forEach((p) => this.loadAvatarTexture(p));
 
     let iconIndex = 0;
+    this.ensureBotTexture();
 
     players.forEach((player, playerIndex) => {
       if (player.isMe) {
@@ -204,25 +256,39 @@ export class PlayerIconManager {
     y: number,
   ): SelfPlayerIcon {
     const innerGlow = this.createInnerGlow();
+    // Circle always created (for click/hover/positioning)
     const circle = this.scene.add
-      .circle(
-        0,
-        0,
-        PLAYER_ICON_CONFIG.CIRCLE_RADIUS,
-        this.getPlayerColor(playerIndex),
-        1,
-      )
+      .circle(0, 0, PLAYER_ICON_CONFIG.CIRCLE_RADIUS, this.getPlayerColor(playerIndex), 1)
       .setStrokeStyle(3, PLAYER_ICON_CONFIG.CIRCLE_STROKE);
 
+    // Try avatar image
+    let avatarImage: Phaser.GameObjects.Image | null = null;
+    const textureKey = player.avatarUrl
+      ? `avatar_${player.id}`
+      : player.isBot
+        ? "bot_avatar"
+        : "human_avatar";
+    if (this.scene.textures.exists(textureKey)) {
+      avatarImage = this.scene.add.image(0, 0, textureKey)
+        .setDisplaySize(PLAYER_ICON_CONFIG.CIRCLE_RADIUS * 2, PLAYER_ICON_CONFIG.CIRCLE_RADIUS * 2);
+      circle.setFillStyle(circle.fillColor, 0);
+    }
     // Player name
+    const nameStyle: Phaser.Types.GameObjects.Text.TextStyle = {
+      fontSize: PLAYER_ICON_CONFIG.NAME_FONT_SIZE,
+      fontFamily: FONT_FAMILIES.heading,
+      color: "#ffffff",
+      fontStyle: "700",
+    };
     const nameText = this.scene.add
-      .text(0, 0, this.truncateName(player.name), {
-        fontSize: PLAYER_ICON_CONFIG.NAME_FONT_SIZE,
-        fontFamily: FONT_FAMILIES.heading,
-        color: "#ffffff",
-        fontStyle: "bold",
-      })
+      .text(0, 25, this.truncateName(player.name), nameStyle)
       .setOrigin(0.5);
+
+    let nameTextBg: Phaser.GameObjects.Graphics | undefined;
+    if (player.avatarUrl) {
+      nameTextBg = this.scene.add.graphics();
+      this.drawNameBg(nameTextBg, nameText);
+    }
 
     // Apply current player highlight if needed
     if (player.isCurrentPlayer) {
@@ -232,6 +298,8 @@ export class PlayerIconManager {
     const container = this.scene.add.container(x, y, [
       circle,
       innerGlow,
+      ...(avatarImage ? [avatarImage] : []),
+      ...(nameTextBg ? [nameTextBg] : []),
       nameText,
     ]);
     container.setDepth(DEPTHS.UI);
@@ -240,6 +308,7 @@ export class PlayerIconManager {
       playerIndex,
       container,
       circle,
+      nameTextBg,
       nameText,
       innerGlow,
       haloState: "SAFE",
@@ -256,27 +325,43 @@ export class PlayerIconManager {
     y: number,
   ): PlayerIcon {
     const innerGlow = this.createInnerGlow();
-    // Circle avatar
+
+    // Circle always created (for click/hover/positioning)
     const circle = this.scene.add
-      .circle(
-        0,
-        0,
-        PLAYER_ICON_CONFIG.CIRCLE_RADIUS,
-        this.getPlayerColor(playerIndex),
-        1,
-      )
+      .circle(0, 0, PLAYER_ICON_CONFIG.CIRCLE_RADIUS, this.getPlayerColor(playerIndex), 1)
       .setStrokeStyle(3, PLAYER_ICON_CONFIG.CIRCLE_STROKE);
 
+    // Try avatar image
+    let avatarImage: Phaser.GameObjects.Image | null = null;
+    const textureKey = player.avatarUrl
+      ? `avatar_${player.id}`
+      : player.isBot
+        ? "bot_avatar"
+        : "human_avatar";
+    if (this.scene.textures.exists(textureKey)) {
+      avatarImage = this.scene.add.image(0, 0, textureKey)
+        .setDisplaySize(PLAYER_ICON_CONFIG.CIRCLE_RADIUS * 2, PLAYER_ICON_CONFIG.CIRCLE_RADIUS * 2);
+      circle.setFillStyle(circle.fillColor, 0);
+    }
+
     // Player name
+    const nameStyle: Phaser.Types.GameObjects.Text.TextStyle = {
+      fontSize: PLAYER_ICON_CONFIG.NAME_FONT_SIZE,
+      fontFamily: FONT_FAMILIES.heading,
+      color: "#ffffff",
+      fontStyle: "700",
+    };
+
     const nameText = this.scene.add
-      .text(0, 0, this.truncateName(player.name), {
-        fontSize: PLAYER_ICON_CONFIG.NAME_FONT_SIZE,
-        fontFamily: FONT_FAMILIES.heading,
-        color: "#ffffff",
-        fontStyle: "bold",
-      })
+      .text(0, 25, this.truncateName(player.name), nameStyle)
       .setOrigin(0.5);
 
+    let nameTextBg: Phaser.GameObjects.Graphics | undefined;
+
+    if (player.avatarUrl) {
+      nameTextBg = this.scene.add.graphics();
+      this.drawNameBg(nameTextBg, nameText);
+    }
     // Card count "pill" — rounded background drawn behind a plain text label
       const cardCountBg = this.scene.add.graphics().setPosition(-50, 0);
       const cardCount = this.scene.add
@@ -291,7 +376,7 @@ export class PlayerIconManager {
     const meldIndicator = this.scene.add
       .circle(
         20,
-        20,
+        -20,
         PLAYER_ICON_CONFIG.INDICATOR_RADIUS,
         PLAYER_ICON_CONFIG.MELD_INDICATOR_COLOR,
         1,
@@ -309,6 +394,8 @@ export class PlayerIconManager {
     const container = this.scene.add.container(x, y, [
       circle,
       innerGlow,
+      ...(avatarImage ? [avatarImage] : []),
+      ...(nameTextBg ? [nameTextBg] : []),
       nameText,
       cardCount,
       meldIndicator,
@@ -350,6 +437,58 @@ export class PlayerIconManager {
       innerGlow,
       haloState: "SAFE",
     };
+  }
+
+  private ensureBotTexture(): void {
+    if (this.scene.textures.exists("bot_avatar")) return;
+
+    const g = this.scene.add.graphics();
+    const s = 220;
+    const cx = s / 2, cy = s / 2 - 20;
+
+    // Background circle
+    g.fillStyle(0x444444);
+    g.fillCircle(cx, cy + 20, cx - 2);
+
+
+
+    // Dark slate stroke color matching the line art
+    const strokeColor = 0xffffff;
+    const strokeWidth = 3;
+
+    g.lineStyle(strokeWidth, strokeColor, 1);
+    g.fillStyle(strokeColor, 1);
+
+    // Antenna
+    g.lineBetween(cx, cy - 18, cx, cy - 36);
+    g.fillCircle(cx, cy - 40, 6);
+
+    // Left & Right Ears
+    g.strokeRoundedRect(cx - 48, cy - 6, 12, 28, 6);
+    g.strokeRoundedRect(cx + 36, cy - 6, 12, 28, 6);
+
+    // Head
+    g.strokeRoundedRect(cx - 38, cy - 18, 76, 52, 26);
+
+    // Eyes
+    g.strokeCircle(cx - 16, cy + 8, 8);
+    g.strokeCircle(cx + 16, cy + 8, 8);
+
+    // Shoulders Arc (Phaser Curve API)
+    const shoulders = new Phaser.Curves.CubicBezier(
+      new Phaser.Math.Vector2(cx - 38, cy + 50),
+      new Phaser.Math.Vector2(cx - 38, cy + 26),
+      new Phaser.Math.Vector2(cx + 38, cy + 26),
+      new Phaser.Math.Vector2(cx + 38, cy + 50)
+    );
+    shoulders.draw(g);
+
+    g.generateTexture("bot_avatar", s, s);
+    g.destroy();
+  }
+
+  private ensureHumanTexture(): void {
+    generateHumanAvatarTexture(this.scene);
   }
 
   updateLayout(metrics?: LayoutMetrics): void {
@@ -415,6 +554,21 @@ export class PlayerIconManager {
     }
   }
 
+  private drawNameBg(bg: Phaser.GameObjects.Graphics, text: Phaser.GameObjects.Text): void {
+    const PADDING_X = 3, PADDING_Y = 2, CORNER_RADIUS = 6;
+    bg.clear();
+    if (!text.visible || !text.text) return;
+    text.updateText();
+    bg.fillStyle(0x000000, 0.8);
+    bg.fillRoundedRect(
+      text.x - text.width / 2 - PADDING_X,
+      text.y - text.height / 2 + 1,
+      text.width + PADDING_X * 2,
+      text.height + 1,
+      CORNER_RADIUS,
+    );
+  }
+
   // ===========================================================================
   // PUBLIC API - UPDATES
   // ===========================================================================
@@ -428,7 +582,9 @@ export class PlayerIconManager {
     players.forEach((player, playerIndex) => {
       if (player.isMe) {
         if (this.selfIcon) {
+          this.ensureAvatarImage(this.selfIcon, player);
           this.selfIcon.nameText.setText(this.truncateName(player.name));
+          if (this.selfIcon.nameTextBg) this.drawNameBg(this.selfIcon.nameTextBg, this.selfIcon.nameText);
           this.setCurrentPlayerStyle(
             this.selfIcon.circle,
             player.isCurrentPlayer,
@@ -441,8 +597,11 @@ export class PlayerIconManager {
         return;
       }
 
+
       const icon = this.playerIcons.get(playerIndex);
+
       if (!icon) return;
+      this.ensureAvatarImage(icon, player);
 
       this.updateIcon(icon, player);
     });
@@ -453,6 +612,7 @@ export class PlayerIconManager {
    */
    private updateIcon(icon: PlayerIcon, player: PlayerDisplayInfo): void {
      icon.nameText.setText(this.truncateName(player.name));
+     if (icon.nameTextBg) this.drawNameBg(icon.nameTextBg, icon.nameText);
 
      icon.cardCount.setText(`${player.handSize}`);
      this.drawCardCountBadge(icon.cardCountBg, icon.cardCount);
@@ -835,12 +995,38 @@ export class PlayerIconManager {
     });
   }
 
+  private ensureAvatarImage(
+     icon: { container: Phaser.GameObjects.Container; circle: Phaser.GameObjects.Arc },
+     player: PlayerDisplayInfo,
+   ): void {
+     const key = player.avatarUrl
+       ? `avatar_${player.id}`
+       : player.isBot
+         ? "bot_avatar"
+        : "human_avatar";
+    if (!this.scene.textures.exists(key)) return;
+     if (icon.container.getByName(`avatar_img_${player.id}`)) return;
+
+     const img = this.scene.add
+       .image(0, 0, key)
+       .setDisplaySize(
+         PLAYER_ICON_CONFIG.CIRCLE_RADIUS * 2,
+         PLAYER_ICON_CONFIG.CIRCLE_RADIUS * 2,
+       )
+       .setName(`avatar_img_${player.id}`);
+     const circleIdx = icon.container.getIndex(icon.circle);
+     icon.container.addAt(img, circleIdx);
+     icon.circle.setFillStyle(icon.circle.fillColor, 0);
+   }
+
 
 
   /**
    * Destroy all icons and clean up
    */
   destroy(): void {
+    this.loadedAvatarIds.clear();
+    this.avatarGeneration++;
     this.playerIcons.forEach((icon) => {
       this.scene.tweens.killTweensOf(icon.innerGlow);
       if (icon.predictionCrown) this.scene.tweens.killTweensOf(icon.predictionCrown);

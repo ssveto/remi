@@ -12,8 +12,14 @@ import {
   fetchChatWheel,
   saveChatWheel,
   signOut,
+  uploadAvatar,
+  deleteAvatar,
 } from "../lib/auth";
 import { UIHelpers } from "../lib/ui-helpers";
+import { processAvatarImage, ProcessedAvatar } from "../lib/avatar-processor";
+import { generateHumanAvatarTexture } from "../lib/avatar-generator";
+import he from "he";
+import { isValidAvatarUrl } from "../lib/utils";
 
 // ============================================================================
 // CONFIGURATION - mirrored from lobby-scene.ts (helpers depend on these)
@@ -90,6 +96,12 @@ export class SettingsScene extends Phaser.Scene {
   private titleText: Phaser.GameObjects.Text | null = null;
   private isInputFocused: boolean = false;
   private rankingsMetric: "wins" | "elo" = "wins";
+  private chooseAvatarBtn: Phaser.GameObjects.Container | null = null;
+  private deleteAvatarBtn: Phaser.GameObjects.Text | null = null;
+  private currentProcessed: ProcessedAvatar | null = null;
+  private saveAvatarBtn: Phaser.GameObjects.Container | null = null;
+
+  private avatarFileInput: HTMLInputElement | null = null;
 
   constructor() {
     super({ key: SCENE_KEYS.SETTINGS });
@@ -106,6 +118,7 @@ export class SettingsScene extends Phaser.Scene {
     }
     this.metrics = metrics;
     this.createUIGroups();
+    this.setupAvatarFileInput();
     this.createPersistentUI();
     this.transitionTo(SettingsState.MAIN);
     this.setupResizeHandler();
@@ -135,6 +148,60 @@ export class SettingsScene extends Phaser.Scene {
     this.clearDynamicUI();
     this.createPersistentUI();
     this.transitionTo(currentState);
+  }
+
+  private setupAvatarFileInput(): void {
+    if (this.avatarFileInput) return; // already set up
+
+    this.avatarFileInput = document.createElement("input");
+    this.avatarFileInput.type = "file";
+    this.avatarFileInput.accept = "image/*";
+    this.avatarFileInput.style.display = "none";
+    document.body.appendChild(this.avatarFileInput);
+
+    this.avatarFileInput.addEventListener("change", () => this.handleAvatarFileChange());
+
+    this.events.once("shutdown", () => this.avatarFileInput?.remove());
+    this.events.once("destroy", () => this.avatarFileInput?.remove());
+  }
+
+  private async handleAvatarFileChange(): Promise<void> {
+    const file = this.avatarFileInput?.files?.[0];
+    if (!file) return;
+
+    const loading = this.showLoading("Obrada slike...");
+    try {
+      const processed = await processAvatarImage(file, 256, "#00e5ff", 8);
+      this.currentProcessed = processed;
+
+      const key = "avatar_preview";
+      if (this.textures.exists(key)) this.textures.remove(key);
+      this.textures.addCanvas(key, processed.canvas);
+
+      const safeZone = this.metrics.safeZone;
+      const avatarRadius = 110 * this.metrics.uiScale;
+      const avatarCenterY = safeZone.centerY - 50 * this.metrics.uiScale;
+
+      const avatarDefault = this.children.getByName("avatarDefault") as Phaser.GameObjects.Image;
+      if (avatarDefault) avatarDefault.setVisible(false);
+
+      const oldImg = this.children.getByName("avatarPreviewImg");
+      if (oldImg) oldImg.destroy();
+
+      const img = this.add.image(safeZone.centerX, avatarCenterY, key)
+        .setDisplaySize(avatarRadius * 2, avatarRadius * 2)
+        .setName("avatarPreviewImg");
+      this.addToGroup(SettingsState.MAIN, img);
+
+      this.addDeleteAvatarBtn(safeZone.centerX, avatarCenterY, avatarRadius);
+      if (this.saveAvatarBtn) this.saveAvatarBtn.setVisible(true);
+    }
+    catch (e) {
+      this.showMessage("Greška pri obradi slike");
+    }
+    finally {
+      loading?.destroy();
+    }
   }
 
   // ==========================================================================
@@ -277,13 +344,14 @@ export class SettingsScene extends Phaser.Scene {
     const group = SettingsState.MAIN;
 
     // --- Left panel: profile ---
-    const leftX = safeZone.left + safeZone.width * 0.35;
+    const leftX = safeZone.left + safeZone.width * 0.3;
     const labelY = safeZone.top + safeZone.height * 0.25;
 
     const profileLabel = this.createLabel(leftX, labelY, "Profil");
     this.addToGroup(group, profileLabel);
 
     const user = await fetchCurrentUser();
+    const avatarUrl = user?.avatarUrl || localStorage.getItem("remi.avatarUrl") || undefined;
     const nameInput = this.createTextInput(
       leftX,
       labelY + 50 * this.metrics.uiScale,
@@ -325,6 +393,116 @@ export class SettingsScene extends Phaser.Scene {
       .setOrigin(0.5);
     this.addToGroup(group, idText);
 
+    // --- Avatar section ---
+    const avatarRadius = 110 * this.metrics.uiScale;
+    const avatarCenterY = safeZone.centerY - 50 * this.metrics.uiScale;
+
+    // 1. Fill circle behind everything
+    const avatarBg = this.add
+      .circle(safeZone.centerX, avatarCenterY, avatarRadius, 0x444444)
+      .setName("avatarBg");
+    this.addToGroup(group, avatarBg);
+
+    generateHumanAvatarTexture(this);
+    const avatarDefault = this.add.image(safeZone.centerX, avatarCenterY, "human_avatar")
+      .setDisplaySize(avatarRadius * 2, avatarRadius * 2)
+      .setName("avatarDefault");
+    this.addToGroup(group, avatarDefault);
+
+    // 3. Blue border on top (no fill)
+    const avatarBorder = this.add
+      .circle(safeZone.centerX, avatarCenterY, avatarRadius)
+      .setStrokeStyle(4, 0x2196F3)
+      .setName("avatarBorder");
+    this.addToGroup(group, avatarBorder);
+
+    // Load server avatar if available
+    if (avatarUrl) {
+      const key = "avatar_preview";
+      // Don't re-download if we already have a non-server-loaded texture
+      if (this.textures.exists(key) && !this.currentProcessed) {
+        const defaultImg = this.children.getByName("avatarDefault") as Phaser.GameObjects.Image;
+        if (defaultImg) defaultImg.setVisible(false);
+        const oldImg = this.children.getByName("avatarPreviewImg");
+        if (oldImg) oldImg.destroy();
+        const img = this.add.image(safeZone.centerX, avatarCenterY, key)
+          .setDisplaySize(avatarRadius * 2, avatarRadius * 2)
+          .setName("avatarPreviewImg");
+        this.addToGroup(group, img);
+        this.addDeleteAvatarBtn(safeZone.centerX, avatarCenterY, avatarRadius);
+
+      } else {
+        if (this.textures.exists(key)) this.textures.remove(key);
+        const safeUrl = isValidAvatarUrl(avatarUrl);
+        if (safeUrl) {
+          this.load.image(key, safeUrl);
+          this.load.once("complete", () => {
+            if (!this.scene.isActive()) return;
+            if (this.textures.exists(key)) {
+              const defaultImg = this.children.getByName("avatarDefault") as Phaser.GameObjects.Image;
+              if (defaultImg) defaultImg.setVisible(false);
+
+              const oldImg = this.children.getByName("avatarPreviewImg");
+              if (oldImg) oldImg.destroy();
+
+              const img = this.add.image(safeZone.centerX, avatarCenterY, key)
+                .setDisplaySize(avatarRadius * 2, avatarRadius * 2)
+                .setName("avatarPreviewImg");
+              this.addToGroup(group, img);
+
+              this.addDeleteAvatarBtn(safeZone.centerX, avatarCenterY, avatarRadius);
+            }
+          });
+        }
+        if (!this.load.isLoading()) this.load.start();
+      }
+    }
+
+
+    const chooseAvatarBtn = UIHelpers.createButton(
+      this,
+      safeZone.centerX, safeZone.centerY + 100,
+      "📷 Odaberi sliku", "#2196F3",
+      Math.round(200 * this.metrics.uiScale),
+      Math.round(50 * this.metrics.uiScale),
+    );
+    this.addToGroup(group, chooseAvatarBtn);
+
+    this.chooseAvatarBtn = chooseAvatarBtn;
+    if (avatarUrl) {
+      chooseAvatarBtn.setVisible(false);
+    }
+
+    chooseAvatarBtn.on("pointerup", () => this.avatarFileInput?.click());
+
+    const saveAvatarBtn = UIHelpers.createButton(
+      this,
+      safeZone.centerX, safeZone.centerY + 170,
+      "💾 Sačuvaj avatar", "#4CAF50",
+      Math.round(300 * this.metrics.uiScale),
+      Math.round(50 * this.metrics.uiScale),
+    );
+    saveAvatarBtn.setVisible(false);
+    this.addToGroup(group, saveAvatarBtn);
+    this.saveAvatarBtn = saveAvatarBtn;
+
+    saveAvatarBtn.on("pointerup", async () => {
+      if (!this.currentProcessed) return;
+      const loading = this.showLoading("Čuvanje...");
+      try {
+        const result = await uploadAvatar(this.currentProcessed.blob);
+        if (result) {
+          localStorage.setItem("remi.avatarUrl", result.avatarUrl);
+          this.showMessage("Avatar sačuvan");
+          this.saveAvatarBtn?.setVisible(false);
+        } else {
+          this.showMessage("Greška pri čuvanju");
+        }
+      } finally {
+        loading?.destroy();
+      }
+    });
+
     // Stats
     const stats = await fetchMyStats();
     const statsY = labelY + 200 * this.metrics.uiScale;
@@ -362,7 +540,7 @@ export class SettingsScene extends Phaser.Scene {
 
 
     // --- Right panel: navigation buttons ---
-    const rightX = safeZone.left + safeZone.width * 0.6;
+    const rightX = safeZone.left + safeZone.width * 0.70;
     const layout = new VerticalLayout(
       rightX,
       safeZone.top + safeZone.height * 0.3,
@@ -374,9 +552,9 @@ export class SettingsScene extends Phaser.Scene {
       this,
       layout.x,
       layout.nextY(),
-      "📜 Istorija mečeva",
+      "📜 Istorija \n   mečeva",
       "#9C27B0",
-      Math.round(400 * this.metrics.uiScale),
+      Math.round(200 * this.metrics.uiScale),
         Math.round(70 * this.metrics.uiScale),
     );
     histBtn.on("pointerup", () => this.transitionTo(SettingsState.MATCH_HISTORY));
@@ -388,7 +566,7 @@ export class SettingsScene extends Phaser.Scene {
       layout.nextY(),
       "🏆 Rang lista",
       "#FFD700",
-      Math.round(400 * this.metrics.uiScale),
+      Math.round(200 * this.metrics.uiScale),
         Math.round(70 * this.metrics.uiScale),
     );
     rankBtn.on("pointerup", () => this.transitionTo(SettingsState.RANKINGS));
@@ -398,9 +576,9 @@ export class SettingsScene extends Phaser.Scene {
       this,
       layout.x,
       layout.nextY(),
-      "💬 Tvoje poruke",
+      "💬 Tvoje \n    poruke",
       "#2196F3",
-      Math.round(400 * this.metrics.uiScale),
+      Math.round(200 * this.metrics.uiScale),
         Math.round(70 * this.metrics.uiScale),
     );
     chatBtn.on("pointerup", () => this.transitionTo(SettingsState.CHAT_WHEEL));
@@ -487,9 +665,10 @@ export class SettingsScene extends Phaser.Scene {
           </style>
           ${matches.map(m => {
             const date = m.playedAt.slice(0, 10);
+            const esc = (s: string) => he.encode(s ?? "", { useNamedReferences: true });
             return `
               <div class="match-card">
-                <div class="match-header">${date} | Pobjednik: ${m.winnerDisplayName} | Rundi: ${m.rounds}</div>
+                <div class="match-header">${date} | Pobjednik: ${esc(m.winnerDisplayName)} | Rundi: ${m.rounds}</div>
                 ${m.participants.map(p => {
                   const deltaClass = p.eloDelta != null && p.eloDelta > 0 ? 'delta-plus' : 'delta-minus';
                   const deltaText = p.eloDelta != null && p.eloDelta !== 0
@@ -497,7 +676,7 @@ export class SettingsScene extends Phaser.Scene {
                     : "";
                   return `
                     <div class="participant-row">
-                      <span>${p.position}. ${p.displayName}</span>
+                      <span>${p.position}. ${esc(p.displayName)}</span>
                       <span class="match-score">Score: ${p.finalScore} ${deltaText}</span>
                     </div>
                   `;
@@ -607,11 +786,12 @@ export class SettingsScene extends Phaser.Scene {
             <tbody>
               ${entries.map((e, i) => {
                 const value = this.rankingsMetric === "elo" ? (e.elo ?? 1000) : e.wins;
+                const esc = (s: string) => he.encode(s ?? "", { useNamedReferences: true });
                 const rowClass = i < 3 ? 'class="top-three"' : '';
                 return `
                   <tr ${rowClass}>
                     <td>#${i + 1}</td>
-                    <td>${e.displayName}</td>
+                    <td>${esc(e.displayName)}</td>
                     <td>${value}</td>
                   </tr>
                 `;
@@ -771,6 +951,48 @@ export class SettingsScene extends Phaser.Scene {
       }
     });
   }
+  private addDeleteAvatarBtn(
+    centerX: number,
+    centerY: number,
+    radius: number,
+  ): void {
+    const existing = this.children.getByName("deleteAvatarBtn");
+    if (existing) existing.destroy();
+
+    const xBtn = this.add.text(
+      centerX + radius - 10 * this.metrics.uiScale,
+      centerY - radius + 10 * this.metrics.uiScale,
+      "✕",
+      {
+        fontSize: `${30 * this.metrics.uiScale}px`,
+        color: "#E74C3C",
+        stroke: "#E74C3C",
+        strokeThickness: 2,
+      },
+    )
+      .setOrigin(0.5)
+      .setName("deleteAvatarBtn")
+      .setInteractive({ useHandCursor: true })
+      .on("pointerup", async () => {
+        const ok = await deleteAvatar();
+        if (ok) {
+          localStorage.removeItem("remi.avatarUrl");
+          this.children.getByName("avatarPreviewImg")?.destroy();
+          this.children.getByName("deleteAvatarBtn")?.destroy();
+          const defaultImg = this.children.getByName("avatarDefault") as Phaser.GameObjects.Image;
+          if (defaultImg) defaultImg.setVisible(true);
+          // re-show the "Choose" button (it was hidden by addDeleteAvatarBtn)
+          if (this.chooseAvatarBtn) this.chooseAvatarBtn.setVisible(true);
+          this.showMessage("Avatar obrisan");
+        } else {
+          this.showMessage("Greška pri brisanju");
+        }
+      });
+
+    this.addToGroup(SettingsState.MAIN, xBtn);
+    if (this.chooseAvatarBtn) this.chooseAvatarBtn.setVisible(false);
+
+  }
 
   // ==========================================================================
   // MESSAGES & FEEDBACK
@@ -813,6 +1035,17 @@ export class SettingsScene extends Phaser.Scene {
     });
   }
 
+  private showLoading(text: string): Phaser.GameObjects.Text {
+    if (!this.metrics) return null!;
+    const t = this.add.text(
+      this.metrics.safeZone.centerX,
+      this.metrics.safeZone.centerY,
+      text,
+      { fontSize: "24px", fontFamily: FONT_FAMILIES.heading, color: "#ffffff" },
+    ).setOrigin(0.5).setDepth(1001);
+    return t;
+  }
+
   // ==========================================================================
   // LIFECYCLE
   // ==========================================================================
@@ -835,6 +1068,9 @@ export class SettingsScene extends Phaser.Scene {
     });
     this.uiGroups.clear();
     this.children.removeAll(true);
+
+    this.avatarFileInput?.remove();
+    this.avatarFileInput = null;
 
     this.backButton = null;
     this.titleText = null;

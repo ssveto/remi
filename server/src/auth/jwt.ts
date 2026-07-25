@@ -5,6 +5,8 @@ export interface JwtPayload {
   playerId: string;
   accountId: string;   // "${provider}:${providerAccountId}"
   displayName: string;
+  avatarUrl?: string;
+
 }
 
 const JWT_ALGORITHM = "HS256";

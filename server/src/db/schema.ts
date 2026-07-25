@@ -18,6 +18,7 @@ export const players = pgTable("players", {
     .defaultNow()
     .notNull(),
   chatWheelMessages: text("chat_wheel_messages").array().default([]),
+  avatarUrl: text("avatar_url"),
   elo: integer("elo").notNull().default(1000),
 });
 

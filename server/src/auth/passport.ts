@@ -3,6 +3,7 @@ import { Strategy as GoogleStrategy } from "passport-google-oauth20";
 import { ENV } from "../config/env";
 import { upsertByProvider } from "../db/accounts.repository";
 import { sign } from "./jwt";
+import { getAvatarUrl } from "../db/player.repository";
 
 
 if (ENV.OAUTH_GOOGLE_CLIENT_ID) {
@@ -19,10 +20,13 @@ passport.use(
         const providerAccountId = profile.id;
         const displayName = profile.displayName || "Google User";
         const result = await upsertByProvider("google", providerAccountId, displayName);
+        const avatarUrl = await getAvatarUrl(result.playerId);
         const token = sign({
           playerId: result.playerId,
           accountId: result.accountId,
           displayName: result.displayName,
+          avatarUrl: avatarUrl ?? undefined,
+
         });
         const user = { token, ...result };
         done(null, user);

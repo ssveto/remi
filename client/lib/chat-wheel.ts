@@ -24,6 +24,7 @@ const PILL_H = 46;
 const COLUMN_X = -165;       // shifts the whole column left, away from the thumb
 const COLUMN_Y_STEP = 55;   // vertical gap between stacked pills
 const COLUMN_BOTTOM_Y = 135; // y of the pill closest to the trigger (index 0)
+const PTT_Y = -(TRIGGER_RADIUS + PILL_H / 2 + 16);
 
 function getOffsetForIndex(i: number, total: number): { x: number; y: number } {
   // Single column, stacked upward — closest option to the trigger at the
@@ -60,6 +61,16 @@ export class ChatWheel {
   private chatIcon: Phaser.GameObjects.Text;
   private breatheTween?: Phaser.Tweens.Tween;
 
+  private onStartTalking?: () => void;
+    private onStopTalking?: () => void;
+    private pttPill: {
+      container: Phaser.GameObjects.Container;
+      bg: Phaser.GameObjects.Graphics;
+      text: Phaser.GameObjects.Text;
+      hovered: boolean;
+      active: boolean;
+    } | null = null;
+
   // Stored handler references so we can cleanly remove them in destroy()
   private onPointerUp: () => void;
   private onPointerMove: (pointer: Phaser.Input.Pointer) => void;
@@ -70,10 +81,16 @@ export class ChatWheel {
     y: number,
     networkManager: NetworkManager,
     options?: string[],
+    onStartTalking?: () => void,
+    onStopTalking?: () => void,
+
   ) {
     this.scene = scene;
     this.networkManager = networkManager;
     this.wheelOptions = options ?? WHEEL_OPTIONS;
+
+    this.onStartTalking = onStartTalking;
+        this.onStopTalking = onStopTalking
 
     this.container = scene.add
       .container(x, y)
@@ -151,7 +168,33 @@ export class ChatWheel {
     this.onPointerUp = () => this.handlePointerUp();
     this.onPointerMove = (pointer: Phaser.Input.Pointer) =>
       this.handlePointerMove(pointer);
+    // ── PTT pill above trigger ──────────────────────────────────────────
+        if (this.onStartTalking) {
+          const pttContainer = scene.add.container(0, PTT_Y).setVisible(false);
 
+          const shadow = scene.add.graphics();
+          shadow.fillStyle(0x000000, 0.35);
+          shadow.fillRoundedRect(-PILL_W / 2 + 2, -PILL_H / 2 + 4, PILL_W, PILL_H, PILL_RADIUS);
+          pttContainer.add(shadow);
+
+          const bg = scene.add.graphics();
+          pttContainer.add(bg);
+
+          const text = scene.add
+            .text(0, 0, "🎤 Talk", {
+              fontSize: "19px",
+              fontFamily: FONT_FAMILIES.data,
+              color: "#ffffff",
+              align: "center",
+            })
+            .setOrigin(0.5)
+            .setShadow(0, 1, "#000000", 2, false, true);
+          pttContainer.add(text);
+
+          this.container.add(pttContainer);
+          this.pttPill = { container: pttContainer, bg, text, hovered: false, active: false };
+          this.drawPill(bg, COLOR_PILL, 0.92, false);
+        }
     this.setupInput();
   }
 
@@ -197,6 +240,20 @@ export class ChatWheel {
         ease: "Back.easeOut",
       });
     });
+    if (this.pttPill) {
+      this.pttPill.hovered = false;
+      this.pttPill.active = false;
+      this.drawPill(this.pttPill.bg, COLOR_PILL, 0.92, false);
+      this.pttPill.container.setScale(0).setVisible(true).setAlpha(0);
+      this.scene.tweens.add({
+        targets: this.pttPill.container,
+        scaleX: 1,
+        scaleY: 1,
+        alpha: 1,
+        duration: 200,
+        ease: "Back.easeOut",
+      });
+    }
   }
 
   private close(): void {
@@ -218,6 +275,23 @@ export class ChatWheel {
         },
       });
     });
+    if (this.pttPill) {
+      if (this.pttPill.active) {
+        this.pttPill.active = false;
+        this.onStopTalking?.();
+      }
+      this.scene.tweens.add({
+        targets: this.pttPill.container,
+        scaleX: 0,
+        scaleY: 0,
+        alpha: 0,
+        duration: 100,
+        ease: "Power2",
+        onComplete: () => {
+          this.pttPill!.container.setVisible(false);
+        },
+      });
+    }
   }
 
   private handlePointerUp(): void {
@@ -227,14 +301,30 @@ export class ChatWheel {
     const localX = pointer.x - this.container.x;
     const localY = pointer.y - this.container.y;
 
-    for (const opt of this.options) {
-      const dx = localX - opt.centerX;
-      const dy = localY - opt.centerY;
-      if (Math.abs(dx) < PILL_W / 2 && Math.abs(dy) < PILL_H / 2) {
-        this.selectOption(opt);
-        break;
-      }
-    }
+    // Check left-column options first
+        for (const opt of this.options) {
+          const dx = localX - opt.centerX;
+          const dy = localY - opt.centerY;
+          if (Math.abs(dx) < PILL_W / 2 && Math.abs(dy) < PILL_H / 2) {
+            this.selectOption(opt);
+            this.close();
+            return;
+          }
+        }
+
+        // Check PTT pill
+        if (this.pttPill) {
+          const dx = localX;
+          const dy = localY - PTT_Y;
+          if (Math.abs(dx) < PILL_W / 2 && Math.abs(dy) < PILL_H / 2) {
+            if (this.pttPill.active) {
+              this.pttPill.active = false;
+              this.onStopTalking?.();
+            }
+            this.close();
+            return;
+          }
+        }
 
     this.close();
   }
@@ -276,6 +366,38 @@ export class ChatWheel {
         });
       }
     });
+    // PTT pill hover
+        if (this.pttPill) {
+          const dx = localX;
+          const dy = localY - PTT_Y;
+          const hovering = Math.abs(dx) < PILL_W / 2 && Math.abs(dy) < PILL_H / 2;
+
+          if (hovering && !this.pttPill.hovered) {
+            this.pttPill.hovered = true;
+            this.pttPill.active = true;
+            this.drawPill(this.pttPill.bg, COLOR_PILL_HOVER, 0.95, true);
+            this.scene.tweens.add({
+              targets: this.pttPill.container,
+              scaleX: 1.08,
+              scaleY: 1.08,
+              duration: 90,
+              ease: "Sine.easeOut",
+            });
+            this.onStartTalking?.();
+          } else if (!hovering && this.pttPill.hovered) {
+            this.pttPill.hovered = false;
+            this.pttPill.active = false;
+            this.drawPill(this.pttPill.bg, COLOR_PILL, 0.92, false);
+            this.scene.tweens.add({
+              targets: this.pttPill.container,
+              scaleX: 1,
+              scaleY: 1,
+              duration: 90,
+              ease: "Sine.easeOut",
+            });
+            this.onStopTalking?.();
+          }
+        }
   }
 
   private drawPill(
@@ -302,6 +424,10 @@ export class ChatWheel {
     this.scene.input.off("pointerup", this.onPointerUp);
     this.scene.input.off("pointermove", this.onPointerMove);
     this.breatheTween?.stop();
+    if (this.pttPill) {
+          this.onStopTalking?.();
+          this.scene.tweens.killTweensOf(this.pttPill.container);
+        }
     this.scene.tweens.killTweensOf(this.options.map((o) => o.container));
     this.container.destroy();
   }

@@ -31,6 +31,7 @@ import { SinglePlayerHandler, MultiplayerHandler } from "./handlers";
 
 import { LayoutManager, LayoutMetrics } from "../lib/layout-manager";
 import { BASE_CARD_HEIGHT, BASE_CARD_WIDTH } from "../lib/utils";
+import { VoiceManager } from "../lib/voice-manager";
 
 
 // =============================================================================
@@ -105,6 +106,7 @@ export class GameScene extends Phaser.Scene {
   private finishingCardFlashTimer: Phaser.Time.TimerEvent | null = null;
   private connectionOverlay: Phaser.GameObjects.Container | null = null;
   private chatWheel: ChatWheel | null = null;
+  private voiceManager: VoiceManager | null = null;
   private chatMessageDisplay: ChatMessageDisplay | null = null;
   private roundEndBanner?: Phaser.GameObjects.Text;
   private predictWinContainer: Phaser.GameObjects.Container | null = null;
@@ -197,6 +199,8 @@ export class GameScene extends Phaser.Scene {
     this.scoreDisplay?.destroy();
 
     this.chatWheel?.destroy();
+    this.voiceManager?.destroy();
+    this.voiceManager = null;
     this.chatWheel = null;
     this.chatMessageDisplay?.destroy();
     this.chatMessageDisplay = null;
@@ -354,16 +358,22 @@ export class GameScene extends Phaser.Scene {
       safeZone.centerX,
       safeZone.centerY + safeZone.height * 0.1,
     );
-    fetchChatWheel().then((messages) => {
-      if (!this.scene.isActive()) return;            // ← guard: scene may have shut down mid-fetch
-      this.chatWheel = new ChatWheel(
-        this,
-        safeZone.right - safeZone.width * 0.1,
-        safeZone.bottom - safeZone.height * 0.3,
-        networkManager,                              // ← local, narrowed to NetworkManager
-        messages.length === 7 && messages.every((m) => m.trim().length > 0) ? messages : undefined,
-      );
-    });
+    const roomId = networkManager.getRoomId();
+      const playerId = networkManager.getPlayerId();
+      this.voiceManager = roomId && playerId ? new VoiceManager(networkManager, roomId, playerId) : null;
+
+      fetchChatWheel().then((messages) => {
+        if (!this.scene.isActive()) return;
+        this.chatWheel = new ChatWheel(
+          this,
+          safeZone.right - safeZone.width * 0.1,
+          safeZone.bottom - safeZone.height * 0.3,
+          networkManager,
+          messages.length === 7 && messages.every((m) => m.trim().length > 0) ? messages : undefined,
+          () => this.voiceManager?.startTalking(),
+          () => this.voiceManager?.stopTalking(),
+        );
+      });
 
 
     this.multiplayerHandler = new MultiplayerHandler(this, {
@@ -1366,8 +1376,10 @@ export class GameScene extends Phaser.Scene {
         hasOpened: p.hasOpened,
         isCurrentPlayer: p.id === state.currentPlayerId,
         isMe: p.id === this.myPlayerId,
+        isBot: (p as any).id?.startsWith("bot_") || false,
         score: this.totalScores.get(p.id) || 0, // Get cumulative score
         predictionStreak: (p as any).predictionStreak || 0,
+        avatarUrl: (p as any).avatarUrl,
       }));
     } else if (this.singlePlayerHandler) {
       const logic = this.singlePlayerHandler.getLogic();
@@ -1393,6 +1405,7 @@ export class GameScene extends Phaser.Scene {
               : false,
           isCurrentPlayer: i === state.currentPlayer,
           isMe: i === 0,
+          isBot: i != 0,
           score: cumulativeScore, // Use cumulative score, not hand penalty
         });
       }

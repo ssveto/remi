@@ -248,12 +248,12 @@ export class MultiplayerHandler {
 
   handleDrawPileClick(): void {
     if (this.isActionPending) {
-      this.gameScene.showMessage("Please wait, action in progress...");
+      this.gameScene.showMessage("Molim sacekajte, potez je u toku...");
       return;
     }
 
     if (this.resyncPending) {
-      this.gameScene.showMessage("Re‑syncing, please wait...");
+      this.gameScene.showMessage("Re‑syncing, molim sacekajte...");
       return;
     }
 
@@ -282,12 +282,12 @@ export class MultiplayerHandler {
 
   handleDiscardPileClick(): void {
     if (this.isActionPending) {
-      this.gameScene.showMessage("Please wait, action in progress...");
+      this.gameScene.showMessage("Molim sacekajte, potez je u toku...");
       return;
     }
 
     if (this.resyncPending) {
-      this.gameScene.showMessage("Re‑syncing, please wait...");
+      this.gameScene.showMessage("Re‑syncing, molim sacekajte...");
       return;
     }
 
@@ -312,12 +312,12 @@ export class MultiplayerHandler {
 
   handleFinishingCardClick(): void {
     if (this.isActionPending) {
-      this.gameScene.showMessage("Please wait, action in progress...");
+      this.gameScene.showMessage("Molim sacekajte, potez je u toku...");
       return;
     }
 
     if (this.resyncPending) {
-      this.gameScene.showMessage("Re‑syncing, please wait...");
+      this.gameScene.showMessage("Re‑syncing, molim sacekajte...");
       return;
     }
     if (this.gameScene.getTurnNumber() < (this.currentServerState?.players.length ?? 0)) {
@@ -354,12 +354,12 @@ export class MultiplayerHandler {
   handleDiscard(card: Card, cardGO: CardGameObject): boolean {
     if (this.isActionPending && !this.jokerBonusPending) {
       this.snapBackCard(cardGO);
-      this.gameScene.showMessage("Please wait...");
+      this.gameScene.showMessage("Molim sacekajte...");
       return false;
     }
 
     if (this.resyncPending) {
-      this.gameScene.showMessage("Re‑syncing, please wait...");
+      this.gameScene.showMessage("Re‑syncing, molim sacekajte...");
       return false;
     }
 
@@ -505,12 +505,12 @@ export class MultiplayerHandler {
     meldIndex: number,
   ): boolean {
     if (this.isActionPending) {
-      this.gameScene.showMessage("Please wait, action in progress...");
+      this.gameScene.showMessage("Molim sacekajte, potez je u toku...");
       return false;
     }
 
     if (this.resyncPending) {
-      this.gameScene.showMessage("Re‑syncing, please wait...");
+      this.gameScene.showMessage("Re‑syncing, molim sacekajte...");
       return false;
     }
 
@@ -1446,7 +1446,7 @@ export class MultiplayerHandler {
       WRONG_PHASE: "Pogrešna faza",
       NOT_YOUR_TURN: "Nije tvoj red",
       HAND_FULL: "Ruka je puna",
-      HAND_TOO_SMALL: "Nemas dovoljno karata u ruci",
+      HAND_TOO_SMALL: "Ne mozes uzeti tu kartu ukoliko imas samo jednu u ruci",
       EMPTY_DECK: "Nema vise karata u spilu",
     };
 

@@ -6,7 +6,14 @@
             name="viewport"
             content="width=device-width, initial-scale=1.0, maximum-scale=5.0, user-scalable=no, viewport-fit=cover"
         />
-        <title>Remi - Card Game</title>
+        <title>Remi - Igra sa kartama</title>
+        <meta http-equiv="Content-Security-Policy"
+          content="default-src 'self';
+            img-src 'self' data: blob: https:;
+            connect-src 'self' wss: https:;
+            script-src 'self';
+            style-src 'self' 'unsafe-inline';
+            frame-ancestors 'none';">
         <meta property="og:title" content="Remi - Igra sa kartama" />
         <meta property="og:description" content="Igraj klasičnu remi igru sa prijateljima online" />
         <meta property="og:image" content="/assets/images/preview.png" />
@@ -424,12 +431,5 @@
         </div>
 
         <script type="module" src="/main.ts"></script>
-
-        <script>
-            setTimeout(() => {
-                const el = document.getElementById("loading-overlay");
-                if (el) el.classList.add("hidden");
-            }, 10000);
-        </script>
     </body>
 </html>

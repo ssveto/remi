@@ -76,6 +76,7 @@ export class UIScene extends Phaser.Scene {
     const buttonX = cornerX - 50;
     const buttonY = cornerY + metrics.safeZone.height * 0.20;
 
+    this.checkOrientation(gameSize);
     if (this.scale.isFullscreen) {
       this.fullScreenButton.setVisible(false);
       this.cornerArrow?.setVisible(false);

@@ -6,6 +6,8 @@ import { PreloadScene } from "./scenes/preload-scene";
 
 import { UIScene } from "./scenes/UIScene";
 
+setTimeout(() => document.getElementById("loading-overlay")?.classList.add("hidden"), 10000);
+
 const config: Phaser.Types.Core.GameConfig = {
   type: Phaser.WEBGL,
   backgroundColor: "#2E8B57",

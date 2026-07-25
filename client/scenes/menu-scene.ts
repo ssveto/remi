@@ -6,6 +6,8 @@ import { LayoutManager, LayoutMetrics } from "../lib/layout-manager";
 import { FONT_FAMILIES } from "../lib/fonts";
 import { signInWithGoogle, fetchCurrentUser } from "../lib/auth";
 import { UIHelpers } from "../lib/ui-helpers";
+import { generateHumanAvatarTexture } from "../lib/avatar-generator";
+import { isValidAvatarUrl } from "../lib/utils";
 
 /**
  * Main menu scene - Choose between single player and multiplayer
@@ -20,7 +22,14 @@ export class MenuScene extends Phaser.Scene {
   private settingsBtn!: Phaser.GameObjects.Container;
   private versionText!: Phaser.GameObjects.Text;
   private googleButton!: Phaser.GameObjects.Container;
-  private userDisplayNameText!: Phaser.GameObjects.Text;
+  private avatarBgCircle!: Phaser.GameObjects.Arc;
+  private avatarDefaultImg!: Phaser.GameObjects.Image;
+  private avatarBorderCircle!: Phaser.GameObjects.Arc;
+  private avatarPreviewImg: Phaser.GameObjects.Image | null = null;
+  private avatarDisplayNameText!: Phaser.GameObjects.Text;
+  private avatarNameBg!: Phaser.GameObjects.Graphics;
+
+  private avatarRadiusScaled: number = 0;
   private rulesBtn!: Phaser.GameObjects.Container;
 
   constructor() {
@@ -88,14 +97,32 @@ export class MenuScene extends Phaser.Scene {
         },
       )
       .setOrigin(0.5);
-    this.userDisplayNameText = this.add
-      .text(0, 0, "", {
-        fontSize: `14px`,
-        fontFamily: FONT_FAMILIES.data,
-        color: "#ffffff",
-      })
-      .setOrigin(0, 0.5)
+    // Call once to ensure the texture exists
+    generateHumanAvatarTexture(this);
+
+    // Background fill circle
+    this.avatarBgCircle = this.add.circle(0, 0, 50, 0x444444)
       .setVisible(false);
+
+    // Default human avatar image
+    this.avatarDefaultImg = this.add.image(0, 0, "human_avatar")
+      .setDisplaySize(120, 120)
+      .setVisible(false);
+
+    // Border on top
+    this.avatarBorderCircle = this.add.circle(0, 0, 60)
+      .setStrokeStyle(3, 0x2196F3)
+      .setVisible(false);
+
+    // Name below avatar
+    this.avatarDisplayNameText = this.add.text(0, 0, "", {
+      fontSize: "14px",
+      fontFamily: FONT_FAMILIES.data,
+      color: "#ffffff",
+
+    }).setOrigin(0.5).setVisible(false).setDepth(500);
+
+    this.avatarNameBg = this.add.graphics().setDepth(499);
 
     // Single Player Button
     this.singlePlayerBtn = UIHelpers.createButton(
@@ -202,18 +229,44 @@ export class MenuScene extends Phaser.Scene {
 
     // --- Title (position relative to safeZone) ---
     this.titleText
-      .setPosition(safeZone.centerX, safeZone.top + safeZone.height * 0.25)
+      .setPosition(safeZone.centerX, safeZone.top + 220)
       .setFontSize(fontSize.large);
 
     // --- Subtitle ---
     this.subtitleText
-      .setPosition(safeZone.centerX, safeZone.top + safeZone.height * 0.32)
+      .setPosition(safeZone.centerX, safeZone.top + 265)
       .setFontSize(fontSize.normal);
 
-    this.userDisplayNameText
-      .setPosition(cornerX, cornerY + safeZone.height * 0.2)
+    const avatarRadius = 50 * uiScale;
+    this.avatarRadiusScaled = avatarRadius;
+    const avatarX = safeZone.centerX + safeZone.width * 0.15;
+    const avatarY = safeZone.top + safeZone.height * 0.28;
+
+    this.avatarBgCircle
+      .setPosition(avatarX, avatarY)
+      .setRadius(avatarRadius)
+      .setVisible(this.avatarBgCircle.visible);
+    this.avatarDefaultImg
+      .setPosition(avatarX, avatarY)
+      .setDisplaySize(avatarRadius * 2, avatarRadius * 2)
+      .setVisible(this.avatarDefaultImg.visible);
+
+    this.avatarBorderCircle
+      .setPosition(avatarX, avatarY)
+      .setRadius(avatarRadius)
+      .setVisible(this.avatarBorderCircle.visible);
+
+    this.avatarDisplayNameText
+      .setPosition(avatarX, avatarY + avatarRadius * 0.7)
       .setFontSize(fontSize.tiny)
-      .setVisible(this.userDisplayNameText.text !== "");
+      .setVisible(this.avatarDisplayNameText.text !== "");
+
+    // Reposition preview image if loaded
+    if (this.avatarPreviewImg) {
+      this.avatarPreviewImg
+        .setPosition(avatarX, avatarY)
+        .setDisplaySize(avatarRadius * 2, avatarRadius * 2);
+    }
 
     // --- Buttons (vertical stack using gap) ---
     const buttonStartY = safeZone.centerY - gap * 2;
@@ -230,7 +283,7 @@ export class MenuScene extends Phaser.Scene {
     );
 
     this.googleButton.setPosition(safeZone.centerX, buttonStartY + gap * 5)
-
+    this.redrawNameBg();
     // --- Version text at bottom-right of safeZone ---
     this.versionText
       .setPosition(safeZone.right, safeZone.bottom - safeZone.height * 0.07)
@@ -314,14 +367,67 @@ export class MenuScene extends Phaser.Scene {
   private async fetchUser(): Promise<void> {
     const user = await fetchCurrentUser();
     if (user) {
-      this.userDisplayNameText
-        .setText(`\n${user.displayName}`)
-        .setVisible(true);
+      this.avatarDisplayNameText.setText(user.displayName).setVisible(true)
+      this.redrawNameBg();
+      // Show avatar container elements
+      this.avatarBgCircle.setVisible(true);
+      this.avatarDefaultImg.setVisible(true);
+      this.avatarBorderCircle.setVisible(true);
+
+      const avatarUrl = user.avatarUrl || localStorage.getItem("remi.avatarUrl") || undefined;
       this.settingsBtn.setInteractive();   // ← ensure interactive for re-entry
+
       this.settingsBtn.setAlpha(1);
       this.googleButton.setVisible(false);
+      if (avatarUrl) {
+        const key = "menu_avatar";
+        if (this.textures.exists(key)) this.textures.remove(key);
+        const safeUrl = isValidAvatarUrl(avatarUrl);
+        if (!safeUrl) return;
+        this.load.image(key, safeUrl)
+        this.load.once("complete", () => {
+          if (!this.scene.isActive()) return;
+          if (this.textures.exists(key)) {
+            this.avatarDefaultImg.setVisible(false);
+            // Remove old preview if exists
+            if (this.avatarPreviewImg) {
+              this.avatarPreviewImg.destroy();
+              this.avatarPreviewImg = null;
+            }
+            this.avatarPreviewImg = this.add.image(
+              this.avatarDefaultImg.x,
+              this.avatarDefaultImg.y,
+              key,
+            )
+              .setDisplaySize(
+                this.avatarDefaultImg.displayWidth,
+                this.avatarDefaultImg.displayHeight,
+              )
+              .setName("menuAvatarPreviewImg")
+              .setInteractive({ useHandCursor: true });
+            this.avatarDefaultImg.on("pointerup", () => {
+              this.showSettings();
+            });
+
+            this.avatarPreviewImg.on("pointerup", () => {
+                this.showSettings();
+              });
+          }
+        });
+        this.children.bringToTop(this.avatarDisplayNameText);
+
+        if (!this.load.isLoading()) this.load.start();
+      }
+
     } else {
-      this.userDisplayNameText.setVisible(false);
+      this.avatarDisplayNameText.setVisible(false);
+      this.avatarBgCircle.setVisible(false);
+      this.avatarDefaultImg.setVisible(false);
+      this.avatarBorderCircle.setVisible(false);
+      if (this.avatarPreviewImg) {
+        this.avatarPreviewImg.destroy();
+        this.avatarPreviewImg = null;
+      }
       this.settingsBtn.disableInteractive();   // ← same pattern as singlePlayerBtn line 100
       this.settingsBtn.setAlpha(0.5);
     }
@@ -345,6 +451,21 @@ export class MenuScene extends Phaser.Scene {
 
   wake(): void {
     this.scale.on("resize", this.handleResize, this);
+  }
+
+  private redrawNameBg(): void {
+    const t = this.avatarDisplayNameText;
+    this.avatarNameBg.clear();
+    if (!t.visible || !t.text) return;
+    t.updateText();
+    this.avatarNameBg.fillStyle(0x000000, 0.7);
+    this.avatarNameBg.fillRoundedRect(
+        t.x - t.width / 2 - 4,   // left
+        t.y - t.height / 2 + 2,  // top
+        t.width + 8,             // width (4px padding each side)
+        t.height - 2,            // height (2px padding top/bottom)
+        6,                       // corner radius
+    );
   }
 
   private ensureSceneRemoved(key: string): void {

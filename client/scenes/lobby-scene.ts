@@ -12,6 +12,7 @@ import { fetchCurrentUser } from "../lib/auth";
 import { GameScene } from "./game-scene";
 import { UIHelpers } from "../lib/ui-helpers";
 import { X509Certificate } from "crypto";
+import { VoiceManager } from "../lib/voice-manager";
 
 
 // ============================================================================
@@ -124,6 +125,7 @@ export class LobbyScene extends Phaser.Scene {
   private publicRoomsInitialized: boolean = false;
   private isTransitioningToGame: boolean = false;
   private chatWheel: ChatWheel | null = null;
+  private voiceManager: VoiceManager | null = null;
   private chatMessageDisplay: ChatMessageDisplay | null = null;
 
   constructor() {
@@ -823,13 +825,20 @@ export class LobbyScene extends Phaser.Scene {
     }
 
     this.addToGroup(group, this.addBotButton);
-    this.chatWheel = new ChatWheel(
-      this,
-      safeZone.right - safeZone.width * 0.2,
-      safeZone.bottom - safeZone.height * 0.3,
-      this.networkManager,
-      WAITING_ROOM_CHAT_OPTIONS,
-    );
+    const roomId = this.networkManager.getRoomId();
+        const playerId = this.networkManager.getPlayerId();
+        this.voiceManager =
+          roomId && playerId ? new VoiceManager(this.networkManager, roomId, playerId) : null;
+
+        this.chatWheel = new ChatWheel(
+          this,
+          safeZone.right - safeZone.width * 0.2,
+          safeZone.bottom - safeZone.height * 0.3,
+          this.networkManager,
+          WAITING_ROOM_CHAT_OPTIONS,
+          () => this.voiceManager?.startTalking(),
+          () => this.voiceManager?.stopTalking(),
+        );
     this.chatMessageDisplay = new ChatMessageDisplay(
       this,
       safeZone.left + safeZone.width * 0.1,
@@ -1544,6 +1553,8 @@ export class LobbyScene extends Phaser.Scene {
     this.removeNetworkListeners(); // Or this.networkManager?.removeAllListeners() if isolated
     this.chatWheel?.destroy();
     this.chatWheel = null;
+    this.voiceManager?.destroy();
+        this.voiceManager = null;
     this.chatMessageDisplay?.destroy();
     this.chatMessageDisplay = null;
     // 5. Deep-destroy all UI groups and their underlying children

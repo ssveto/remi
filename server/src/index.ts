@@ -15,8 +15,8 @@ process.on("unhandledRejection", (reason) => {
   process.exit(1);
 });
 
-const SHUTDOWN_TIMEOUT_MS = 1000;
-const { httpServer, gameServer } = createGameApp();
+const SHUTDOWN_TIMEOUT_MS = 5000;
+const { httpServer, io, gameServer } = createGameApp();
 
 const PORT = ENV.PORT;
 httpServer.listen(PORT, "127.0.0.1", () => {
@@ -33,20 +33,22 @@ async function gracefulShutdown(signal: string) {
     process.exit(1);
   }, SHUTDOWN_TIMEOUT_MS);
 
-  // 1. Stop accepting new connections
-  await new Promise<void>((resolve) => {
-    httpServer.close(() => resolve());
-    setTimeout(() => resolve(), SHUTDOWN_TIMEOUT_MS);
-  });
+  // 1. Notify players + clear all timers + stop AI (inside gameServer.shutdown)
+  gameServer.shutdown();
 
-  // 2. Shut down AI worker threads
-  if (gameServer.aiWorkerPool) {
-    await gameServer.aiWorkerPool.shutdown();
-  }
+  // 2. Close Socket.io (stops accepting new WebSocket connections)
+  await new Promise<void>(r => io.close(() => r()));
 
-  // 3. Close database pool
-  await new Promise<void>((resolve) => {
-    import("./db").then(({ pool }) => pool.end().then(resolve, resolve));
+  // 3. Stop accepting new HTTP connections
+  await new Promise<void>(r => httpServer.close(() => r()));
+
+  // 4. Shut down AI worker threads (already called inside gameServer.shutdown,
+  //    but calling again is safe due to .catch(() => {}))
+  await gameServer.aiWorkerPool?.shutdown().catch(() => {});
+
+  // 5. Close database pool (LAST — no more DB operations after this)
+  await new Promise<void>(r => {
+    import("./db").then(({ pool }) => pool.end().then(r, r));
   });
 
   clearTimeout(forceExit);
