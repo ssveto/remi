@@ -342,7 +342,7 @@ export function createGameApp() {
           .toBuffer();
 
         await fs.promises.writeFile(destPath, processed);
-        const avatarUrl = `/uploads/avatars/${filename}`;
+        const avatarUrl = `/uploads/avatars/${filename}?t=${Date.now()}`;
         await updateAvatarUrl(playerId, avatarUrl);
 
         const token = sign({
@@ -502,7 +502,7 @@ export function createGameApp() {
       res.setHeader("Content-Type", ct);
       res.setHeader("Content-Disposition", "inline");
       res.setHeader("X-Content-Type-Options", "nosniff");
-      res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+      res.setHeader("Cache-Control", "public, max-age=86400");
     },
   }));
   app.get("*", (_req, res) => {
