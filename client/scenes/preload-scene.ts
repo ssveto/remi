@@ -25,6 +25,15 @@ export class PreloadScene extends Phaser.Scene {
     const texture = this.textures.get(ASSET_KEYS.CARDS);
     texture.setFilter(Phaser.Textures.FilterMode.NEAREST);
 
+    // capture the access token handed back by the OAuth callback redirect
+    const params = new URLSearchParams(window.location.search);
+    const tok = params.get("accessToken");
+    if (tok) {
+      localStorage.setItem("accessToken", tok);
+      // strip it from the address bar so it doesn't leak into history / Referer
+      window.history.replaceState({}, "", window.location.pathname);
+    }
+
     // Wait for web fonts so the first Phaser text render uses the correct font.
     // document.fonts.load() requires the @font-face rules from index.html to be
     // in the document CSS, which they are by the time this runs.

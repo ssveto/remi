@@ -94,7 +94,11 @@ export class NetworkManager extends EventEmitter {
     let accessToken: string | undefined = savedToken ?? undefined;
       if (!accessToken) {
         try {
-          const res = await fetch(`${url}/api/auth/refresh`, { credentials: "include" });
+          const res = await fetch(`${url}/api/auth/refresh`, {
+            method: "POST",
+            credentials: "include",
+            headers: { "X-Requested-With": "XMLHttpRequest" },
+          });
           if (res.ok) {
             const data = await res.json() as { accessToken: string };
             accessToken = data.accessToken;
@@ -616,13 +620,6 @@ export class NetworkManager extends EventEmitter {
   predictWin(): void {
     if (!this.validateGameAction()) return;
     this.socket!.emit(SocketEvent.PREDICT_WIN, { roomId: this.roomId! });
-  }
-
-  setAccessToken(token: string): void {
-    localStorage.setItem("accessToken", token);
-    if (this.socket) {
-      this.socket.auth = { token };
-    }
   }
 
   // =============================================================================

@@ -3,6 +3,74 @@ import type { MatchHistoryEntry, LeaderboardEntry } from "../../shared/types/pla
 const serverUrl = (): string =>
   import.meta.env.VITE_SERVER_URL || window.location.origin;
 
+function getAccessToken(): string | null {
+  return localStorage.getItem("accessToken");
+}
+
+export function setAccessToken(token: string): void {
+  localStorage.setItem("accessToken", token);
+}
+
+function authHeaders(isStateChange: boolean): Record<string, string> {
+  const headers: Record<string, string> = {};
+  const tok = getAccessToken();
+  if (tok) headers["Authorization"] = `Bearer ${tok}`;
+  // CSRF guard requires this on all state-changing requests under /api
+  if (isStateChange) headers["X-Requested-With"] = "XMLHttpRequest";
+  return headers;
+}
+
+// Retry once on 401 by calling /api/auth/refresh (uses the httpOnly refresh cookie)
+async function refreshAccessToken(): Promise<string | null> {
+  try {
+    const res = await fetch(`${serverUrl()}/api/auth/refresh`, {
+      method: "POST",
+      credentials: "include",
+      headers: { "X-Requested-With": "XMLHttpRequest" }, // CSRF guard
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { accessToken: string };
+    setAccessToken(data.accessToken);
+    return data.accessToken;
+  } catch {
+    return null;
+  }
+}
+
+// The single fetch wrapper every endpoint in this file should use.
+async function authFetch(
+  path: string,
+  init: RequestInit = {},
+): Promise<Response> {
+  const stateChange = ["POST", "PUT", "PATCH", "DELETE"].includes(
+    (init.method ?? "GET").toUpperCase(),
+  );
+  const headers = new Headers(init.headers);
+  for (const [k, v] of Object.entries(authHeaders(stateChange))) {
+    headers.set(k, v);
+  }
+  // never let the browser cache credentials-bearing responses
+  let res = await fetch(`${serverUrl()}${path}`, {
+    ...init,
+    credentials: "include",
+    headers,
+  });
+
+  // one-shot retry on 401
+  if (res.status === 401) {
+    const newTok = await refreshAccessToken();
+    if (newTok) {
+      headers.set("Authorization", `Bearer ${newTok}`);
+      res = await fetch(`${serverUrl()}${path}`, {
+        ...init,
+        credentials: "include",
+        headers,
+      });
+    }
+  }
+  return res;
+}
+
 export function signInWithGoogle(): void {
   window.location.href = `${serverUrl()}/api/auth/google`;
 }
@@ -14,7 +82,7 @@ export async function fetchCurrentUser(): Promise<{
   avatarUrl?: string;
 } | null> {
   try {
-    const res = await fetch(`${serverUrl()}/api/auth/me`, { credentials: "include" });
+    const res = await authFetch("/api/auth/me");
     if (!res.ok) return null;
     return await res.json();
   } catch {
@@ -23,36 +91,24 @@ export async function fetchCurrentUser(): Promise<{
 }
 
 export async function fetchMyMatches(): Promise<MatchHistoryEntry[]> {
-  const res = await fetch(`${serverUrl()}/api/players/me/matches`, {
-    credentials: "include",
-  });
+  const res = await authFetch("/api/players/me/matches");
   if (!res.ok) return [];
   const data = await res.json();
   return data.matches as MatchHistoryEntry[];
 }
 
 export async function signOut(): Promise<void> {
-  await fetch(`${serverUrl()}/api/auth/logout`, {
-    method: "POST",
-    credentials: "include",
-    headers: {
-      "X-Requested-With": "XMLHttpRequest", // ✅ CSRF protection header
-    },
-  });
+  await authFetch("/api/auth/logout", { method: "POST" });
 }
 
 export async function updateDisplayName(name: string): Promise<{
   playerId: string; accountId: string; displayName: string;
 } | null> {
-  const res = await fetch(`${serverUrl()}/api/players/me/display-name`, {
-    method: "PATCH",
-    credentials: "include",
-    headers: {
-      "Content-Type": "application/json",
-      "X-Requested-With": "XMLHttpRequest", // ✅ CSRF protection header
-    },
-    body: JSON.stringify({ displayName: name }),
-  });
+  const res = await authFetch("/api/players/me/display-name", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ displayName: name }),
+    });
   if (!res.ok) return null;
   return await res.json();
 }
@@ -61,32 +117,24 @@ export async function uploadAvatar(blob: Blob): Promise<{ avatarUrl: string } | 
   const formData = new FormData();
   formData.append("avatar", blob, "avatar.webp");
 
-  const res = await fetch(`${serverUrl()}/api/players/me/avatar`, {
-    method: "POST",
-    credentials: "include",
-    headers: {
-      "X-Requested-With": "XMLHttpRequest",
-    },
-    body: formData,
-  });
+  const res = await authFetch("/api/players/me/avatar", {
+      method: "POST",
+      body: formData,
+    });
   if (!res.ok) return null;
   return await res.json();
 }
 
 export async function deleteAvatar(): Promise<boolean> {
-  const res = await fetch(`${serverUrl()}/api/players/me/avatar`, {
-    method: "DELETE",
-    credentials: "include",
-    headers: {
-      "X-Requested-With": "XMLHttpRequest",
-    },
-  });
+  const res = await authFetch("/api/players/me/avatar", {
+      method: "DELETE",
+    });
   return res.ok;
 }
 
 export async function fetchChatWheel(): Promise<string[]> {
   try {
-    const res = await fetch(`${serverUrl()}/api/players/me/chat-wheel`, { credentials: "include" });
+    const res = await authFetch("/api/players/me/chat-wheel");
     if (!res.ok) return [];
     const data = await res.json();
     return data.messages ?? [];
@@ -96,15 +144,11 @@ export async function fetchChatWheel(): Promise<string[]> {
 }
 
 export async function saveChatWheel(messages: string[]): Promise<string[]> {
-  const res = await fetch(`${serverUrl()}/api/players/me/chat-wheel`, {
-    method: "PUT",
-    credentials: "include",
-    headers: {
-      "Content-Type": "application/json",
-      "X-Requested-With": "XMLHttpRequest", // ✅ CSRF protection header
-    },
-    body: JSON.stringify({ messages }),
-  });
+  const res = await authFetch("/api/players/me/chat-wheel", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ messages }),
+    });
   if (!res.ok) return [];
   const data = await res.json();
   return data.messages ?? [];
@@ -112,7 +156,7 @@ export async function saveChatWheel(messages: string[]): Promise<string[]> {
 
 export async function fetchLeaderboard(metric: "wins" | "elo" = "wins"): Promise<LeaderboardEntry[]> {
   try {
-    const res = await fetch(`${serverUrl()}/api/leaderboard?metric=${metric}&limit=50`, { credentials: "include" });
+    const res = await authFetch(`/api/leaderboard?metric=${metric}&limit=50`);
     if (!res.ok) return [];
     const data = await res.json();
     return data.entries ?? [];
@@ -125,7 +169,7 @@ export async function fetchMyStats(): Promise<{
   displayName: string; wins: number; games: number; winRate: number; elo: number;
 } | null> {
   try {
-    const res = await fetch(`${serverUrl()}/api/players/me/stats`, { credentials: "include" });
+    const res = await authFetch("/api/players/me/stats");
     if (!res.ok) return null;
     return await res.json();
   } catch {
