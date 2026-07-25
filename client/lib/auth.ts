@@ -65,7 +65,7 @@ export async function refreshAccessToken(): Promise<string | null> {
 }
 
 // The single fetch wrapper every endpoint in this file should use.
-async function authFetch(
+export async function authFetch(
   path: string,
   init: RequestInit = {},
 ): Promise<Response> {

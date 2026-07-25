@@ -36,6 +36,8 @@ export const ENV = {
     process.env.DATABASE_URL ||
     "postgresql://remi:remi@localhost:5432/remi_dev",
   TRUST_PROXY: process.env.TRUST_PROXY === "true",
+  TURN_SERVER_URL: process.env.TURN_SERVER_URL || "",
+  TURN_STATIC_SECRET: process.env.TURN_STATIC_SECRET || "",
 
   // Game settings (can override defaults)
   MAX_ROOMS: parseInt(process.env.MAX_ROOMS || "1000", 10),

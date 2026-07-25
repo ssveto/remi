@@ -1,12 +1,11 @@
 import { NetworkManager } from "./network-manager";
 import { SocketEvent } from "../../shared/types/socket-events";
+import { authFetch } from "./auth";
 
-const ICE_SERVERS = {
-  iceServers: [
-    { urls: "stun:stun.l.google.com:19302" },
-    { urls: "stun:stun1.l.google.com:19302" },
-  ],
-};
+const FALLBACK_ICE_SERVERS: RTCIceServer[] = [
+  { urls: "stun:stun.l.google.com:19302" },
+  { urls: "stun:stun1.l.google.com:19302" },
+];
 
 export class VoiceManager {
   private networkManager: NetworkManager;
@@ -17,6 +16,7 @@ export class VoiceManager {
   private remoteAudios = new Map<string, HTMLAudioElement>();
   private shouldBeTalking = false;
   private destroyed = false;
+  private iceServers: RTCIceServer[] = FALLBACK_ICE_SERVERS;
 
   constructor(
     networkManager: NetworkManager,
@@ -33,14 +33,39 @@ export class VoiceManager {
     this.networkManager.on(SocketEvent.VOICE_PEER_JOINED, this.handlePeerJoined);
     this.networkManager.on(SocketEvent.VOICE_PEER_LEFT, this.handlePeerLeft);
 
-    this.networkManager.emitToServer(SocketEvent.VOICE_JOIN, { roomId: this.roomId });
-    this.networkManager.on("reconnected", this.handleReconnect);
-    this.ensureLocalStream().catch(() => {});
+    this.init();
+  }
+
+  private async init(): Promise<void> {
+    await this.fetchIceServers();
+    if (!this.destroyed) {
+      this.networkManager.emitToServer(SocketEvent.VOICE_JOIN, { roomId: this.roomId });
+    }
+  }
+
+  private async fetchIceServers(): Promise<void> {
+    try {
+      const res = await authFetch("/api/voice/turn-credentials");
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data.iceServers?.length > 0) {
+        this.iceServers = data.iceServers;
+      }
+    } catch {
+      // Fall back to STUN-only — TURN unavailable
+    }
   }
 
   async startTalking(): Promise<void> {
-    if (this.shouldBeTalking || this.destroyed || !this.localStream) return;
+    if (this.shouldBeTalking || this.destroyed) return;
     this.shouldBeTalking = true;
+
+    await this.ensureLocalStream();
+
+    if (!this.shouldBeTalking || this.destroyed) {
+      if (this.localStream) disableTracks(this.localStream);
+      return;
+    }
     if (this.localStream) enableTracks(this.localStream);
   }
 
@@ -71,13 +96,14 @@ export class VoiceManager {
     this.networkManager.off(SocketEvent.VOICE_ICE_CANDIDATE, this.handleIceCandidate);
     this.networkManager.off(SocketEvent.VOICE_PEER_JOINED, this.handlePeerJoined);
     this.networkManager.off(SocketEvent.VOICE_PEER_LEFT, this.handlePeerLeft);
-    this.networkManager.off("reconnected", this.handleReconnect);
   }
 
   private async ensureLocalStream(): Promise<void> {
     if (this.localStream) return;
     try {
-      this.localStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true }, });
+      this.localStream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true },
+      });
       disableTracks(this.localStream);
     } catch {
       console.warn("Mic access denied — PTT won't send audio");
@@ -85,7 +111,7 @@ export class VoiceManager {
   }
 
   private createPeerConnection(peerId: string): RTCPeerConnection {
-    const pc = new RTCPeerConnection(ICE_SERVERS);
+    const pc = new RTCPeerConnection({ iceServers: this.iceServers });
     this.peerConnections.set(peerId, pc);
 
     pc.onicecandidate = (e) => {
@@ -110,7 +136,7 @@ export class VoiceManager {
     };
 
     pc.onconnectionstatechange = () => {
-      if (pc.connectionState === "failed") {
+      if (pc.connectionState === "failed" || pc.connectionState === "disconnected") {
         pc.close();
         this.peerConnections.delete(peerId);
         this.remoteAudios.get(peerId)?.remove();
@@ -135,14 +161,6 @@ export class VoiceManager {
     this.remoteAudios.get(data.peerId)?.remove();
     this.remoteAudios.delete(data.peerId);
   };
-
-  private handleReconnect = (): void => {
-      for (const pc of this.peerConnections.values()) pc.close();
-      this.peerConnections.clear();
-      for (const el of this.remoteAudios.values()) el.remove();
-      this.remoteAudios.clear();
-      this.networkManager.emitToServer(SocketEvent.VOICE_JOIN, { roomId: this.roomId });
-    };
 
   private async initConnection(peerId: string): Promise<void> {
     if (this.peerConnections.has(peerId)) return;
