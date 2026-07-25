@@ -4,7 +4,7 @@ import { ENV } from "../config/env";
 import { verify, JwtPayload } from "./jwt";
 import crypto from "crypto";
 import rateLimit from "express-rate-limit";
-import { getAvatarUrl } from "src/db/player.repository";
+import { getAvatarUrl } from "../db/player.repository";
 
 interface AuthUser extends JwtPayload {
   token: string;
