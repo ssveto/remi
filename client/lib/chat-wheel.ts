@@ -169,32 +169,33 @@ export class ChatWheel {
     this.onPointerMove = (pointer: Phaser.Input.Pointer) =>
       this.handlePointerMove(pointer);
     // ── PTT pill above trigger ──────────────────────────────────────────
-        if (this.onStartTalking) {
-          const pttContainer = scene.add.container(0, PTT_Y).setVisible(false);
+    if (this.onStartTalking) {
+      const pttContainer = scene.add.container(0, PTT_Y).setVisible(false);
 
-          const shadow = scene.add.graphics();
-          shadow.fillStyle(0x000000, 0.35);
-          shadow.fillRoundedRect(-PILL_W / 2 + 2, -PILL_H / 2 + 4, PILL_W, PILL_H, PILL_RADIUS);
-          pttContainer.add(shadow);
+      const shadow = scene.add.graphics();
+      shadow.fillStyle(0x000000, 0.35);
+      shadow.fillRoundedRect(-PILL_W / 2 + 2, -PILL_H / 2 + 4, PILL_W, PILL_H, PILL_RADIUS);
+      pttContainer.add(shadow);
 
-          const bg = scene.add.graphics();
-          pttContainer.add(bg);
+      const bg = scene.add.graphics();
+      pttContainer.add(bg);
 
-          const text = scene.add
-            .text(0, 0, "🎤 Talk", {
-              fontSize: "19px",
-              fontFamily: FONT_FAMILIES.data,
-              color: "#ffffff",
-              align: "center",
-            })
-            .setOrigin(0.5)
-            .setShadow(0, 1, "#000000", 2, false, true);
-          pttContainer.add(text);
+      const text = scene.add
+        .text(0, 0, "🎤 Drzi da \n   govoris", {
+          fontSize: "19px",
+          fontFamily: FONT_FAMILIES.data,
+          color: "#ffffff",
+          align: "center",
+        })
+        .setOrigin(0.5)
+        .setShadow(0, 1, "#000000", 2, false, true);
+      pttContainer.add(text);
 
-          this.container.add(pttContainer);
-          this.pttPill = { container: pttContainer, bg, text, hovered: false, active: false };
-          this.drawPill(bg, COLOR_PILL, 0.92, false);
-        }
+      this.container.add(pttContainer);
+      this.pttPill = { container: pttContainer, bg, text, hovered: false, active: false };
+      this.drawPill(bg, COLOR_PILL, 0.92, false);
+    }
+
     this.setupInput();
   }
 
@@ -217,6 +218,12 @@ export class ChatWheel {
     // Global listeners so you can drag outside the dot and still select/release
     this.scene.input.on("pointerup", this.onPointerUp);
     this.scene.input.on("pointermove", this.onPointerMove);
+    this.scene.input.on("pointerup", () => {
+      if (this.pttPill?.active) {
+        this.pttPill.active = false;
+        this.onStopTalking?.();
+      }
+    });
   }
 
   private open(): void {
@@ -312,20 +319,6 @@ export class ChatWheel {
           }
         }
 
-        // Check PTT pill
-        if (this.pttPill) {
-          const dx = localX;
-          const dy = localY - PTT_Y;
-          if (Math.abs(dx) < PILL_W / 2 && Math.abs(dy) < PILL_H / 2) {
-            if (this.pttPill.active) {
-              this.pttPill.active = false;
-              this.onStopTalking?.();
-            }
-            this.close();
-            return;
-          }
-        }
-
     this.close();
   }
 
@@ -366,38 +359,28 @@ export class ChatWheel {
         });
       }
     });
-    // PTT pill hover
-        if (this.pttPill) {
-          const dx = localX;
-          const dy = localY - PTT_Y;
-          const hovering = Math.abs(dx) < PILL_W / 2 && Math.abs(dy) < PILL_H / 2;
+    if (this.pttPill) {
+      const dx = localX;
+      const dy = localY - PTT_Y;
+      const hovering = Math.abs(dx) < PILL_W / 2 && Math.abs(dy) < PILL_H / 2;
 
-          if (hovering && !this.pttPill.hovered) {
-            this.pttPill.hovered = true;
-            this.pttPill.active = true;
-            this.drawPill(this.pttPill.bg, COLOR_PILL_HOVER, 0.95, true);
-            this.scene.tweens.add({
-              targets: this.pttPill.container,
-              scaleX: 1.08,
-              scaleY: 1.08,
-              duration: 90,
-              ease: "Sine.easeOut",
-            });
-            this.onStartTalking?.();
-          } else if (!hovering && this.pttPill.hovered) {
-            this.pttPill.hovered = false;
-            this.pttPill.active = false;
-            this.drawPill(this.pttPill.bg, COLOR_PILL, 0.92, false);
-            this.scene.tweens.add({
-              targets: this.pttPill.container,
-              scaleX: 1,
-              scaleY: 1,
-              duration: 90,
-              ease: "Sine.easeOut",
-            });
-            this.onStopTalking?.();
-          }
-        }
+      if (hovering && pointer.isDown && !this.pttPill.active) {
+        this.pttPill.active = true;
+        this.onStartTalking?.();
+      }
+
+      if (hovering !== this.pttPill.hovered) {
+        this.pttPill.hovered = hovering;
+        this.drawPill(this.pttPill.bg, hovering ? COLOR_PILL_HOVER : COLOR_PILL, hovering ? 0.95 : 0.92, hovering);
+        this.scene.tweens.add({
+          targets: this.pttPill.container,
+          scaleX: hovering ? 1.08 : 1,
+          scaleY: hovering ? 1.08 : 1,
+          duration: 90,
+          ease: "Sine.easeOut",
+        });
+      }
+    }
   }
 
   private drawPill(

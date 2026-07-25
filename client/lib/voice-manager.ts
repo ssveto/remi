@@ -34,18 +34,13 @@ export class VoiceManager {
     this.networkManager.on(SocketEvent.VOICE_PEER_LEFT, this.handlePeerLeft);
 
     this.networkManager.emitToServer(SocketEvent.VOICE_JOIN, { roomId: this.roomId });
+    this.networkManager.on("reconnected", this.handleReconnect);
+    this.ensureLocalStream().catch(() => {});
   }
 
   async startTalking(): Promise<void> {
-    if (this.shouldBeTalking || this.destroyed) return;
+    if (this.shouldBeTalking || this.destroyed || !this.localStream) return;
     this.shouldBeTalking = true;
-
-    await this.ensureLocalStream();
-
-    if (!this.shouldBeTalking || this.destroyed) {
-      if (this.localStream) disableTracks(this.localStream);
-      return;
-    }
     if (this.localStream) enableTracks(this.localStream);
   }
 
@@ -76,6 +71,7 @@ export class VoiceManager {
     this.networkManager.off(SocketEvent.VOICE_ICE_CANDIDATE, this.handleIceCandidate);
     this.networkManager.off(SocketEvent.VOICE_PEER_JOINED, this.handlePeerJoined);
     this.networkManager.off(SocketEvent.VOICE_PEER_LEFT, this.handlePeerLeft);
+    this.networkManager.off("reconnected", this.handleReconnect);
   }
 
   private async ensureLocalStream(): Promise<void> {
@@ -114,7 +110,7 @@ export class VoiceManager {
     };
 
     pc.onconnectionstatechange = () => {
-      if (pc.connectionState === "failed" || pc.connectionState === "disconnected") {
+      if (pc.connectionState === "failed") {
         pc.close();
         this.peerConnections.delete(peerId);
         this.remoteAudios.get(peerId)?.remove();
@@ -139,6 +135,14 @@ export class VoiceManager {
     this.remoteAudios.get(data.peerId)?.remove();
     this.remoteAudios.delete(data.peerId);
   };
+
+  private handleReconnect = (): void => {
+      for (const pc of this.peerConnections.values()) pc.close();
+      this.peerConnections.clear();
+      for (const el of this.remoteAudios.values()) el.remove();
+      this.remoteAudios.clear();
+      this.networkManager.emitToServer(SocketEvent.VOICE_JOIN, { roomId: this.roomId });
+    };
 
   private async initConnection(peerId: string): Promise<void> {
     if (this.peerConnections.has(peerId)) return;
