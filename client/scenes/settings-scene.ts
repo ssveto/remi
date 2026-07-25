@@ -99,7 +99,6 @@ export class SettingsScene extends Phaser.Scene {
   private chooseAvatarBtn: Phaser.GameObjects.Container | null = null;
   private deleteAvatarBtn: Phaser.GameObjects.Text | null = null;
   private currentProcessed: ProcessedAvatar | null = null;
-  private saveAvatarBtn: Phaser.GameObjects.Container | null = null;
 
   private avatarFileInput: HTMLInputElement | null = null;
 
@@ -169,7 +168,7 @@ export class SettingsScene extends Phaser.Scene {
     const file = this.avatarFileInput?.files?.[0];
     if (!file) return;
 
-    const loading = this.showLoading("Obrada slike...");
+    const loading1 = this.showLoading("Obrada slike...");
     try {
       const processed = await processAvatarImage(file, 256, "#00e5ff", 8);
       this.currentProcessed = processed;
@@ -194,13 +193,27 @@ export class SettingsScene extends Phaser.Scene {
       this.addToGroup(SettingsState.MAIN, img);
 
       this.addDeleteAvatarBtn(safeZone.centerX, avatarCenterY, avatarRadius);
-      if (this.saveAvatarBtn) this.saveAvatarBtn.setVisible(true);
+
+      const loading = this.showLoading("Upload...");
+      try {
+        const result = await uploadAvatar(this.currentProcessed.blob);
+        if (result) {
+          localStorage.setItem("remi.avatarUrl", result.avatarUrl);
+          this.showMessage("Avatar sačuvan");
+        } else {
+          this.showMessage("Greška pri čuvanju");
+        }
+      } catch {
+        this.showMessage("Greška pri uploadu");
+      } finally {
+        loading?.destroy();
+      }
     }
     catch (e) {
       this.showMessage("Greška pri obradi slike");
     }
     finally {
-      loading?.destroy();
+      loading1?.destroy();
     }
   }
 
@@ -474,34 +487,6 @@ export class SettingsScene extends Phaser.Scene {
     }
 
     chooseAvatarBtn.on("pointerup", () => this.avatarFileInput?.click());
-
-    const saveAvatarBtn = UIHelpers.createButton(
-      this,
-      safeZone.centerX, safeZone.centerY + 170,
-      "💾 Sačuvaj avatar", "#4CAF50",
-      Math.round(300 * this.metrics.uiScale),
-      Math.round(50 * this.metrics.uiScale),
-    );
-    saveAvatarBtn.setVisible(false);
-    this.addToGroup(group, saveAvatarBtn);
-    this.saveAvatarBtn = saveAvatarBtn;
-
-    saveAvatarBtn.on("pointerup", async () => {
-      if (!this.currentProcessed) return;
-      const loading = this.showLoading("Čuvanje...");
-      try {
-        const result = await uploadAvatar(this.currentProcessed.blob);
-        if (result) {
-          localStorage.setItem("remi.avatarUrl", result.avatarUrl);
-          this.showMessage("Avatar sačuvan");
-          this.saveAvatarBtn?.setVisible(false);
-        } else {
-          this.showMessage("Greška pri čuvanju");
-        }
-      } finally {
-        loading?.destroy();
-      }
-    });
 
     // Stats
     const stats = await fetchMyStats();
