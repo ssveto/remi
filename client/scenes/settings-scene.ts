@@ -171,6 +171,8 @@ export class SettingsScene extends Phaser.Scene {
     const loading1 = this.showLoading("Obrada slike...");
     try {
       const processed = await processAvatarImage(file, 256, "#00e5ff", 8);
+      if (!this.scene.isActive()) return;
+
       this.currentProcessed = processed;
 
       const key = "avatar_preview";
@@ -197,6 +199,8 @@ export class SettingsScene extends Phaser.Scene {
       const loading = this.showLoading("Upload...");
       try {
         const result = await uploadAvatar(this.currentProcessed.blob);
+        if (!this.scene.isActive()) return;
+
         if (result) {
           localStorage.setItem("remi.avatarUrl", result.avatarUrl);
           this.showMessage("Avatar sačuvan");
