@@ -7,9 +7,7 @@ import fs from "node:fs";
 import { GameServer } from "./game-server";
 import path from "node:path";
 import helmet from "helmet";
-import proxyaddr from "proxy-addr";
 import rateLimit from "express-rate-limit";
-import { RateLimiterMemory } from "rate-limiter-memory";
 import { Request, Response, NextFunction } from "express";
 import { ENV, SERVER_ROOT,  AVATAR_UPLOAD_PATH } from "./config/env";
 import logger from "./utils/logger";
@@ -35,7 +33,6 @@ import passport from "passport";
 import authRoutes from "./auth/routes";
 import "./auth/passport";
 import { requireAuth } from "./middleware/auth";
-import cookie from "cookie";
 import { verify, sign } from "./auth/jwt";
 import { createError, ErrorCode } from "../../shared/index";
 import { sanitizeChatMessage, sanitizePlayerName } from "./utils/sanitize";
@@ -155,31 +152,25 @@ export function createGameApp() {
 
   io.use((socket, next) => {
     try {
-      const raw = socket.handshake.headers.cookie;
-      const parsed = raw ? cookie.parse(raw) : {};
-      const token = parsed.jwt;
-
-      if (token) {
-        // Valid JWT found -> Registered User
-        const payload = verify(token);
-        socket.data.accountId = payload.accountId;
-        socket.data.playerId = payload.playerId;
-        socket.data.avatarUrl = payload.avatarUrl;
-        socket.data.isGuest = false;
-      } else {
-        // No token -> Guest User
+        const token = socket.handshake.auth?.token as string | undefined;
+        if (token) {
+          const payload = verify(token);
+          socket.data.accountId = payload.accountId;
+          socket.data.playerId = payload.playerId;
+          socket.data.avatarUrl = payload.avatarUrl;
+          socket.data.isGuest = false;
+        } else {
+          socket.data.accountId = undefined;
+          socket.data.isGuest = true;
+        }
+        next();
+      } catch {
         socket.data.accountId = undefined;
         socket.data.isGuest = true;
+        next();
       }
+    });
 
-      next();
-    } catch (err) {
-      // Expired or bad token -> Treat as Guest instead of throwing an error
-      socket.data.accountId = undefined;
-      socket.data.isGuest = true;
-      next();
-    }
-  });
 
   const gameServer = new GameServer(io, process.env.SKIP_AI_POOL === "true");
 
@@ -264,16 +255,11 @@ export function createGameApp() {
         displayName: sanitized,
         avatarUrl: req.user!.avatarUrl,
       });
-      res.cookie("jwt", token, {
-        httpOnly: true,
-        sameSite: "lax",
-        secure: ENV.NODE_ENV === "production",
-        maxAge: 7 * 24 * 60 * 60 * 1000,
-      });
       res.json({
         playerId: req.user!.playerId,
         accountId: req.user!.accountId,
         displayName: sanitized,
+        accessToken: token,
         avatarUrl: req.user!.avatarUrl,
       });
     } catch (err) {
@@ -351,14 +337,8 @@ export function createGameApp() {
           displayName: req.user!.displayName,
           avatarUrl,
         });
-        res.cookie("jwt", token, {
-          httpOnly: true,
-          sameSite: "lax",
-          secure: ENV.NODE_ENV === "production",
-          maxAge: 7 * 24 * 60 * 60 * 1000,
-        });
 
-        res.json({ avatarUrl });
+        res.json({ avatarUrl, accessToken: token });
         for (const sock of io.sockets.sockets.values()) {
           if (sock.data.playerId === playerId) {
             sock.data.avatarUrl = avatarUrl;
@@ -393,12 +373,6 @@ export function createGameApp() {
          accountId: req.user!.accountId,
          displayName: req.user!.displayName,
        });
-       res.cookie("jwt", token, {
-         httpOnly: true,
-         sameSite: "lax",
-         secure: ENV.NODE_ENV === "production",
-         maxAge: 7 * 24 * 60 * 60 * 1000,
-       });
 
        // Update socket data + propagate
        for (const sock of io.sockets.sockets.values()) {
@@ -408,7 +382,7 @@ export function createGameApp() {
        }
        gameServer.updatePlayerAvatarUrl(playerId, "");
 
-       res.json({ ok: true });
+       res.json({ ok: true, accessToken: token});
      } catch (err) {
        logger.error({ err }, "avatar delete failed");
        res.status(500).json(createError(ErrorCode.INTERNAL_SERVER_ERROR));

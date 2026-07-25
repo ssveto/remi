@@ -90,6 +90,19 @@ export class NetworkManager extends EventEmitter {
       this.socket = null;
     }
 
+    const savedToken = localStorage.getItem("accessToken");
+    let accessToken: string | undefined = savedToken ?? undefined;
+      if (!accessToken) {
+        try {
+          const res = await fetch(`${url}/api/auth/refresh`, { credentials: "include" });
+          if (res.ok) {
+            const data = await res.json() as { accessToken: string };
+            accessToken = data.accessToken;
+            localStorage.setItem("accessToken", accessToken) ;
+          }
+        } catch { /* not logged in */ }
+      }
+
     const socket = io(url, {
       reconnection: true,
       reconnectionAttempts: 15,
@@ -98,6 +111,7 @@ export class NetworkManager extends EventEmitter {
       timeout: 5000,
       rememberUpgrade: true,
       withCredentials: true,
+      auth: { token: accessToken },
     });
     this.socket = socket;
     return new Promise((resolve, reject) => {
@@ -288,21 +302,21 @@ export class NetworkManager extends EventEmitter {
     });
 
     // Voice signaling events
-        this.socket.on(SocketEvent.VOICE_OFFER, (data: VoiceOfferData) => {
-          this.emit(SocketEvent.VOICE_OFFER, data);
-        });
-        this.socket.on(SocketEvent.VOICE_ANSWER, (data: VoiceAnswerData) => {
-          this.emit(SocketEvent.VOICE_ANSWER, data);
-        });
-        this.socket.on(SocketEvent.VOICE_ICE_CANDIDATE, (data: VoiceIceCandidateData) => {
-          this.emit(SocketEvent.VOICE_ICE_CANDIDATE, data);
-        });
-        this.socket.on(SocketEvent.VOICE_PEER_JOINED, (data: VoicePeerJoinedData) => {
-          this.emit(SocketEvent.VOICE_PEER_JOINED, data);
-        });
-        this.socket.on(SocketEvent.VOICE_PEER_LEFT, (data: VoicePeerLeftData) => {
-          this.emit(SocketEvent.VOICE_PEER_LEFT, data);
-        });
+    this.socket.on(SocketEvent.VOICE_OFFER, (data: VoiceOfferData) => {
+      this.emit(SocketEvent.VOICE_OFFER, data);
+    });
+    this.socket.on(SocketEvent.VOICE_ANSWER, (data: VoiceAnswerData) => {
+      this.emit(SocketEvent.VOICE_ANSWER, data);
+    });
+    this.socket.on(SocketEvent.VOICE_ICE_CANDIDATE, (data: VoiceIceCandidateData) => {
+      this.emit(SocketEvent.VOICE_ICE_CANDIDATE, data);
+    });
+    this.socket.on(SocketEvent.VOICE_PEER_JOINED, (data: VoicePeerJoinedData) => {
+      this.emit(SocketEvent.VOICE_PEER_JOINED, data);
+    });
+    this.socket.on(SocketEvent.VOICE_PEER_LEFT, (data: VoicePeerLeftData) => {
+      this.emit(SocketEvent.VOICE_PEER_LEFT, data);
+    });
 
     // Error and info
     this.socket.on(SocketEvent.ERROR, (error: ErrorResponse) => {
@@ -602,6 +616,13 @@ export class NetworkManager extends EventEmitter {
   predictWin(): void {
     if (!this.validateGameAction()) return;
     this.socket!.emit(SocketEvent.PREDICT_WIN, { roomId: this.roomId! });
+  }
+
+  setAccessToken(token: string): void {
+    localStorage.setItem("accessToken", token);
+    if (this.socket) {
+      this.socket.auth = { token };
+    }
   }
 
   // =============================================================================

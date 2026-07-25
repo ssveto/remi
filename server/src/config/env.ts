@@ -89,11 +89,14 @@ export const ENV = {
       process.env.OAUTH_GOOGLE_CALLBACK_URL ||
       "http://localhost:3000/api/auth/google/callback",
     OAUTH_FRONTEND_REDIRECT_URL:
-      process.env.OAUTH_FRONTEND_REDIRECT_URL || "http://localhost:5173",
+    process.env.OAUTH_FRONTEND_REDIRECT_URL || "http://localhost:5173",
+    REFRESH_TOKEN_EXPIRY_DAYS: parseInt(process.env.REFRESH_TOKEN_EXPIRY_DAYS || "90", 10),
+
 } as const;
 export const AVATAR_UPLOAD_PATH = path.join(SERVER_ROOT, "uploads", "avatars");
 if (!fs.existsSync(AVATAR_UPLOAD_PATH)) {
   fs.mkdirSync(AVATAR_UPLOAD_PATH, { recursive: true });
+
 }
 /**
  * Validate environment configuration

@@ -1,26 +1,24 @@
 import { Router, Request, Response, NextFunction } from "express";
 import passport from "./passport";
 import { ENV } from "../config/env";
-import { verify, JwtPayload } from "./jwt";
 import crypto from "crypto";
 import rateLimit from "express-rate-limit";
-import { getAvatarUrl } from "../db/player.repository";
-
-interface AuthUser extends JwtPayload {
-  token: string;
-}
-
-function guardStrategy(req: Request, res: Response, strategyName: string, next: () => void) {
-  if (ENV.OAUTH_GOOGLE_CLIENT_ID && strategyName === "google") return next();
-  res.status(400).json({ error: `${strategyName} OAuth is not configured` });
-}
+import { requireAuth } from "../middleware/auth";
+import * as refreshTokenService from "../db/refresh-token.service";
+import { sign } from "./jwt";
+import { findById, getAvatarUrl as getPlayerAvatarUrl } from "../db/player.repository";
 
 const router = Router();
 
 const authInitiateLimiter = rateLimit({ windowMs: 60000, max: 5, message: { error: "Too many auth attempts" } });
 const authDefaultLimiter = rateLimit({ windowMs: 60000, max: 20, message: { error: "Too many requests" } });
 
-// 1. Initiate Google OAuth with State
+function guardStrategy(req: Request, res: Response, strategyName: string, next: () => void) {
+  if (ENV.OAUTH_GOOGLE_CLIENT_ID && strategyName === "google") return next();
+  res.status(400).json({ error: `${strategyName} OAuth is not configured` });
+}
+
+// Initiate Google OAuth with State
 router.get("/auth/google", authInitiateLimiter, (req: Request, res: Response, next: NextFunction) => {
   guardStrategy(req, res, "google", () => {
     const state = crypto.randomBytes(16).toString("hex");
@@ -39,7 +37,7 @@ router.get("/auth/google", authInitiateLimiter, (req: Request, res: Response, ne
   });
 });
 
-// 2. Callback Route with State Validation
+// Callback Route with State Validation
 router.get(
   "/auth/google/callback",
   (req: Request, res: Response, next: NextFunction) => {
@@ -59,56 +57,77 @@ router.get(
 
     next();
   },
-  passport.authenticate("google", {
-    session: false,
-    failureRedirect: ENV.OAUTH_FRONTEND_REDIRECT_URL,
-  }),
-  (req: Request, res: Response) => {
-    const { token } = req.user as AuthUser;
-    res.cookie("jwt", token, {
-      httpOnly: true,
-      sameSite: "lax",
-      secure: ENV.NODE_ENV === "production",
-      maxAge: 7 * 24 * 60 * 60 * 1000,
-    });
-    res.redirect(ENV.OAUTH_FRONTEND_REDIRECT_URL);
-  }
-);
+  passport.authenticate("google", { session: false, failureRedirect: ENV.OAUTH_FRONTEND_REDIRECT_URL }),
+    async (req: Request, res: Response) => {
+      const user = req.user as any;
+      const accessToken = user.token;
+      // Create refresh token
+      const { token: refreshToken, expiresAt } = await refreshTokenService.createRefreshToken(user.playerId);
+      res.cookie("refreshToken", refreshToken, {
+        httpOnly: true,
+        sameSite: "strict",
+        secure: ENV.NODE_ENV === "production",
+        path: "/api/auth",
+        maxAge: ENV.REFRESH_TOKEN_EXPIRY_DAYS * 24 * 60 * 60 * 1000,
+      });
+      res.redirect(`${ENV.OAUTH_FRONTEND_REDIRECT_URL}?accessToken=${encodeURIComponent(accessToken)}`);
+    }
+  );
 
-// Get current user from JWT cookie
-router.get("/auth/me", authDefaultLimiter, async (req: Request, res: Response) => {
+// Get current user from access token (Bearer)
+router.get("/auth/me", authDefaultLimiter, requireAuth, async (req: Request, res: Response) => {
   try {
-    const token = req.cookies?.jwt;
-    if (!token) return res.status(401).json({ error: "Not authenticated" });
-    const payload = verify(token);
-    const avatarUrl = await getAvatarUrl(payload.playerId);
+    const avatarUrl = await getPlayerAvatarUrl(req.user!.playerId);
     res.json({
-      playerId: payload.playerId,
-      accountId: payload.accountId,
-      displayName: payload.displayName,
+      playerId: req.user!.playerId,
+      accountId: req.user!.accountId,
+      displayName: req.user!.displayName,
       avatarUrl: avatarUrl ?? undefined,
     });
   } catch {
-    res.status(401).json({ error: "Invalid or expired token" });
+    res.status(500).json({ error: "Internal Server Error" });
   }
 });
 
-// Logout
-router.post("/auth/logout", authDefaultLimiter, (_req: Request, res: Response) => {
-  res.clearCookie("jwt", {
-    httpOnly: true,
-    sameSite: "lax",
-    secure: ENV.NODE_ENV === "production",
+// Refresh — rotate refresh token, return new access token
+router.post("/auth/refresh", authDefaultLimiter, async (req: Request, res: Response) => {
+  const rawToken = req.cookies?.refreshToken;
+    if (!rawToken) return res.status(401).json({ error: "No refresh token" });
+    const rotated = await refreshTokenService.rotateRefreshToken(rawToken);
+    if (!rotated) return res.status(401).json({ error: "Invalid or expired refresh token" });
+    const player = await findById(rotated.playerId);
+    if (!player) return res.status(401).json({ error: "Player not found" });
+    const avatarUrl = await getPlayerAvatarUrl(rotated.playerId);
+  const accessToken = sign({
+    playerId: rotated.playerId,
+    accountId: player.metaAccountId,
+    displayName: player.displayName,
+    avatarUrl: avatarUrl ?? undefined,
   });
+  res.cookie("refreshToken", rotated.token, {
+    httpOnly: true,
+    sameSite: "strict",
+    secure: ENV.NODE_ENV === "production",
+    path: "/api/auth",
+    maxAge: ENV.REFRESH_TOKEN_EXPIRY_DAYS * 24 * 60 * 60 * 1000,
+  });
+  res.json({ accessToken });
+});
+
+// Logout — revoke refresh token
+router.post("/auth/logout", authDefaultLimiter, async (req: Request, res: Response) => {
+  const rawToken = req.cookies?.refreshToken;
+  if (rawToken) await refreshTokenService.revokeRefreshToken(rawToken);
+  res.clearCookie("refreshToken", { httpOnly: true, sameSite: "strict", secure: ENV.NODE_ENV === "production", path: "/api/auth" });
   res.json({ ok: true });
 });
 
-router.get("/auth/providers", authDefaultLimiter, (_req, res) => {
-  res.json({
-    providers: [
-      ...(ENV.OAUTH_GOOGLE_CLIENT_ID ? ["google"] : []),
-    ],
-  });
+// Logout all devices — requires access token
+router.post("/auth/logout-all", authDefaultLimiter, requireAuth, async (req: Request, res: Response) => {
+  await refreshTokenService.revokeAllPlayerTokens(req.user!.playerId);
+  res.clearCookie("refreshToken", { httpOnly: true, sameSite: "strict", secure: ENV.NODE_ENV === "production", path: "/api/auth" });
+  res.json({ ok: true });
 });
+
 
 export default router;
