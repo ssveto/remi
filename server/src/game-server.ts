@@ -80,7 +80,14 @@ export class GameServer {
     [SocketEvent.LAY_MELDS]:             { points: 20, duration: 60 },
     [SocketEvent.SKIP_MELD]:             { points: 5,  duration: 60 },
     [SocketEvent.ADD_TO_MELD]:           { points: 20, duration: 60 },
-    [SocketEvent.UNDO_SPECIAL_DRAW]:      { points: 5,  duration: 60 },
+    [SocketEvent.UNDO_SPECIAL_DRAW]: { points: 5, duration: 60 },
+
+    // Voice / Push-to-Talk signaling — WebRTC ICE trickling is bursty
+    [SocketEvent.VOICE_JOIN]:         { points: 10, duration: 60 },
+    [SocketEvent.VOICE_LEAVE]:        { points: 10, duration: 60 },
+    [SocketEvent.VOICE_OFFER]:        { points: 30, duration: 60 },
+    [SocketEvent.VOICE_ANSWER]:       { points: 30, duration: 60 },
+    [SocketEvent.VOICE_ICE_CANDIDATE]: { points: 200, duration: 60 },
 
     // High-frequency UI event — drag-drop reordering is spammy by nature
     [SocketEvent.REORDER_HAND]:   { points: 60, duration: 60 },
