@@ -49,6 +49,8 @@ export interface DragDropCallbacks {
     meldIndex: number,
   ) => void;
 
+  updateHandDropZones: () => void;
+
   // UI feedback
   showMessage: (text: string) => void;
   updateHandDisplay: () => void;
@@ -335,6 +337,8 @@ export class DragDropManager {
     gameObject.setDepth(DEPTHS.CARDS);
 
     this.isDragging = false;
+    this.callbacks.updateHandDisplay?.();
+    this.callbacks.updateHandDropZones?.();
 
     // Snap back if not dropped on valid zone
     if (!gameObject.getData("wasDropped")) {

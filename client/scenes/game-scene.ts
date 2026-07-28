@@ -313,6 +313,7 @@ export class GameScene extends Phaser.Scene {
         this.handleMeldDrop(card, cardGO, owner, idx),
       showMessage: (text) => this.showMessage(text),
       updateHandDisplay: () => this.handManager.updateHandDisplay(),
+      updateHandDropZones: () => this.handManager.updateHandDropZones(),
     });
     this.dragDropManager.setup();
 
