@@ -5,6 +5,7 @@ export interface IRemiGame {
   // Draw phase
   drawCard(playerIndex: number): boolean;
   drawFromDiscard(playerIndex: number): boolean;
+  undoLastDrawFromDiscard(playerIndex: number): boolean;
   takeFinishingCard?(playerIndex: number): boolean; // optional if not always used
 
   // Meld phase

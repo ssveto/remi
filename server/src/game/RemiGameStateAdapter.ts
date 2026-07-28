@@ -88,6 +88,23 @@ export class RemiGameStateAdapter {
     return result.success;
   }
 
+  undoLastDrawFromDiscard(playerIndex: number): boolean {
+      const state = this.gameState as any;
+      if (!state.drewFromDiscard || state.discardCardDrawnId === null) return false;
+
+      const playerId = this.getPlayerId(playerIndex);
+      const hand = state.getPlayerHand(playerId);
+      const cardId = state.discardCardDrawnId;
+      const idx = hand.findIndex((c: any) => c.id === cardId);
+      if (idx === -1) return false;
+
+      const [card] = hand.splice(idx, 1);
+      state.discardPile.push(card);
+      state.drewFromDiscard = false;
+      state.discardCardDrawnId = null;
+      return true;
+    }
+
   skipMeld(playerIndex: number): boolean {
     const result = this.gameState.skipMeld(this.getPlayerId(playerIndex));
     return result.success;

@@ -226,7 +226,17 @@ export class ServerAIManager {
             validation.validMelds.length === 0 ||
             missing.length
           ) {
-            logger.warn({ playerIndex }, "AI meld validation failed, skipping");
+            logger.warn(
+              {
+                playerIndex,
+                meldCards: meld.map(c => `${c.suit}-${c.value}-${c.id}`).join(","),
+                handSizeBefore: handBefore.length,
+                handIds: handBefore,
+                validMeldCount: validation.validMelds?.length ?? -1,
+                usingPool: !!this.pool,
+              },
+              "AI meld validation failed — skipping melds",
+            );
             allMeldsValid = false;
             break;
           }
@@ -259,10 +269,6 @@ export class ServerAIManager {
             }
           }
         } else {
-          logger.warn(
-            { playerIndex },
-            "AI meld validation failed, skipping melds",
-          );
           plan.meldsToLay = [];
           plan.cardsToAddToMelds = [];
         }
@@ -400,6 +406,22 @@ export class ServerAIManager {
         remi.forceNextTurn?.();
         broadcast();
         return { roundOver: false };
+      }
+
+      if (drawnCardId && freshHand.some((c) => c.id === drawnCardId)) {
+        const undone = remi.undoLastDrawFromDiscard(playerIndex);
+        if (undone) {
+          logger.warn(
+            { playerIndex, drawnCardId },
+            "AI recovery: discard-drawn card was unused — undoing draw",
+          );
+          freshHand = remi.getPlayerHand(playerIndex);
+          if (freshHand.length === 0) {
+            remi.forceNextTurn?.();
+            broadcast();
+            return { roundOver: false };
+          }
+        }
       }
 
       // Map AI's preferred card to an actual server card (by id)

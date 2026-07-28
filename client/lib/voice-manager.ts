@@ -105,6 +105,13 @@ export class VoiceManager {
         audio: { echoCancellation: true, noiseSuppression: true },
       });
       disableTracks(this.localStream);
+      const track = this.localStream.getAudioTracks()[0];
+      if (track) {
+        for (const pc of this.peerConnections.values()) {
+          const sender = pc.getSenders().find((s) => s.track === null);
+          if (sender) await sender.replaceTrack(track);
+        }
+      }
     } catch {
       console.warn("Mic access denied — PTT won't send audio");
     }
@@ -171,7 +178,7 @@ export class VoiceManager {
         pc.addTrack(t, this.localStream);
       }
     } else {
-      pc.addTransceiver("audio", { direction: "recvonly" });
+      pc.addTransceiver("audio", { direction: "sendrecv" });
     }
 
     const offer = await pc.createOffer();
@@ -200,9 +207,15 @@ export class VoiceManager {
       new RTCSessionDescription({ type: "offer", sdp: data.sdp }),
     );
 
-    if (this.localStream && !pc.getSenders().some((s) => s.track?.kind === "audio")) {
-      for (const t of this.localStream.getAudioTracks()) {
-        pc.addTrack(t, this.localStream);
+    if (this.localStream) {
+      const audioSender = pc.getSenders().find((s) => s.track === null || s.track?.kind === "audio");
+      const track = this.localStream.getAudioTracks()[0];
+      if (audioSender && track && !audioSender.track) {
+        await audioSender.replaceTrack(track);
+      } else if (!audioSender) {
+        for (const t of this.localStream.getAudioTracks()) {
+          pc.addTrack(t, this.localStream);
+        }
       }
     }
 

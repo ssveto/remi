@@ -5,10 +5,15 @@ import { CardData } from "../../../shared/types/socket-events";
 import { MeldValidator, GAME_CONFIG } from "../../../shared";
 import { DEPTHS, ASSET_KEYS } from "../common";
 import { LayoutMetrics } from "../../lib/layout-manager";
+import type { DragDropManager } from "./DragDropManager";
 
 // =============================================================================
 // CONSTANTS
 // =============================================================================
+
+interface HandScene extends Phaser.Scene {
+  dragDropManager: DragDropManager;
+}
 
 const SUIT_FRAMES: Record<string, number> = {
   HEART: 26,
@@ -406,6 +411,7 @@ export class HandManager {
    * Update hand display positions with animation
    */
   updateHandDisplay(): void {
+    if ((this.scene as HandScene).dragDropManager?.isDragging) return;
     const m = this.getLayoutMetrics();
     const layout = this.calculateHandLayout();
     if (layout.numCards === 0) return;
@@ -437,6 +443,7 @@ export class HandManager {
    */
   updateHandDropZones(): void {
     if (this.destroyed || !this.scene?.sys?.displayList) return;
+    if ((this.scene as HandScene).dragDropManager?.isDragging) return;
     const m = this.getLayoutMetrics();
     // Clear existing zones
     this.handDropZones.forEach((zone) => zone.destroy());

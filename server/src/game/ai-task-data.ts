@@ -175,6 +175,9 @@ export class WorkerGameState implements IRemiGame {
   discardCard(_playerIndex: number, _card: Card): boolean {
     throw new Error("Mutation not allowed in worker");
   }
+  undoLastDrawFromDiscard(_playerIndex: number): boolean {
+     throw new Error("Mutation not allowed in worker");
+   }
   forceDiscardPhase?(_playerIndex: number): void {
     throw new Error("Mutation not allowed in worker");
   }

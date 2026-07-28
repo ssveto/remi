@@ -270,7 +270,8 @@ private avatarGeneration = 0;
         : "human_avatar";
     if (this.scene.textures.exists(textureKey)) {
       avatarImage = this.scene.add.image(0, 0, textureKey)
-        .setDisplaySize(PLAYER_ICON_CONFIG.CIRCLE_RADIUS * 2, PLAYER_ICON_CONFIG.CIRCLE_RADIUS * 2);
+        .setDisplaySize(PLAYER_ICON_CONFIG.CIRCLE_RADIUS * 2, PLAYER_ICON_CONFIG.CIRCLE_RADIUS * 2)
+        .setName(`avatar_img_${player.id}`);
       circle.setFillStyle(circle.fillColor, 0);
     }
     // Player name
@@ -297,8 +298,8 @@ private avatarGeneration = 0;
 
     const container = this.scene.add.container(x, y, [
       circle,
-      innerGlow,
       ...(avatarImage ? [avatarImage] : []),
+      innerGlow,
       ...(nameTextBg ? [nameTextBg] : []),
       nameText,
     ]);
@@ -340,7 +341,8 @@ private avatarGeneration = 0;
         : "human_avatar";
     if (this.scene.textures.exists(textureKey)) {
       avatarImage = this.scene.add.image(0, 0, textureKey)
-        .setDisplaySize(PLAYER_ICON_CONFIG.CIRCLE_RADIUS * 2, PLAYER_ICON_CONFIG.CIRCLE_RADIUS * 2);
+        .setDisplaySize(PLAYER_ICON_CONFIG.CIRCLE_RADIUS * 2, PLAYER_ICON_CONFIG.CIRCLE_RADIUS * 2)
+        .setName(`avatar_img_${player.id}`);
       circle.setFillStyle(circle.fillColor, 0);
     }
 
@@ -375,7 +377,7 @@ private avatarGeneration = 0;
 
     const meldIndicator = this.scene.add
       .circle(
-        20,
+        25,
         -20,
         PLAYER_ICON_CONFIG.INDICATOR_RADIUS,
         PLAYER_ICON_CONFIG.MELD_INDICATOR_COLOR,
@@ -393,8 +395,8 @@ private avatarGeneration = 0;
     // Container for all elements
     const container = this.scene.add.container(x, y, [
       circle,
-      innerGlow,
       ...(avatarImage ? [avatarImage] : []),
+      innerGlow,
       ...(nameTextBg ? [nameTextBg] : []),
       nameText,
       cardCount,

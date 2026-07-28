@@ -1309,10 +1309,7 @@ export class LobbyScene extends Phaser.Scene {
       .get(group)
       ?.getChildren()
       .forEach((child) => {
-        if (
-          child instanceof Phaser.GameObjects.Container &&
-          (child as any).isRoomButton
-        ) {
+        if ((child as any).isRoomButton) {
           child.destroy();
         }
       });

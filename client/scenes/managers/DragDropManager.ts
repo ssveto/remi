@@ -85,6 +85,7 @@ export class DragDropManager {
 
   // State
   private isDragEnabled: boolean = true;
+  public isDragging: boolean = false;
 
   constructor(scene: Phaser.Scene, callbacks: DragDropCallbacks) {
     this.scene = scene;
@@ -104,6 +105,8 @@ export class DragDropManager {
     this.scene.input.on(Phaser.Input.Events.DRAG, this.onDrag, this);
 
     this.scene.input.on(Phaser.Input.Events.DRAG_END, this.onDragEnd, this);
+
+    this.scene.input.on('pointerup', () => { this.isDragging = false; });
 
     this.scene.input.on(Phaser.Input.Events.DROP, this.onDrop, this);
   }
@@ -296,6 +299,7 @@ export class DragDropManager {
     gameObject: CardGameObject,
   ): void {
     if (!this.isDragEnabled) return;
+    this.isDragging = true;
 
     this.scene.tweens.killTweensOf(gameObject);
     // Store original position for snap-back
@@ -329,6 +333,8 @@ export class DragDropManager {
   ): void {
     // Reset depth
     gameObject.setDepth(DEPTHS.CARDS);
+
+    this.isDragging = false;
 
     // Snap back if not dropped on valid zone
     if (!gameObject.getData("wasDropped")) {

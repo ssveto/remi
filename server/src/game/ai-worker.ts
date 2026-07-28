@@ -8,6 +8,16 @@ if (!parentPort) {
   throw new Error("ai-worker.ts must be run as a worker thread");
 }
 
+process.on("uncaughtException", (err) => {
+  console.error("AI Worker uncaughtException:", err);
+  try { parentPort?.postMessage({ error: true, message: err.message }); } catch {}
+  process.exit(1);  // die cleanly so pool respawns
+});
+process.on("unhandledRejection", (reason) => {
+  console.error("AI Worker unhandledRejection:", reason);
+  process.exit(1);
+});
+
 parentPort.on("message", async (task: AITaskData) => {
   const startTime = performance.now();
 

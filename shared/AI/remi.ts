@@ -348,6 +348,21 @@ export class Remi {
     return true;
   }
 
+  public undoLastDrawFromDiscard(playerIndex: number): boolean {
+    if (!this.#drewFromDiscard || this.#discardCardDrawnId === null) return false;
+    const hand = this.#playerHands[playerIndex];
+    const idx = hand.findIndex((c) => c.id === this.#discardCardDrawnId);
+    if (idx !== -1) {
+      const card = hand[idx];
+      card.flip();                                  // restore face-up state for discard pile
+      hand.splice(idx, 1);
+      this.#deck.discardPile.push(card);
+    }
+    this.#drewFromDiscard = false;
+    this.#discardCardDrawnId = null;
+    return true;
+  }
+
   public takeFinishingCard(playerIndex: number): boolean {
     if (this.#finishingCardDrawn) return false;
     const gameState = this.#createValidatableState();

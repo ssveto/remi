@@ -33,23 +33,33 @@ async function gracefulShutdown(signal: string) {
     process.exit(1);
   }, SHUTDOWN_TIMEOUT_MS);
 
-  // 1. Notify players + clear all timers + stop AI (inside gameServer.shutdown)
+  const withTimeout = <T>(p: Promise<T>, ms: number, label: string): Promise<T> =>
+    Promise.race([
+      p,
+      new Promise<T>((_, reject) =>
+        setTimeout(() => reject(new Error(`${label} timed out`)), ms),
+      ),
+    ]);
+
+  // 1. Notify players + clear timers + stop AI (also terminates worker pool)
   gameServer.shutdown();
 
-  // 2. Close Socket.io (stops accepting new WebSocket connections)
-  await new Promise<void>(r => io.close(() => r()));
+  // 2. Close Socket.io (also closes the underlying HTTP server)
+  await withTimeout(
+    new Promise<void>(r => io.close(() => r())),
+    2000,
+    "socket.io close",
+  ).catch(e => logger.warn({ err: e }, "Socket.io close failed"));
 
-  // 3. Stop accepting new HTTP connections
-  await new Promise<void>(r => httpServer.close(() => r()));
+  // 3. Step 4/5 from original merged — pool was already shut down in step 1.
+  //    Drop the redundant `await gameServer.aiWorkerPool?.shutdown()`.
 
-  // 4. Shut down AI worker threads (already called inside gameServer.shutdown,
-  //    but calling again is safe due to .catch(() => {}))
-  await gameServer.aiWorkerPool?.shutdown().catch(() => {});
-
-  // 5. Close database pool (LAST — no more DB operations after this)
-  await new Promise<void>(r => {
-    import("./db").then(({ pool }) => pool.end().then(r, r));
-  });
+  // 4. Close database pool
+  await withTimeout(
+    import("./db").then(({ pool }) => pool.end()),
+    2000,
+    "pool end",
+  ).catch(e => logger.warn({ err: e }, "DB pool close failed"));
 
   clearTimeout(forceExit);
   logger.info("Cleanup complete, exiting");

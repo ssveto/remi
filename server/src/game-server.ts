@@ -85,9 +85,9 @@ export class GameServer {
     // Voice / Push-to-Talk signaling — WebRTC ICE trickling is bursty
     [SocketEvent.VOICE_JOIN]:         { points: 10, duration: 60 },
     [SocketEvent.VOICE_LEAVE]:        { points: 10, duration: 60 },
-    [SocketEvent.VOICE_OFFER]:        { points: 30, duration: 60 },
-    [SocketEvent.VOICE_ANSWER]:       { points: 30, duration: 60 },
-    [SocketEvent.VOICE_ICE_CANDIDATE]: { points: 200, duration: 60 },
+    [SocketEvent.VOICE_OFFER]:        { points: 60, duration: 60 },
+    [SocketEvent.VOICE_ANSWER]:       { points: 60, duration: 60 },
+    [SocketEvent.VOICE_ICE_CANDIDATE]: { points: 500, duration: 60 },
 
     // High-frequency UI event — drag-drop reordering is spammy by nature
     [SocketEvent.REORDER_HAND]:   { points: 60, duration: 60 },

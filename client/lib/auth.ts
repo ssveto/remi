@@ -125,7 +125,13 @@ export async function fetchMyMatches(): Promise<MatchHistoryEntry[]> {
 }
 
 export async function signOut(): Promise<void> {
-  await authFetch("/api/auth/logout", { method: "POST" });
+  try {
+      await authFetch("/api/auth/logout", { method: "POST" });
+    } finally {
+      localStorage.removeItem("accessToken");
+      localStorage.removeItem("remi.avatarUrl");
+      activeRefreshPromise = null;
+    }
 }
 
 export async function updateDisplayName(name: string): Promise<{
