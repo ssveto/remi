@@ -826,19 +826,20 @@ export class LobbyScene extends Phaser.Scene {
 
     this.addToGroup(group, this.addBotButton);
     const roomId = this.networkManager.getRoomId();
-        const playerId = this.networkManager.getPlayerId();
-        this.voiceManager =
-          roomId && playerId ? new VoiceManager(this.networkManager, roomId, playerId) : null;
+    const playerId = this.networkManager.getPlayerId();
+    this.voiceManager?.destroy();
+    this.voiceManager =
+      roomId && playerId ? new VoiceManager(this.networkManager, roomId, playerId) : null;
 
-        this.chatWheel = new ChatWheel(
-          this,
-          safeZone.right - safeZone.width * 0.2,
-          safeZone.bottom - safeZone.height * 0.3,
-          this.networkManager,
-          WAITING_ROOM_CHAT_OPTIONS,
-          () => this.voiceManager?.startTalking(),
-          () => this.voiceManager?.stopTalking(),
-        );
+    this.chatWheel = new ChatWheel(
+      this,
+      safeZone.right - safeZone.width * 0.2,
+      safeZone.bottom - safeZone.height * 0.3,
+      this.networkManager,
+      WAITING_ROOM_CHAT_OPTIONS,
+      () => this.voiceManager?.startTalking(),
+      () => this.voiceManager?.stopTalking(),
+    );
     this.chatMessageDisplay = new ChatMessageDisplay(
       this,
       safeZone.left + safeZone.width * 0.1,
