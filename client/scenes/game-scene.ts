@@ -31,7 +31,7 @@ import { SinglePlayerHandler, MultiplayerHandler } from "./handlers";
 
 import { LayoutManager, LayoutMetrics } from "../lib/layout-manager";
 import { BASE_CARD_HEIGHT, BASE_CARD_WIDTH } from "../lib/utils";
-import { VoiceManager } from "../lib/voice-manager";
+import { VoiceClipManager } from "../lib/voice-manager";
 
 
 // =============================================================================
@@ -106,7 +106,7 @@ export class GameScene extends Phaser.Scene {
   private finishingCardFlashTimer: Phaser.Time.TimerEvent | null = null;
   private connectionOverlay: Phaser.GameObjects.Container | null = null;
   private chatWheel: ChatWheel | null = null;
-  private voiceManager: VoiceManager | null = null;
+  private voiceManager: VoiceClipManager | null = null;
   private chatMessageDisplay: ChatMessageDisplay | null = null;
   private roundEndBanner?: Phaser.GameObjects.Text;
   private predictWinContainer: Phaser.GameObjects.Container | null = null;
@@ -361,8 +361,7 @@ export class GameScene extends Phaser.Scene {
     );
     const roomId = networkManager.getRoomId();
       const playerId = networkManager.getPlayerId();
-      this.voiceManager = roomId && playerId ? new VoiceManager(networkManager, roomId, playerId) : null;
-
+      this.voiceManager = roomId && playerId ? new VoiceClipManager(networkManager, roomId, playerId) : null;
       fetchChatWheel().then((messages) => {
         if (!this.scene.isActive()) return;
         this.chatWheel = new ChatWheel(

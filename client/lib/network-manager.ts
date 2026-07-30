@@ -3,11 +3,7 @@ import { io, Socket } from "socket.io-client";
 import { EventEmitter } from "eventemitter3";
 import {
   SocketEvent,
-  VoiceOfferData,
-    VoiceAnswerData,
-    VoiceIceCandidateData,
-    VoicePeerJoinedData,
-    VoicePeerLeftData,
+  VoiceClipBroadcastData,
   CreateRoomRequest,
   JoinRoomRequest,
   DrawCardRequest,
@@ -296,21 +292,9 @@ export class NetworkManager extends EventEmitter {
       this.emit(SocketEvent.CHAT_MESSAGE, message);
     });
 
-    // Voice signaling events
-    this.socket.on(SocketEvent.VOICE_OFFER, (data: VoiceOfferData) => {
-      this.emit(SocketEvent.VOICE_OFFER, data);
-    });
-    this.socket.on(SocketEvent.VOICE_ANSWER, (data: VoiceAnswerData) => {
-      this.emit(SocketEvent.VOICE_ANSWER, data);
-    });
-    this.socket.on(SocketEvent.VOICE_ICE_CANDIDATE, (data: VoiceIceCandidateData) => {
-      this.emit(SocketEvent.VOICE_ICE_CANDIDATE, data);
-    });
-    this.socket.on(SocketEvent.VOICE_PEER_JOINED, (data: VoicePeerJoinedData) => {
-      this.emit(SocketEvent.VOICE_PEER_JOINED, data);
-    });
-    this.socket.on(SocketEvent.VOICE_PEER_LEFT, (data: VoicePeerLeftData) => {
-      this.emit(SocketEvent.VOICE_PEER_LEFT, data);
+    // Voice clip event
+    this.socket.on(SocketEvent.VOICE_CLIP, (data: VoiceClipBroadcastData, buffer: ArrayBuffer) => {
+      this.emit(SocketEvent.VOICE_CLIP, data, buffer);
     });
 
     // Error and info
@@ -677,6 +661,19 @@ export class NetworkManager extends EventEmitter {
     console.error(`Cannot emit ${event}: socket not connected`);
     return false;
   }
+
+  public emitBinaryToServer(
+      event: string,
+      metadata: any,
+      buffer: ArrayBuffer,
+    ): boolean {
+      if (this.socket?.connected) {
+        this.socket.emit(event, metadata, buffer);
+        return true;
+      }
+      console.error(`Cannot emit ${event}: socket not connected`);
+      return false;
+    }
   /**
    * Disconnect from the server
    */

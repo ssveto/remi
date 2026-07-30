@@ -82,12 +82,8 @@ export class GameServer {
     [SocketEvent.ADD_TO_MELD]:           { points: 20, duration: 60 },
     [SocketEvent.UNDO_SPECIAL_DRAW]: { points: 5, duration: 60 },
 
-    // Voice / Push-to-Talk signaling — WebRTC ICE trickling is bursty
-    [SocketEvent.VOICE_JOIN]:         { points: 30, duration: 60 },
-    [SocketEvent.VOICE_LEAVE]:        { points: 10, duration: 60 },
-    [SocketEvent.VOICE_OFFER]:        { points: 120, duration: 60 },
-    [SocketEvent.VOICE_ANSWER]:       { points: 120, duration: 60 },
-    [SocketEvent.VOICE_ICE_CANDIDATE]: { points: 500, duration: 60 },
+    // Voice clips — ≤5s Opus uploads
+    [SocketEvent.VOICE_CLIP]: { points: 30, duration: 60 },
 
     // High-frequency UI event — drag-drop reordering is spammy by nature
     [SocketEvent.REORDER_HAND]:   { points: 60, duration: 60 },
@@ -122,7 +118,6 @@ export class GameServer {
       issuedAt: number;
     }
     > = new Map();
-  private voiceRooms: Map<string, Set<string>> = new Map();
   private aiManagers: Map<string, ServerAIManager> = new Map();
   private activeGames: Map<string, Remi> = new Map();
   private processingTurn: Map<string, boolean> = new Map();
@@ -340,6 +335,41 @@ export class GameServer {
           });
         };
       };
+
+      const wrapHandlerWithBinary = <T>(
+             event: string,
+             handler: (socket: Socket, data: T, buffer: ArrayBuffer) => void | Promise<void>,
+           ) => {
+             return async (data: T, buffer: ArrayBuffer) => {
+               return withCorrelation(socket.id, async () => {
+                 logger.debug(
+                   { event, socketId: socket.id, data },
+                   `INCOMING ${event}`,
+                 );
+                 const limiterKey = socket.data.playerId ?? socket.id;
+                 const limiter = this.eventLimiters.get(event) ?? this.defaultLimiter;
+                 try {
+                   await limiter.consume(limiterKey);
+                 } catch {
+                   logger.warn(
+                     { event, socketId: socket.id, playerId: socket.data.playerId },
+                     "Rate limit exceeded for event",
+                   );
+                   socket.emit(SocketEvent.ERROR, createError(ErrorCode.RATE_LIMIT_EXCEEDED));
+                   return;
+                 }
+                 try {
+                   await handler(socket, data, buffer);
+                 } catch (error) {
+                   logger.error(
+                     { error, event, socketId: socket.id },
+                     `❌ CRASH in handler for ${event}`,
+                   );
+                   socket.emit(SocketEvent.ERROR, createError(ErrorCode.INTERNAL_SERVER_ERROR));
+                 }
+               });
+             };
+           };
 
       socket.on("error", (err) => {
         logger.warn({ err, socketId: socket.id }, "socket error");
@@ -763,88 +793,51 @@ export class GameServer {
           this.handleChatMessage.bind(this),
         ),
       );
-      // ── Voice / PTT signaling ──────────────────────────────────────────
+
+      // ── Voice clip relay ──────────────────────────────────────────
       socket.on(
-        SocketEvent.VOICE_JOIN,
-        wrapHandler(SocketEvent.VOICE_JOIN, (sock, data: { roomId: string }) => {
+        SocketEvent.VOICE_CLIP,
+        wrapHandlerWithBinary(SocketEvent.VOICE_CLIP, async (sock, data: { roomId: string; clipId: string; durationMs: number }, buffer: ArrayBuffer) => {
           const pid = sock.data.playerId as string | undefined;
-          if (!pid || !data.roomId) {
-            logger.warn({ event: "voiceJoin", hasPid: !!pid, hasRoomId: !!data?.roomId }, "voice event dropped: missing pid/roomId");
+          if (!pid || !data.roomId || !data.clipId) {
+            logger.warn({ event: "voiceClip", hasPid: !!pid, roomId: data.roomId }, "VOICE_CLIP dropped: missing fields");
             return;
           }
 
-          let peers = this.voiceRooms.get(data.roomId);
-          if (!peers) {
-            peers = new Set();
-            this.voiceRooms.set(data.roomId, peers);
+          if (!buffer || !(buffer instanceof ArrayBuffer || Buffer.isBuffer(buffer)) || buffer.byteLength === 0) {
+            logger.warn({ pid }, "VOICE_CLIP dropped: empty or invalid buffer");
+            return;
           }
 
-          for (const existingPid of peers) {
-            const sockId = this.playerToSocket.get(existingPid);
-            if (sockId) {
-              this.io.to(sockId).emit(SocketEvent.VOICE_PEER_JOINED, { peerId: pid });
-            }
+          // Validate sender is a member of this room
+          const actualRoomId = this.roomManager.getRoomIdForPlayer(pid);
+          if (!actualRoomId || actualRoomId !== data.roomId) {
+            logger.warn({ pid, roomId: data.roomId }, "VOICE_CLIP dropped: sender not in room");
+            return;
           }
 
-          for (const existingPid of peers) {
-            sock.emit(SocketEvent.VOICE_PEER_JOINED, { peerId: existingPid });
+          // Defence-in-depth: enforce byte cap (authoritative — replaces durationMs check)
+          const MAX_VOICE_CLIP_BYTES = Math.ceil(ENV.VOICE_CLIP_MAX_SECONDS * 6 * 1024);
+          if (buffer.byteLength > MAX_VOICE_CLIP_BYTES) {
+            logger.warn({ pid, bytes: buffer.byteLength, maxBytes: MAX_VOICE_CLIP_BYTES }, "VOICE_CLIP dropped: buffer exceeds byte limit");
+            return;
           }
 
-          peers.add(pid);
+          // Loose sanity check on durationMs — reject obvious garbage
+          if (typeof data.durationMs !== "number" || !isFinite(data.durationMs) || data.durationMs < 0 || data.durationMs > 60000) {
+            logger.warn({ pid, durationMs: data.durationMs }, "VOICE_CLIP dropped: invalid durationMs");
+            return;
+          }
+
+          // Broadcast to peers only (skip sender)
+          sock.broadcast.to(data.roomId).emit(
+            SocketEvent.VOICE_CLIP,
+            { from: pid, clipId: data.clipId, durationMs: data.durationMs },
+            buffer,
+          );
         }),
       );
 
-      socket.on(
-        SocketEvent.VOICE_LEAVE,
-        wrapHandler(SocketEvent.VOICE_LEAVE, (_sock, data: { roomId: string }) => {
-          const pid = socket.data.playerId as string | undefined;
-          if (!pid || !data.roomId) {
-            logger.warn({ event: "voiceJoin", hasPid: !!pid, hasRoomId: !!data?.roomId }, "voice event dropped: missing pid/roomId");
-            return;
-          }
-
-          const peers = this.voiceRooms.get(data.roomId);
-          if (!peers) return;
-          peers.delete(pid);
-          if (peers.size === 0) this.voiceRooms.delete(data.roomId);
-
-          for (const existingPid of peers) {
-            const sockId = this.playerToSocket.get(existingPid);
-            if (sockId) {
-              this.io.to(sockId).emit(SocketEvent.VOICE_PEER_LEFT, { peerId: pid });
-            }
-          }
-        }),
-      );
-
-      const relayEvent =
-        (event: string) =>
-        (_socket: Socket, data: { to: string }): void => {
-          const fromPid = socket.data.playerId as string | undefined;
-          if (!fromPid || !data.to) {
-            logger.warn({ event, hasFromPid: !!fromPid, hasTo: !!data?.to }, "voice relay dropped: missing from/to");
-            return;
-          }
-          const targetSock = this.playerToSocket.get(data.to);
-          if (!targetSock) {
-            logger.warn({ event, fromPid, to: data.to }, "voice relay dropped: target socket not found");
-            return;
-          }
-          this.io.to(targetSock).emit(event, { ...data, from: fromPid });
-        };
-
-      socket.on(
-        SocketEvent.VOICE_OFFER,
-        wrapHandler(SocketEvent.VOICE_OFFER, relayEvent(SocketEvent.VOICE_OFFER)),
-      );
-      socket.on(
-        SocketEvent.VOICE_ANSWER,
-        wrapHandler(SocketEvent.VOICE_ANSWER, relayEvent(SocketEvent.VOICE_ANSWER)),
-      );
-      socket.on(
-        SocketEvent.VOICE_ICE_CANDIDATE,
-        wrapHandler(SocketEvent.VOICE_ICE_CANDIDATE, relayEvent(SocketEvent.VOICE_ICE_CANDIDATE)),
-      );
     });
   }
 
@@ -858,20 +851,7 @@ export class GameServer {
       { socketId: socket.id, playerId: playerId ?? "unknown", reason },
       "🔌 Client disconnected",
     );
-    // Clean up voice room membership
-        if (playerId) {
-          for (const [roomId, peers] of this.voiceRooms) {
-            if (peers.has(playerId)) {
-              peers.delete(playerId);
-              if (peers.size === 0) this.voiceRooms.delete(roomId);
-              for (const remaining of peers) {
-                const sid = this.playerToSocket.get(remaining);
-                if (sid) this.io.to(sid).emit(SocketEvent.VOICE_PEER_LEFT, { peerId: playerId });
-              }
-              break;
-            }
-          }
-        }
+
     if (!playerId) return;
 
     const roomId = this.roomManager.getRoomIdForPlayer(playerId) || "Undenifed";

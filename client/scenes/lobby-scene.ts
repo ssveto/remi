@@ -12,7 +12,7 @@ import { fetchCurrentUser } from "../lib/auth";
 import { GameScene } from "./game-scene";
 import { UIHelpers } from "../lib/ui-helpers";
 import { X509Certificate } from "crypto";
-import { VoiceManager } from "../lib/voice-manager";
+import { VoiceClipManager } from "../lib/voice-manager";
 
 
 // ============================================================================
@@ -124,7 +124,7 @@ export class LobbyScene extends Phaser.Scene {
   private publicRoomsInitialized: boolean = false;
   private isTransitioningToGame: boolean = false;
   private chatWheel: ChatWheel | null = null;
-  private voiceManager: VoiceManager | null = null;
+  private voiceManager: VoiceClipManager | null = null;
   private chatMessageDisplay: ChatMessageDisplay | null = null;
 
   constructor() {
@@ -828,7 +828,7 @@ export class LobbyScene extends Phaser.Scene {
     const playerId = this.networkManager.getPlayerId();
     this.voiceManager?.destroy();
     this.voiceManager =
-      roomId && playerId ? new VoiceManager(this.networkManager, roomId, playerId) : null;
+      roomId && playerId ? new VoiceClipManager(this.networkManager, roomId, playerId) : null;
 
     this.chatWheel = new ChatWheel(
       this,

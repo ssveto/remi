@@ -36,8 +36,7 @@ export const ENV = {
     process.env.DATABASE_URL ||
     "postgresql://remi:remi@localhost:5432/remi_dev",
   TRUST_PROXY: process.env.TRUST_PROXY === "true",
-  TURN_SERVER_URL: process.env.TURN_SERVER_URL || "",
-  TURN_STATIC_SECRET: process.env.TURN_STATIC_SECRET || "",
+  VOICE_CLIP_MAX_SECONDS: parseInt(process.env.VOICE_CLIP_MAX_SECONDS || "5", 10),
 
   // Game settings (can override defaults)
   MAX_ROOMS: parseInt(process.env.MAX_ROOMS || "1000", 10),
@@ -142,6 +141,10 @@ export function validateEnv(): void {
    if (!ENV.JWT_SECRET) {
      errors.push("JWT_SECRET is required");
    }
+
+   if (ENV.VOICE_CLIP_MAX_SECONDS < 1 || ENV.VOICE_CLIP_MAX_SECONDS > 30) {
+       errors.push("VOICE_CLIP_MAX_SECONDS must be between 1 and 30");
+     }
   if (errors.length > 0) {
     console.error({ errors }, "Environment validation failed");
     process.exit(1);

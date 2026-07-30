@@ -1,22 +1,22 @@
 import { NetworkManager } from "./network-manager";
 import { SocketEvent } from "../../shared/types/socket-events";
-import { authFetch } from "./auth";
+import type { VoiceClipBroadcastData } from "../../shared/types/socket-events";
 
-const FALLBACK_ICE_SERVERS: RTCIceServer[] = [
-  { urls: "stun:stun.l.google.com:19302" },
-  { urls: "stun:stun1.l.google.com:19302" },
-];
+const CLIP_MAX_MS = 5000;
+const OPUS_BITRATE = 32000;
 
-export class VoiceManager {
+export class VoiceClipManager {
   private networkManager: NetworkManager;
   private roomId: string;
   private playerId: string;
-  private peerConnections = new Map<string, RTCPeerConnection>();
-  private localStream: MediaStream | null = null;
-  private remoteAudios = new Map<string, HTMLAudioElement>();
-  private shouldBeTalking = false;
+  private mediaRecorder: MediaRecorder | null = null;
+  private recordingChunks: Blob[] = [];
+  private recordingStartTime = 0;
   private destroyed = false;
-  private iceServers: RTCIceServer[] = FALLBACK_ICE_SERVERS;
+  private pendingStop = false;
+  private clipQueue: { url: string; audio: HTMLAudioElement }[] = [];
+  private currentAudio: HTMLAudioElement | null = null;
+
 
   constructor(
     networkManager: NetworkManager,
@@ -27,268 +27,170 @@ export class VoiceManager {
     this.roomId = roomId;
     this.playerId = playerId;
 
-    this.networkManager.on(SocketEvent.VOICE_OFFER, this.handleOffer);
-    this.networkManager.on(SocketEvent.VOICE_ANSWER, this.handleAnswer);
-    this.networkManager.on(SocketEvent.VOICE_ICE_CANDIDATE, this.handleIceCandidate);
-    this.networkManager.on(SocketEvent.VOICE_PEER_JOINED, this.handlePeerJoined);
-    this.networkManager.on(SocketEvent.VOICE_PEER_LEFT, this.handlePeerLeft);
-
-    this.init();
-  }
-
-  private async init(): Promise<void> {
-    await this.fetchIceServers();
-    if (!this.destroyed) {
-      this.networkManager.emitToServer(SocketEvent.VOICE_JOIN, { roomId: this.roomId });
-    }
-  }
-
-  private async fetchIceServers(): Promise<void> {
-    try {
-      const res = await authFetch("/api/voice/turn-credentials");
-      if (!res.ok) return;
-      const data = await res.json();
-      if (data.iceServers?.length > 0) {
-        this.iceServers = data.iceServers;
-      }
-    } catch {
-      // Fall back to STUN-only — TURN unavailable
-    }
+    this.networkManager.on(SocketEvent.VOICE_CLIP, this.handleIncomingClip);
   }
 
   async startTalking(): Promise<void> {
-    if (this.shouldBeTalking || this.destroyed) return;
-    console.warn(`[voice] startTalking shouldBeTalking=${this.shouldBeTalking} destroyed=${this.destroyed} hasStream=${!!this.localStream}`);
-    this.shouldBeTalking = true;
+    this.pendingStop = false;
+    if (this.destroyed || this.mediaRecorder) return;
 
-    await this.ensureLocalStream();
-
-    if (!this.shouldBeTalking || this.destroyed) {
-      if (this.localStream) disableTracks(this.localStream);
+    let stream: MediaStream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true },
+      });
+    } catch {
+      console.warn("[voice] Mic access denied");
       return;
     }
-    if (this.localStream) {
-      enableTracks(this.localStream);
-      this.probeOutboundAudio(1000);
+    if (this.destroyed || this.pendingStop) {
+      stream.getTracks().forEach((t) => t.stop());
+      return;
     }
+
+    this.recordingChunks = [];
+    this.recordingStartTime = Date.now();
+
+    const mimeType = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
+      ? "audio/webm;codecs=opus"
+      : "audio/webm";
+
+    this.mediaRecorder = new MediaRecorder(stream, {
+      mimeType,
+      audioBitsPerSecond: OPUS_BITRATE,
+    });
+
+    this.mediaRecorder.ondataavailable = (e) => {
+      if (e.data.size > 0) this.recordingChunks.push(e.data);
+    };
+
+    this.mediaRecorder.onstop = () => {
+      const elapsed = Date.now() - this.recordingStartTime;
+      const actualDuration = Math.min(elapsed, CLIP_MAX_MS);
+
+      const blob = new Blob(this.recordingChunks, { type: mimeType });
+      if (blob.size === 0) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
+
+      blob.arrayBuffer().then((buffer) => {
+        if (this.destroyed) return;
+        const clipId = crypto.randomUUID();
+        this.networkManager.emitBinaryToServer(
+          SocketEvent.VOICE_CLIP,
+          { roomId: this.roomId, clipId, durationMs: actualDuration },
+          buffer,
+        );
+      });
+
+      stream.getTracks().forEach((t) => t.stop());
+      this.mediaRecorder = null;
+    };
+
+    this.mediaRecorder.start(1000);
+    setTimeout(() => {
+      if (this.mediaRecorder && this.mediaRecorder.state === "recording") {
+        this.mediaRecorder.stop();
+      }
+    }, CLIP_MAX_MS);
   }
 
   stopTalking(): void {
-    console.warn(`[voice] stopTalking hasStream=${!!this.localStream}`);
-    this.shouldBeTalking = false;
-    if (this.localStream) disableTracks(this.localStream);
+    if (!this.mediaRecorder) {
+      this.pendingStop = true;
+      return;
+    }
+    if (this.mediaRecorder.state === "recording") {
+      this.mediaRecorder.stop();
+    }
   }
 
   destroy(): void {
     this.destroyed = true;
+    this.pendingStop = true;
     this.stopTalking();
-
-    this.networkManager.emitToServer(SocketEvent.VOICE_LEAVE, { roomId: this.roomId });
-
-    for (const pc of this.peerConnections.values()) pc.close();
-    this.peerConnections.clear();
-
-    for (const el of this.remoteAudios.values()) el.remove();
-    this.remoteAudios.clear();
-
-    if (this.localStream) {
-      this.localStream.getTracks().forEach((t) => t.stop());
-      this.localStream = null;
+    if (this.currentAudio) {
+      this.currentAudio.pause();
+      this.currentAudio.onended = null;
+      this.currentAudio.onerror = null;
+      // revoke happens in the cleanup callback, but since we nulled those,
+      // do it manually:
+      const idx = this.clipQueue.findIndex((e) => e.audio === this.currentAudio);
+      if (idx !== -1) {
+        const entry = this.clipQueue.splice(idx, 1)[0];
+        URL.revokeObjectURL(entry.url);
+        entry.audio.remove();
+      } else {
+        // orphan — src was set but wasn't in queue
+        URL.revokeObjectURL(this.currentAudio.src);
+      }
+      this.currentAudio.remove();
+      this.currentAudio = null;
     }
 
-    this.networkManager.off(SocketEvent.VOICE_OFFER, this.handleOffer);
-    this.networkManager.off(SocketEvent.VOICE_ANSWER, this.handleAnswer);
-    this.networkManager.off(SocketEvent.VOICE_ICE_CANDIDATE, this.handleIceCandidate);
-    this.networkManager.off(SocketEvent.VOICE_PEER_JOINED, this.handlePeerJoined);
-    this.networkManager.off(SocketEvent.VOICE_PEER_LEFT, this.handlePeerLeft);
-  }
-
-  private async ensureLocalStream(): Promise<void> {
-    if (this.localStream) return;
-    try {
-      this.localStream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true },
-      });
-      disableTracks(this.localStream);
-      const track = this.localStream.getAudioTracks()[0];
-      console.warn(`[voice] got mic track=${!!track} enabled=${track?.enabled} peerCount=${this.peerConnections.size}`);
-      if (track) {
-        let replaced = 0;
-        for (const pc of this.peerConnections.values()) {
-          const sender = pc.getSenders().find((s) => s.track === null);
-          if (sender) { await sender.replaceTrack(track); replaced++; }
-
-        }
-        console.warn(`[voice] replaceTrack matched ${replaced} sender(s)`);
-      }
-    } catch {
-      console.warn("Mic access denied — PTT won't send audio");
+    for (const entry of this.clipQueue) {
+      URL.revokeObjectURL(entry.url);
+      entry.audio.remove();
     }
+    this.clipQueue = [];
+
+    this.networkManager.off(SocketEvent.VOICE_CLIP, this.handleIncomingClip);
   }
 
-  private probeOutboundAudio(afterMs: number): void {
-    const sample = async () => {
-      for (const [peerId, pc] of this.peerConnections) {
-        const stats = await pc.getStats();
-        let packets = 0, bytes = 0;
-        stats.forEach((r) => {
-          if (r.type === "outbound-rtp" && (r as any).kind === "audio") {
-            packets = (r as any).packetsSent ?? 0;
-            bytes = (r as any).bytesSent ?? 0;
-          }
-        });
-        console.warn(`[voice] stats(${peerId.slice(0,8)}) packetsSent=${packets} bytesSent=${bytes}`);
-      }
-    };
-    setTimeout(sample, afterMs);
-  }
-
-  private createPeerConnection(peerId: string): RTCPeerConnection {
-    const pc = new RTCPeerConnection({ iceServers: this.iceServers });
-    this.peerConnections.set(peerId, pc);
-
-    pc.onicecandidate = (e) => {
-      if (!e.candidate || this.destroyed) return;
-      this.networkManager.emitToServer(SocketEvent.VOICE_ICE_CANDIDATE, {
-        to: peerId,
-        candidate: e.candidate.toJSON(),
-        roomId: this.roomId,
-      });
-    };
-
-    pc.ontrack = (e) => {
-      console.warn(`[voice] ontrack peer=${peerId} streams=${e.streams.length} track=${e.track?.kind}/${e.track?.readyState}`);
-      if (this.destroyed) return;
-      this.remoteAudios.get(peerId)?.remove();
+  private enqueueClip(url: string): void {
       const audio = document.createElement("audio");
-      audio.srcObject = e.streams[0];
-      audio.autoplay = true;
+      audio.src = url;
+      audio.autoplay = false;
       audio.setAttribute("playsinline", "");
       document.body.appendChild(audio);
-      audio.play().catch((e) => console.warn(`[voice] audio.play() blocked for ${peerId}:`, e.name, e.message));
-      this.remoteAudios.set(peerId, audio);
+
+      // Evict oldest if queue >= 2 pending
+      if (this.clipQueue.length >= 2) {
+        const evicted = this.clipQueue.shift()!;
+        URL.revokeObjectURL(evicted.url);
+        evicted.audio.remove();
+      }
+
+      this.clipQueue.push({ url, audio });
+
+      if (!this.currentAudio) {
+        this.playNext();
+      }
+    }
+
+    private playNext(): void {
+      const entry = this.clipQueue.shift();
+      if (!entry) {
+        this.currentAudio = null;
+        return;
+      }
+
+      this.currentAudio = entry.audio;
+
+      const cleanup = () => {
+        URL.revokeObjectURL(entry.url);
+        entry.audio.remove();
+        this.currentAudio = null;
+        this.playNext();
+      };
+
+      entry.audio.onended = cleanup;
+      entry.audio.onerror = cleanup;
+
+      entry.audio.play().catch(() => {
+        cleanup();
+      });
+    }
+
+    private handleIncomingClip = (
+      data: VoiceClipBroadcastData,
+      buffer: ArrayBuffer,
+    ): void => {
+      if (this.destroyed || data.from === this.playerId) return;
+
+      const blob = new Blob([buffer]);
+      const url = URL.createObjectURL(blob);
+      this.enqueueClip(url);
     };
-
-    pc.onconnectionstatechange = () => {
-      console.warn(`[voice] pc(${peerId}) state=${pc.connectionState}`);
-
-      if (pc.connectionState === "failed" || pc.connectionState === "disconnected") {
-        pc.close();
-        this.peerConnections.delete(peerId);
-        this.remoteAudios.get(peerId)?.remove();
-        this.remoteAudios.delete(peerId);
-      }
-    };
-
-    return pc;
-  }
-
-  private handlePeerJoined = (data: { peerId: string }): void => {
-    if (this.destroyed || data.peerId === this.playerId) return;
-    const iInitiate = this.playerId > data.peerId;
-    console.warn(`[voice] peerJoined ${data.peerId} iInitiate=${iInitiate} me=${this.playerId}`);
-    if (iInitiate) this.initConnection(data.peerId);
-  };
-
-  private handlePeerLeft = (data: { peerId: string }): void => {
-    if (this.destroyed) return;
-    this.peerConnections.get(data.peerId)?.close();
-    this.peerConnections.delete(data.peerId);
-    this.remoteAudios.get(data.peerId)?.remove();
-    this.remoteAudios.delete(data.peerId);
-  };
-
-  private async initConnection(peerId: string): Promise<void> {
-    if (this.peerConnections.has(peerId)) return;
-    const pc = this.createPeerConnection(peerId);
-
-    if (this.localStream) {
-      for (const t of this.localStream.getAudioTracks()) {
-        pc.addTrack(t, this.localStream);
-      }
-    } else {
-      pc.addTransceiver("audio", { direction: "sendrecv" });
-    }
-
-    const offer = await pc.createOffer();
-    console.warn(`[voice] offer transceivers=`,
-      pc.getTransceivers().map((t) => ({ direction: t.direction, currentDirection: t.currentDirection, hasSenderTrack: !!t.sender?.track })));
-    await pc.setLocalDescription(offer);
-    this.networkManager.emitToServer(SocketEvent.VOICE_OFFER, {
-      to: peerId,
-      sdp: offer.sdp,
-      roomId: this.roomId,
-    });
-  }
-
-  private handleOffer = async (data: { from: string; sdp: string }): Promise<void> => {
-    if (this.destroyed) return;
-    let pc = this.peerConnections.get(data.from);
-    if (!pc) pc = this.createPeerConnection(data.from);
-
-    // Glare: we sent an offer first — higher-ID backs off
-    if (pc.localDescription?.type === "offer" && !pc.remoteDescription) {
-      if (this.playerId < data.from) return;
-      pc.close();
-      this.peerConnections.delete(data.from);
-      pc = this.createPeerConnection(data.from);
-    }
-
-    await pc.setRemoteDescription(
-      new RTCSessionDescription({ type: "offer", sdp: data.sdp }),
-    );
-    console.warn(`[voice] offer from ${data.from} hasLocalStream=${!!this.localStream} existingPC=${!!this.peerConnections.get(data.from)}`);
-    console.warn(`[voice] after setRemoteDescription transceivers=`,
-      pc.getTransceivers().map((t) => ({ direction: t.direction, hasSenderTrack: !!t.sender?.track })));
-
-    if (this.localStream) {
-      const audioSender = pc.getSenders().find((s) => s.track === null || s.track?.kind === "audio");
-      const track = this.localStream.getAudioTracks()[0];
-      if (audioSender && track && !audioSender.track) {
-        await audioSender.replaceTrack(track);
-      } else if (!audioSender) {
-        for (const t of this.localStream.getAudioTracks()) {
-          pc.addTrack(t, this.localStream);
-        }
-      }
-    }
-
-    const answer = await pc.createAnswer();
-    await pc.setLocalDescription(answer);
-    this.networkManager.emitToServer(SocketEvent.VOICE_ANSWER, {
-      to: data.from,
-      sdp: answer.sdp,
-      roomId: this.roomId,
-    });
-  };
-
-  private handleAnswer = (data: { from: string; sdp: string }): void => {
-    if (this.destroyed) return;
-    const pc = this.peerConnections.get(data.from);
-    if (!pc) return;
-    pc.setRemoteDescription(
-      new RTCSessionDescription({ type: "answer", sdp: data.sdp }),
-    ).catch((e) => console.warn(`[voice] setRemoteDescription(answer) failed from ${data.from}:`, e));
-  };
-
-  private handleIceCandidate = (data: { from: string; candidate: any }): void => {
-    if (this.destroyed) return;
-    const pc = this.peerConnections.get(data.from);
-    if (!pc) return;
-    pc.addIceCandidate(new RTCIceCandidate(data.candidate)).catch((e) => console.warn(`[voice] addIceCandidate failed from ${data.from}:`, e));
-  };
-}
-
-function enableTracks(stream: MediaStream): void {
-  stream.getAudioTracks().forEach((t) => {
-    t.enabled = true;
-    console.warn(`[voice] track+ id=${t.id.slice(0,8)} enabled=${t.enabled} muted=${t.muted} readyState=${t.readyState}`);
-  });
-}
-
-function disableTracks(stream: MediaStream): void {
-  stream.getAudioTracks().forEach((t) => {
-    t.enabled = false;
-    console.warn(`[voice] track- id=${t.id.slice(0,8)} enabled=${t.enabled} muted=${t.muted} readyState=${t.readyState}`);
-  });
 }

@@ -11,7 +11,6 @@ import rateLimit from "express-rate-limit";
 import { Request, Response, NextFunction } from "express";
 import { ENV, SERVER_ROOT,  AVATAR_UPLOAD_PATH } from "./config/env";
 import logger from "./utils/logger";
-import crypto from "node:crypto"
 import { pool } from "./db";
 import multer from "multer";
 import {
@@ -141,7 +140,7 @@ export function createGameApp() {
 
   // Socket.io
   const io = new Server(httpServer, {
-    maxHttpBufferSize: 1e5,
+    maxHttpBufferSize: 5e5,
     cors: {
       origin: corsOrigin,
       methods: ["GET", "POST"],
@@ -480,55 +479,6 @@ export function createGameApp() {
       res.setHeader("Cache-Control", "public, max-age=86400");
     },
   }));
-
-  app.get("/api/voice/turn-credentials", requireAuth, (req, res) => {
-    try {
-      const secret = ENV.TURN_STATIC_SECRET;
-      const serverUrl = ENV.TURN_SERVER_URL;
-
-      // Fall back gracefully to STUN-only if TURN isn't configured in this env
-      if (!secret || !serverUrl) {
-        return res.json({
-          iceServers: [
-            { urls: "stun:stun.l.google.com:19302" },
-            { urls: "stun:stun1.l.google.com:19302" },
-          ],
-        });
-      }
-
-      // Standardize URL host (strip existing scheme if present)
-      const host = serverUrl.replace(/^turns?:/, "");
-
-      // 2-hour TTL is optimal for voice sessions
-      const ttl = 2 * 3600;
-      const expiry = Math.floor(Date.now() / 1000) + ttl;
-      const username = `${expiry}:${req.user!.playerId}`;
-
-      const credential = crypto
-        .createHmac("sha1", secret)
-        .update(username)
-        .digest("base64");
-
-      res.json({
-        iceServers: [
-          { urls: "stun:stun.l.google.com:19302" },
-          { urls: "stun:stun1.l.google.com:19302" },
-          {
-            // Pass both UDP and TCP transport options for firewall traversal
-            urls: [
-              `turn:${host}?transport=udp`,
-              `turn:${host}?transport=tcp`,
-            ],
-            username,
-            credential,
-          },
-        ],
-      });
-    } catch (err) {
-      logger.error({ err }, "Failed to generate TURN credentials");
-      res.status(500).json(createError(ErrorCode.INTERNAL_SERVER_ERROR));
-    }
-  });
 
   app.get("*", (_req, res) => {
     res.sendFile(path.join(clientDist, "index.html"));

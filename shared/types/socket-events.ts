@@ -83,14 +83,8 @@ export const SocketEvent = {
   CHAT_MESSAGE: "chatMessage",
   EMOTE: "emote",
 
-  // Voice / Push-to-Talk
-    VOICE_JOIN: "voiceJoin",
-    VOICE_LEAVE: "voiceLeave",
-    VOICE_OFFER: "voiceOffer",
-    VOICE_ANSWER: "voiceAnswer",
-    VOICE_ICE_CANDIDATE: "voiceIceCandidate",
-    VOICE_PEER_JOINED: "voicePeerJoined",
-    VOICE_PEER_LEFT: "voicePeerLeft",
+  // Voice clips
+  VOICE_CLIP: "voiceClip",
 
   // Errors & Info
   ERROR: "error",
@@ -367,55 +361,14 @@ export interface PredictionRevealData {
   predictors: Array<{ playerId: string; playerName: string }>;
 }
 
-// =============================================================================
-// VOICE / WEBRTC SIGNALING
-// =============================================================================
-
-export interface VoiceJoinRequest {
+export interface VoiceClipRequest {
   roomId: string;
+  clipId: string;
+  durationMs: number;
 }
 
-export interface VoiceLeaveRequest {
-  roomId: string;
-}
-
-export interface VoiceOfferRequest {
-  to: string;
-  sdp: string;
-  roomId: string;
-}
-
-export interface VoiceAnswerRequest {
-  to: string;
-  sdp: string;
-  roomId: string;
-}
-
-export interface VoiceIceCandidateRequest {
-  to: string;
-  candidate: any;
-  roomId: string;
-}
-
-export interface VoicePeerJoinedData {
-  peerId: string;
-}
-
-export interface VoicePeerLeftData {
-  peerId: string;
-}
-
-export interface VoiceOfferData {
+export interface VoiceClipBroadcastData {
   from: string;
-  sdp: string;
-}
-
-export interface VoiceAnswerData {
-  from: string;
-  sdp: string;
-}
-
-export interface VoiceIceCandidateData {
-  from: string;
-  candidate: any;
+  clipId: string;
+  durationMs: number;
 }
