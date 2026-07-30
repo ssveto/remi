@@ -157,6 +157,9 @@ class PlayerAudioBadge extends Phaser.GameObjects.Container {
     this.add(this.graphics);
 
     this.draw("idle");
+    this.voiceManager.setOnSpeakingChange(() => {
+      if (this.scene) this.refresh();
+    });
 
     this.setSize(36, 30);
     this.setInteractive(
@@ -183,7 +186,6 @@ class PlayerAudioBadge extends Phaser.GameObjects.Container {
   }
 
   private draw(state: AudioState): void {
-    // Stop previous animations
     this.scene.tweens.killTweensOf(this.graphics);
 
     this.soundLines.forEach(g => {
@@ -203,198 +205,104 @@ class PlayerAudioBadge extends Phaser.GameObjects.Container {
         ? 0xF35A5A
         : 0xB7BEC8;
 
-    const stroke = 2.6;
-
+    const stroke = 2.4;
     this.graphics.lineStyle(stroke, color, 1);
 
-    //
-    // ------------------------------------------------------------------
-    // Speaker body (rounded rectangle outline)
-    // ------------------------------------------------------------------
-    //
+    // Back nub (rounded rect on the right)
+    const nubW = 11;
+    const nubH = 30;
+    const nubX = 12;
+    this.graphics.strokeRoundedRect(nubX, -nubH / 2, nubW, nubH, 3);
 
-    const bodyX = 2.5;
-    const bodyY = -5;
-    const bodyW = 4;
-    const bodyH = 9;
-
-    this.graphics.strokeRoundedRect(
-      bodyX,
-      bodyY,
-      bodyW,
-      bodyH,
-      2
-    );
-
-    //
-    // ------------------------------------------------------------------
-    // Speaker cone
-    // ------------------------------------------------------------------
-    //
-
+    // Cone (trapezoid flaring left)
     this.graphics.beginPath();
-
-    this.graphics.moveTo(bodyX, -7.5);
-    this.graphics.lineTo(-7.5, 0);
-    this.graphics.lineTo(bodyX, 7.5);
-
+    this.graphics.moveTo(nubX, -nubH / 2);
+    this.graphics.lineTo(-28, -39);
+    this.graphics.lineTo(-28, 39);
+    this.graphics.lineTo(nubX, nubH / 2);
+    this.graphics.closePath();
     this.graphics.strokePath();
 
-    // Rounded cone tip
-    this.graphics.fillStyle(color);
-    this.graphics.fillCircle(-6, 0, stroke * 0.55);
-
     //
-    // ------------------------------------------------------------------
     // Mute
-    // ------------------------------------------------------------------
     //
 
     if (state === "muted") {
-
       this.graphics.lineStyle(stroke + 0.5, color, 1);
-
       this.graphics.beginPath();
       this.graphics.moveTo(-9, -9);
       this.graphics.lineTo(10, 9);
       this.graphics.strokePath();
-
       this.graphics.fillCircle(-9, -9, 1.6);
       this.graphics.fillCircle(10, 9, 1.6);
-
       return;
     }
 
     //
-    // ------------------------------------------------------------------
     // Speaking
-    // ------------------------------------------------------------------
     //
 
     if (state === "speaking") {
 
       const waves = [
-        { r: 6.0, lw: 2.4, alpha: 1.00, delay: 0 },
-        { r: 10.0, lw: 2.0, alpha: 0.65, delay: 120 },
-        { r: 13.5, lw: 1.4, alpha: 0.30, delay: 240 }
+        { r: 9, lw: 2.4, alpha: 1.00, delay: 0 },
+        { r: 17, lw: 2.0, alpha: 0.65, delay: 120 },
+        { r: 25, lw: 1.4, alpha: 0.30, delay: 240 },
       ];
 
-      waves.forEach((cfg, index) => {
+      const waveCenterX = -34;
 
-        const wave = this.scene.add.graphics({
-          x: this.graphics.x,
-          y: this.graphics.y
-        });
+      waves.forEach((cfg) => {
 
+        const wave = this.scene.add.graphics();
+        this.add(wave);
         this.soundLines.push(wave);
 
-        const anim = {
-          radius: cfg.r - 1,
-          alpha: 0.15,
-          offset: 0
-        };
+        const anim = { radius: cfg.r - 1, alpha: 0.15 };
 
         const redraw = () => {
-
           wave.clear();
-
-          const SEGMENTS = 18;
-
+          wave.lineStyle(cfg.lw, color, anim.alpha);
           wave.beginPath();
-
-          for (let i = 0; i <= SEGMENTS; i++) {
-
-            const t = i / SEGMENTS;
-
-            const ny = Phaser.Math.Linear(-1, 1, t);
-
-            const ease = Math.sin(t * Math.PI);
-
-            const nx = -0.95 + ease * 0.55;
-
-            const centerX = -6 - index * .8 - anim.offset;
-
-            const px = centerX + nx * anim.radius;
-
-            const py = ny * anim.radius * 1.28;
-
-            const width = Phaser.Math.Linear(cfg.lw * .55, cfg.lw, Math.sin(t * Math.PI));
-
-            wave.lineStyle(width, color, anim.alpha);
-
-            if (i === 0)
-              wave.moveTo(px, py);
-            else
-              wave.lineTo(px, py);
-          }
-
+          wave.arc(
+            waveCenterX, 0, anim.radius,
+            Phaser.Math.DegToRad(135), Phaser.Math.DegToRad(225), false,
+          );
           wave.strokePath();
 
+          const a = Phaser.Math.DegToRad(135);
+          const ex = waveCenterX + Math.cos(a) * anim.radius;
+          const ey = Math.sin(a) * anim.radius;
           wave.fillStyle(color, anim.alpha);
-
-          wave.fillCircle(
-            -6 - index * .8 - anim.offset - anim.radius * .95,
-            -anim.radius * 1.28,
-            cfg.lw * .45
-          );
-
-          wave.fillCircle(
-            -6 - index * .8 - anim.offset - anim.radius * .95,
-            anim.radius * 1.28,
-            cfg.lw * .45
-          );
+          wave.fillCircle(ex, ey, cfg.lw * 0.5);
+          wave.fillCircle(ex, -ey, cfg.lw * 0.5);
         };
 
         redraw();
 
         this.scene.tweens.add({
-
           targets: anim,
-
           radius: cfg.r + 1,
-
           alpha: cfg.alpha,
-
-          offset: 0.35,
-
           duration: 650,
-
           yoyo: true,
-
           repeat: -1,
-
           delay: cfg.delay,
-
           ease: "Sine.easeInOut",
-
-          onUpdate: redraw
-
+          onUpdate: redraw,
         });
 
       });
 
-      //
-      // Gentle breathing
-      //
-
       this.scene.tweens.add({
-
         targets: this.graphics,
-
         scaleX: 1.035,
-
         scaleY: 1.035,
-
         alpha: { from: .92, to: 1 },
-
         duration: 900,
-
         yoyo: true,
-
         repeat: -1,
-
-        ease: "Sine.easeInOut"
-
+        ease: "Sine.easeInOut",
       });
     }
   }
@@ -696,7 +604,7 @@ export class PlayerIconManager {
       .setVisible(false);
     let audioBadge: PlayerAudioBadge | undefined;
     if (this.voiceManager && !player.isBot) {
-      audioBadge = new PlayerAudioBadge(this.scene, -60, -30, String(player.id), this.voiceManager);
+      audioBadge = new PlayerAudioBadge(this.scene, -55, -30, String(player.id), this.voiceManager);
     }
 
     // Container for all elements

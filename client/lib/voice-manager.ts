@@ -18,6 +18,7 @@ export class VoiceClipManager {
   private mutedPlayers: Set<string> = new Set();
   private activeSpeakerId: string | null = null;
   private currentAudio: HTMLAudioElement | null = null;
+  private onSpeakingChange: ((playerId: string | null) => void) | null = null;
 
   constructor(
     networkManager: NetworkManager,
@@ -169,6 +170,10 @@ export class VoiceClipManager {
     this.networkManager.off(SocketEvent.VOICE_CLIP, this.handleIncomingClip);
   }
 
+  setOnSpeakingChange(cb: ((playerId: string | null) => void) | null): void {
+    this.onSpeakingChange = cb;
+  }
+
   private enqueueClip(url: string, playerId: string): void {
     const audio = document.createElement("audio");
     audio.src = url;
@@ -194,11 +199,13 @@ export class VoiceClipManager {
     if (!entry) {
       this.currentAudio = null;
       this.activeSpeakerId = null;
+      this.onSpeakingChange?.(null);
       return;
     }
 
     this.currentAudio = entry.audio;
     this.activeSpeakerId = entry.playerId;
+    this.onSpeakingChange?.(entry.playerId);
 
     const cleanup = () => {
       URL.revokeObjectURL(entry.url);
