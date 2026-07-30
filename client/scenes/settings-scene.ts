@@ -802,8 +802,8 @@ export class SettingsScene extends Phaser.Scene {
     const { safeZone } = this.metrics;
     const group = SettingsState.CHAT_WHEEL;
     const saved = await fetchChatWheel();
-    const defaults = ["Kornjaca", "Djes", "Ide li?", "LOL", "Mrs", "Botina", "GG"];
-    const initial = saved.length === 7 ? saved : defaults;
+    const defaults = ["Djes", "Ide li?", "LOL", "Mrs", "Botina", "GG"];
+    const initial = saved.length === 6 ? saved : defaults;
 
     let yPos = safeZone.top + safeZone.height * 0.3;
     const spacing = 70 * this.metrics.uiScale;
@@ -815,7 +815,7 @@ export class SettingsScene extends Phaser.Scene {
     const cellHeight = 70 * this.metrics.uiScale;
     const gridStartX = safeZone.centerX - totalWidth / 2 + cellWidth / 2;
 
-    for (let i = 0; i < 7; i++) {
+    for (let i = 0; i < 6; i++) {
       const col = i % cols;
       const row = Math.floor(i / cols);
       const x = gridStartX + col * (cellWidth + gap);
@@ -838,7 +838,7 @@ export class SettingsScene extends Phaser.Scene {
     );
     saveBtn.on("pointerup", async () => {
       const messages: string[] = [];
-      for (let i = 0; i < 7; i++) {
+      for (let i = 0; i < 6; i++) {
         const el = document.getElementById(`chatWheel${i}`) as HTMLInputElement;
         messages.push(el?.value ?? "");
       }

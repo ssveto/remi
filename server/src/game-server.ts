@@ -768,7 +768,10 @@ export class GameServer {
         SocketEvent.VOICE_JOIN,
         wrapHandler(SocketEvent.VOICE_JOIN, (sock, data: { roomId: string }) => {
           const pid = sock.data.playerId as string | undefined;
-          if (!pid || !data.roomId) return;
+          if (!pid || !data.roomId) {
+            logger.warn({ event: "voiceJoin", hasPid: !!pid, hasRoomId: !!data?.roomId }, "voice event dropped: missing pid/roomId");
+            return;
+          }
 
           let peers = this.voiceRooms.get(data.roomId);
           if (!peers) {
@@ -795,7 +798,10 @@ export class GameServer {
         SocketEvent.VOICE_LEAVE,
         wrapHandler(SocketEvent.VOICE_LEAVE, (_sock, data: { roomId: string }) => {
           const pid = socket.data.playerId as string | undefined;
-          if (!pid || !data.roomId) return;
+          if (!pid || !data.roomId) {
+            logger.warn({ event: "voiceJoin", hasPid: !!pid, hasRoomId: !!data?.roomId }, "voice event dropped: missing pid/roomId");
+            return;
+          }
 
           const peers = this.voiceRooms.get(data.roomId);
           if (!peers) return;
@@ -815,9 +821,15 @@ export class GameServer {
         (event: string) =>
         (_socket: Socket, data: { to: string }): void => {
           const fromPid = socket.data.playerId as string | undefined;
-          if (!fromPid || !data.to) return;
+          if (!fromPid || !data.to) {
+            logger.warn({ event, hasFromPid: !!fromPid, hasTo: !!data?.to }, "voice relay dropped: missing from/to");
+            return;
+          }
           const targetSock = this.playerToSocket.get(data.to);
-          if (!targetSock) return;
+          if (!targetSock) {
+            logger.warn({ event, fromPid, to: data.to }, "voice relay dropped: target socket not found");
+            return;
+          }
           this.io.to(targetSock).emit(event, { ...data, from: fromPid });
         };
 

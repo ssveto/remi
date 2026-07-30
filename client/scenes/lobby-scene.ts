@@ -64,7 +64,6 @@ const CONFIG = {
 };
 
 const WAITING_ROOM_CHAT_OPTIONS = [
-  "Hej",
   "Cekaj",
   "Spremni?",
   "Krecemo",

@@ -6,7 +6,6 @@ import { FONT_FAMILIES } from "./fonts";
 import { argv0 } from "process";
 
 const WHEEL_OPTIONS = [
-  "Kornjaca",
   "Djes",
   "Ide li?",
   "LOL",
@@ -23,8 +22,10 @@ const PILL_H = 46;
 
 const COLUMN_X = -165;       // shifts the whole column left, away from the thumb
 const COLUMN_Y_STEP = 55;   // vertical gap between stacked pills
-const COLUMN_BOTTOM_Y = 135; // y of the pill closest to the trigger (index 0)
-const PTT_Y = -(TRIGGER_RADIUS + PILL_H / 2 + 16);
+const COLUMN_BOTTOM_Y = 100; // y of the pill closest to the trigger (index 0)
+const PTT_PILL_H = PILL_H + 20;
+const PTT_Y = -(TRIGGER_RADIUS + PTT_PILL_H / 2 + 20);
+
 
 function getOffsetForIndex(i: number, total: number): { x: number; y: number } {
   // Single column, stacked upward — closest option to the trigger at the
@@ -173,27 +174,28 @@ export class ChatWheel {
       const pttContainer = scene.add.container(0, PTT_Y).setVisible(false);
 
       const shadow = scene.add.graphics();
-      shadow.fillStyle(0x000000, 0.35);
-      shadow.fillRoundedRect(-PILL_W / 2 + 2, -PILL_H / 2 + 4, PILL_W, PILL_H, PILL_RADIUS);
-      pttContainer.add(shadow);
+            shadow.fillStyle(0x000000, 0.35);
+            shadow.fillRoundedRect(-PILL_W / 2 + 2, -PTT_PILL_H / 2 + 4, PILL_W, PTT_PILL_H, PILL_RADIUS);
+            pttContainer.add(shadow);
 
-      const bg = scene.add.graphics();
-      pttContainer.add(bg);
+            const bg = scene.add.graphics();
+            pttContainer.add(bg);
 
-      const text = scene.add
-        .text(0, 0, "🎤 Drzi da \n   govoris", {
-          fontSize: "19px",
-          fontFamily: FONT_FAMILIES.data,
-          color: "#ffffff",
-          align: "center",
-        })
-        .setOrigin(0.5)
-        .setShadow(0, 1, "#000000", 2, false, true);
-      pttContainer.add(text);
+            const text = scene.add
+              .text(0, 0, "🎤 Drzi da \n   govoris", {
+                fontSize: "19px",
+                fontFamily: FONT_FAMILIES.data,
+                color: "#ffffff",
+                align: "center",
+              })
+              .setOrigin(0.5)
+              .setShadow(0, 1, "#000000", 2, false, true);
+            pttContainer.add(text);
 
-      this.container.add(pttContainer);
-      this.pttPill = { container: pttContainer, bg, text, hovered: false, active: false };
-      this.drawPill(bg, COLOR_PILL, 0.92, false);
+            this.container.add(pttContainer);
+            this.pttPill = { container: pttContainer, bg, text, hovered: false, active: false };
+            bg.fillStyle(COLOR_PILL, 0.92);
+            bg.fillRoundedRect(-PILL_W / 2, -PTT_PILL_H / 2, PILL_W, PTT_PILL_H, PILL_RADIUS);
     }
 
     this.setupInput();
@@ -250,8 +252,10 @@ export class ChatWheel {
     if (this.pttPill) {
       this.pttPill.hovered = false;
       this.pttPill.active = false;
-      this.drawPill(this.pttPill.bg, COLOR_PILL, 0.92, false);
-      this.pttPill.container.setScale(0).setVisible(true).setAlpha(0);
+      this.pttPill.bg.clear();
+      this.pttPill.bg.fillStyle(COLOR_PILL, 0.92);
+      this.pttPill.bg.fillRoundedRect(-PILL_W / 2, -PTT_PILL_H / 2, PILL_W, PTT_PILL_H, PILL_RADIUS);
+      this.pttPill.container.setScale(0).setVisible(true).setAlpha(0)
       this.scene.tweens.add({
         targets: this.pttPill.container,
         scaleX: 1,
@@ -362,7 +366,7 @@ export class ChatWheel {
     if (this.pttPill) {
       const dx = localX;
       const dy = localY - PTT_Y;
-      const hovering = Math.abs(dx) < PILL_W / 2 && Math.abs(dy) < PILL_H / 2;
+      const hovering = Math.abs(dx) < PILL_W / 2 && Math.abs(dy) < PTT_PILL_H / 2;
 
       if (hovering && pointer.isDown && !this.pttPill.active) {
         this.pttPill.active = true;
@@ -371,7 +375,13 @@ export class ChatWheel {
 
       if (hovering !== this.pttPill.hovered) {
         this.pttPill.hovered = hovering;
-        this.drawPill(this.pttPill.bg, hovering ? COLOR_PILL_HOVER : COLOR_PILL, hovering ? 0.95 : 0.92, hovering);
+        this.pttPill.bg.clear();
+        this.pttPill.bg.fillStyle(hovering ? COLOR_PILL_HOVER : COLOR_PILL, hovering ? 0.95 : 0.92);
+        this.pttPill.bg.fillRoundedRect(-PILL_W / 2, -PTT_PILL_H / 2, PILL_W, PTT_PILL_H, PILL_RADIUS);
+        if (hovering) {
+          this.pttPill.bg.lineStyle(2, COLOR_PILL_STROKE, 0.8);
+          this.pttPill.bg.strokeRoundedRect(-PILL_W / 2, -PTT_PILL_H / 2, PILL_W, PTT_PILL_H, PILL_RADIUS);
+        }
         this.scene.tweens.add({
           targets: this.pttPill.container,
           scaleX: hovering ? 1.08 : 1,

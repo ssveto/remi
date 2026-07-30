@@ -106,11 +106,15 @@ export class VoiceManager {
       });
       disableTracks(this.localStream);
       const track = this.localStream.getAudioTracks()[0];
+      console.warn(`[voice] got mic track=${!!track} enabled=${track?.enabled} peerCount=${this.peerConnections.size}`);
       if (track) {
+        let replaced = 0;
         for (const pc of this.peerConnections.values()) {
           const sender = pc.getSenders().find((s) => s.track === null);
-          if (sender) await sender.replaceTrack(track);
+          if (sender) { await sender.replaceTrack(track); replaced++; }
+
         }
+        console.warn(`[voice] replaceTrack matched ${replaced} sender(s)`);
       }
     } catch {
       console.warn("Mic access denied — PTT won't send audio");
@@ -138,11 +142,13 @@ export class VoiceManager {
       audio.autoplay = true;
       audio.setAttribute("playsinline", "");
       document.body.appendChild(audio);
-      audio.play().catch(() => {});
+      audio.play().catch((e) => console.warn(`[voice] audio.play() blocked for ${peerId}:`, e.name, e.message));
       this.remoteAudios.set(peerId, audio);
     };
 
     pc.onconnectionstatechange = () => {
+      console.warn(`[voice] pc(${peerId}) state=${pc.connectionState}`);
+
       if (pc.connectionState === "failed" || pc.connectionState === "disconnected") {
         pc.close();
         this.peerConnections.delete(peerId);
@@ -156,9 +162,9 @@ export class VoiceManager {
 
   private handlePeerJoined = (data: { peerId: string }): void => {
     if (this.destroyed || data.peerId === this.playerId) return;
-    if (this.playerId > data.peerId) {
-      this.initConnection(data.peerId);
-    }
+    const iInitiate = this.playerId > data.peerId;
+    console.warn(`[voice] peerJoined ${data.peerId} iInitiate=${iInitiate} me=${this.playerId}`);
+    if (iInitiate) this.initConnection(data.peerId);
   };
 
   private handlePeerLeft = (data: { peerId: string }): void => {
@@ -206,6 +212,9 @@ export class VoiceManager {
     await pc.setRemoteDescription(
       new RTCSessionDescription({ type: "offer", sdp: data.sdp }),
     );
+    console.warn(`[voice] offer from ${data.from} hasLocalStream=${!!this.localStream} existingPC=${!!this.peerConnections.get(data.from)}`);
+    console.warn(`[voice] after setRemoteDescription transceivers=`,
+      pc.getTransceivers().map((t) => ({ direction: t.direction, hasSenderTrack: !!t.sender?.track })));
 
     if (this.localStream) {
       const audioSender = pc.getSenders().find((s) => s.track === null || s.track?.kind === "audio");
@@ -234,14 +243,14 @@ export class VoiceManager {
     if (!pc) return;
     pc.setRemoteDescription(
       new RTCSessionDescription({ type: "answer", sdp: data.sdp }),
-    ).catch(() => {});
+    ).catch((e) => console.warn(`[voice] setRemoteDescription(answer) failed from ${data.from}:`, e));
   };
 
   private handleIceCandidate = (data: { from: string; candidate: any }): void => {
     if (this.destroyed) return;
     const pc = this.peerConnections.get(data.from);
     if (!pc) return;
-    pc.addIceCandidate(new RTCIceCandidate(data.candidate)).catch(() => {});
+    pc.addIceCandidate(new RTCIceCandidate(data.candidate)).catch((e) => console.warn(`[voice] addIceCandidate failed from ${data.from}:`, e));
   };
 }
 

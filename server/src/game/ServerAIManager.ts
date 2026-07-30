@@ -110,9 +110,9 @@ export class ServerAIManager {
       let planResult: any = null;
 
       if (handSizeBeforeDraw >= 15) {
-        logger.warn(
+        logger.debug(
           { playerIndex, handSizeBeforeDraw },
-          "AI recovery: skipping draw, already at 15",
+          "AI is round dealer — already at 15 cards (STARTING_PLAYER_HAND_SIZE), skipping draw",
         );
         remi.forceMeldPhase?.(playerIndex);
         broadcast();
