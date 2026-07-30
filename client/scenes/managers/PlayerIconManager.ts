@@ -213,10 +213,10 @@ class PlayerAudioBadge extends Phaser.GameObjects.Container {
     // ------------------------------------------------------------------
     //
 
-    const bodyX = 3;
+    const bodyX = 2.5;
     const bodyY = -5;
-    const bodyW = 5;
-    const bodyH = 10;
+    const bodyW = 4;
+    const bodyH = 9;
 
     this.graphics.strokeRoundedRect(
       bodyX,
@@ -234,9 +234,9 @@ class PlayerAudioBadge extends Phaser.GameObjects.Container {
 
     this.graphics.beginPath();
 
-    this.graphics.moveTo(bodyX, -6);
-    this.graphics.lineTo(-6, 0);
-    this.graphics.lineTo(bodyX, 6);
+    this.graphics.moveTo(bodyX, -7.5);
+    this.graphics.lineTo(-7.5, 0);
+    this.graphics.lineTo(bodyX, 7.5);
 
     this.graphics.strokePath();
 
@@ -279,7 +279,7 @@ class PlayerAudioBadge extends Phaser.GameObjects.Container {
         { r: 13.5, lw: 1.4, alpha: 0.30, delay: 240 }
       ];
 
-      waves.forEach(cfg => {
+      waves.forEach((cfg, index) => {
 
         const wave = this.scene.add.graphics({
           x: this.graphics.x,
@@ -290,53 +290,59 @@ class PlayerAudioBadge extends Phaser.GameObjects.Container {
 
         const anim = {
           radius: cfg.r - 1,
-          alpha: 0.15
+          alpha: 0.15,
+          offset: 0
         };
 
         const redraw = () => {
 
           wave.clear();
 
-          wave.lineStyle(
-            cfg.lw,
-            color,
-            anim.alpha
-          );
-
-          //
-          // Arc opening toward LEFT
-          //
+          const SEGMENTS = 18;
 
           wave.beginPath();
 
-          wave.arc(
-            -7,
-            0,
-            anim.radius,
-            Phaser.Math.DegToRad(135),
-            Phaser.Math.DegToRad(225),
-            false
-          );
+          for (let i = 0; i <= SEGMENTS; i++) {
+
+            const t = i / SEGMENTS;
+
+            const ny = Phaser.Math.Linear(-1, 1, t);
+
+            const ease = Math.sin(t * Math.PI);
+
+            const nx = -0.95 + ease * 0.55;
+
+            const centerX = -6 - index * .8 - anim.offset;
+
+            const px = centerX + nx * anim.radius;
+
+            const py = ny * anim.radius * 1.28;
+
+            const width = Phaser.Math.Linear(cfg.lw * .55, cfg.lw, Math.sin(t * Math.PI));
+
+            wave.lineStyle(width, color, anim.alpha);
+
+            if (i === 0)
+              wave.moveTo(px, py);
+            else
+              wave.lineTo(px, py);
+          }
 
           wave.strokePath();
 
-          //
-          // Fake round caps
-          //
-
-          const a1 = Phaser.Math.DegToRad(135);
-          const a2 = Phaser.Math.DegToRad(225);
-
-          const x1 = -7 + Math.cos(a1) * anim.radius;
-          const y1 = Math.sin(a1) * anim.radius;
-
-          const x2 = -7 + Math.cos(a2) * anim.radius;
-          const y2 = Math.sin(a2) * anim.radius;
-
           wave.fillStyle(color, anim.alpha);
 
-          wave.fillCircle(x1, y1, cfg.lw * 0.5);
-          wave.fillCircle(x2, y2, cfg.lw * 0.5);
+          wave.fillCircle(
+            -6 - index * .8 - anim.offset - anim.radius * .95,
+            -anim.radius * 1.28,
+            cfg.lw * .45
+          );
+
+          wave.fillCircle(
+            -6 - index * .8 - anim.offset - anim.radius * .95,
+            anim.radius * 1.28,
+            cfg.lw * .45
+          );
         };
 
         redraw();
@@ -348,6 +354,8 @@ class PlayerAudioBadge extends Phaser.GameObjects.Container {
           radius: cfg.r + 1,
 
           alpha: cfg.alpha,
+
+          offset: 0.35,
 
           duration: 650,
 
@@ -373,11 +381,13 @@ class PlayerAudioBadge extends Phaser.GameObjects.Container {
 
         targets: this.graphics,
 
-        scaleX: 1.05,
+        scaleX: 1.035,
 
-        scaleY: 1.05,
+        scaleY: 1.035,
 
-        duration: 700,
+        alpha: { from: .92, to: 1 },
+
+        duration: 900,
 
         yoyo: true,
 
@@ -686,7 +696,7 @@ export class PlayerIconManager {
       .setVisible(false);
     let audioBadge: PlayerAudioBadge | undefined;
     if (this.voiceManager && !player.isBot) {
-      audioBadge = new PlayerAudioBadge(this.scene, -50, -30, String(player.id), this.voiceManager);
+      audioBadge = new PlayerAudioBadge(this.scene, -60, -30, String(player.id), this.voiceManager);
     }
 
     // Container for all elements
