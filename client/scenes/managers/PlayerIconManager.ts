@@ -161,9 +161,10 @@ class PlayerAudioBadge extends Phaser.GameObjects.Container {
       if (this.scene) this.refresh();
     });
 
-    this.setSize(36, 30);
+    this.setScale(0.4);
+    this.setSize(90, 75);
     this.setInteractive(
-      new Phaser.Geom.Rectangle(-18, -15, 36, 30),
+      new Phaser.Geom.Rectangle(-45, -37.5, 90, 75),
       Phaser.Geom.Rectangle.Contains,
     );
 
