@@ -191,9 +191,18 @@ export class ChatWheel {
               .setOrigin(0.5)
               .setShadow(0, 1, "#000000", 2, false, true);
             pttContainer.add(text);
+            const hit = scene.add
+              .rectangle(0, 0, PILL_W, PTT_PILL_H, 0x000000, 0)
+              .setInteractive();
+            pttContainer.add(hit);
 
             this.container.add(pttContainer);
             this.pttPill = { container: pttContainer, bg, text, hovered: false, active: false };
+            hit.on("pointerdown", () => {
+              if (!this.isOpen || !this.pttPill || this.pttPill.active) return;
+              this.pttPill.active = true;
+              this.onStartTalking?.();
+            });
             bg.fillStyle(COLOR_PILL, 0.92);
             bg.fillRoundedRect(-PILL_W / 2, -PTT_PILL_H / 2, PILL_W, PTT_PILL_H, PILL_RADIUS);
     }
@@ -220,12 +229,7 @@ export class ChatWheel {
     // Global listeners so you can drag outside the dot and still select/release
     this.scene.input.on("pointerup", this.onPointerUp);
     this.scene.input.on("pointermove", this.onPointerMove);
-    this.scene.input.on("pointerup", () => {
-      if (this.pttPill?.active) {
-        this.pttPill.active = false;
-        this.onStopTalking?.();
-      }
-    });
+
   }
 
   private open(): void {

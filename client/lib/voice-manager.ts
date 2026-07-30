@@ -58,6 +58,7 @@ export class VoiceManager {
 
   async startTalking(): Promise<void> {
     if (this.shouldBeTalking || this.destroyed) return;
+    console.warn(`[voice] startTalking shouldBeTalking=${this.shouldBeTalking} destroyed=${this.destroyed} hasStream=${!!this.localStream}`);
     this.shouldBeTalking = true;
 
     await this.ensureLocalStream();
@@ -70,6 +71,7 @@ export class VoiceManager {
   }
 
   stopTalking(): void {
+    console.warn(`[voice] stopTalking hasStream=${!!this.localStream}`);
     this.shouldBeTalking = false;
     if (this.localStream) disableTracks(this.localStream);
   }
