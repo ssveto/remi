@@ -63,15 +63,17 @@ export class ChatWheel {
   private breatheTween?: Phaser.Tweens.Tween;
 
   private onStartTalking?: () => void;
-    private onStopTalking?: () => void;
-    private pttPill: {
-      container: Phaser.GameObjects.Container;
-      bg: Phaser.GameObjects.Graphics;
-      text: Phaser.GameObjects.Text;
-      hovered: boolean;
-      active: boolean;
-    } | null = null;
+  private onStopTalking?: () => void;
+  private pttPill: {
+    container: Phaser.GameObjects.Container;
+    bg: Phaser.GameObjects.Graphics;
+    text: Phaser.GameObjects.Text;
+    hovered: boolean;
+    active: boolean;
+  } | null = null;
 
+  private onWheelOpen?: () => void;
+  private onWheelClose?: () => void;
   // Stored handler references so we can cleanly remove them in destroy()
   private onPointerUp: () => void;
   private onPointerMove: (pointer: Phaser.Input.Pointer) => void;
@@ -84,7 +86,8 @@ export class ChatWheel {
     options?: string[],
     onStartTalking?: () => void,
     onStopTalking?: () => void,
-
+    onWheelOpen?: () => void,
+    onWheelClose?: () => void,
   ) {
     this.scene = scene;
     this.networkManager = networkManager;
@@ -238,6 +241,7 @@ export class ChatWheel {
     this.trigger.setFillStyle(COLOR_TRIGGER, 0.85);
     this.chatIcon.setAlpha(1);
     this.breatheTween?.pause();
+    this.onWheelOpen?.();
 
     this.options.forEach((opt, i) => {
       opt.hovered = false;
@@ -306,6 +310,7 @@ export class ChatWheel {
           this.pttPill!.container.setVisible(false);
         },
       });
+      this.onWheelClose?.();
     }
   }
 

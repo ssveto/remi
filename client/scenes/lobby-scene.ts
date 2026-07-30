@@ -838,6 +838,8 @@ export class LobbyScene extends Phaser.Scene {
       WAITING_ROOM_CHAT_OPTIONS,
       () => this.voiceManager?.startTalking(),
       () => this.voiceManager?.stopTalking(),
+      () => { this.voiceManager?.prepare(); },
+      () => { this.voiceManager?.release(); },
     );
     this.chatMessageDisplay = new ChatMessageDisplay(
       this,

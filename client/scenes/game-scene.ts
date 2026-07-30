@@ -93,7 +93,6 @@ export class GameScene extends Phaser.Scene {
   // -------------------------------------------------------------------------
   private phaseText: Phaser.GameObjects.Text | null = null;
   private turnIndicator: Phaser.GameObjects.Text | null = null;
-  private myScoreText: Phaser.GameObjects.Text | null = null;
   private meldScoreText: Phaser.GameObjects.Text | null = null;
   private meldButton: Phaser.GameObjects.Container | null = null;
   private undoDialog: Phaser.GameObjects.Container | null = null;
@@ -372,6 +371,8 @@ export class GameScene extends Phaser.Scene {
           messages.length === 7 && messages.every((m) => m.trim().length > 0) ? messages : undefined,
           () => this.voiceManager?.startTalking(),
           () => this.voiceManager?.stopTalking(),
+          () => { this.voiceManager?.prepare(); },
+          () => { this.voiceManager?.release(); },
         );
       });
 
