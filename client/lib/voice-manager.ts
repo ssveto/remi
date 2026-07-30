@@ -40,13 +40,14 @@ export class VoiceClipManager {
         audio: { echoCancellation: true, noiseSuppression: true },
       });
     } catch {
-      console.warn("[voice] Mic access denied");
+      console.warn("[VOICE] Mic access denied");
       return;
     }
     if (this.destroyed || this.pendingStop) {
       stream.getTracks().forEach((t) => t.stop());
       return;
     }
+    console.log("[VOICE] Mic stream acquired, starting recorder");
 
     this.recordingChunks = [];
     this.recordingStartTime = Date.now();
@@ -69,6 +70,7 @@ export class VoiceClipManager {
       const actualDuration = Math.min(elapsed, CLIP_MAX_MS);
 
       const blob = new Blob(this.recordingChunks, { type: mimeType });
+      console.log("[VOICE] Recording stopped, chunks:", this.recordingChunks.length, "blob bytes:", blob.size, "duration:", actualDuration);
       if (blob.size === 0) {
         stream.getTracks().forEach((t) => t.stop());
         return;
@@ -77,6 +79,7 @@ export class VoiceClipManager {
       blob.arrayBuffer().then((buffer) => {
         if (this.destroyed) return;
         const clipId = crypto.randomUUID();
+        console.log("[VOICE] Emitting clip", clipId, "buffer bytes:", buffer.byteLength);
         this.networkManager.emitBinaryToServer(
           SocketEvent.VOICE_CLIP,
           { roomId: this.roomId, clipId, durationMs: actualDuration },
@@ -189,6 +192,7 @@ export class VoiceClipManager {
     ): void => {
       if (this.destroyed || data.from === this.playerId) return;
 
+      console.log("[VOICE] Received clip from", data.from, "clipId:", data.clipId, "buffer bytes:", buffer.byteLength, "durationMs:", data.durationMs);
       const blob = new Blob([buffer]);
       const url = URL.createObjectURL(blob);
       this.enqueueClip(url);

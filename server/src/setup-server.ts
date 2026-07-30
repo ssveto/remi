@@ -75,6 +75,7 @@ export function createGameApp() {
       contentSecurityPolicy: {
         directives: {
           "default-src": ["'self'"],
+          "media-src": ["'self'", "blob:"],
           "img-src": ["'self'", "data:", "blob:", "https:"],
           "connect-src": ["'self'", "wss:", "https:"],
           "script-src": ["'self'"],
