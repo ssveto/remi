@@ -14,7 +14,9 @@ export class VoiceClipManager {
   private recordingStartTime = 0;
   private destroyed = false;
   private heldStream: MediaStream | null = null;
-  private clipQueue: { url: string; audio: HTMLAudioElement }[] = [];
+  private clipQueue: { url: string; audio: HTMLAudioElement; playerId: string }[] = [];
+  private mutedPlayers: Set<string> = new Set();
+  private activeSpeakerId: string | null = null;
   private currentAudio: HTMLAudioElement | null = null;
 
   constructor(
@@ -104,6 +106,39 @@ export class VoiceClipManager {
     }
   }
 
+  mutePlayer(playerId: string): void {
+    if (this.destroyed) return;
+
+    if (this.mutedPlayers.has(playerId)) {
+      this.mutedPlayers.delete(playerId);
+      return;
+    }
+
+    this.mutedPlayers.add(playerId);
+
+    // Remove all queued clips from this player
+    this.clipQueue = this.clipQueue.filter((e) => e.playerId !== playerId);
+
+    // If currently playing their clip, stop it immediately
+    if (this.activeSpeakerId === playerId && this.currentAudio) {
+      this.currentAudio.pause();
+      this.currentAudio.onended = null;
+      this.currentAudio.onerror = null;
+      this.currentAudio.remove();
+      URL.revokeObjectURL(this.currentAudio.src);
+      this.currentAudio = null;
+      this.playNext();
+    }
+  }
+
+  isPlayerMuted(playerId: string): boolean {
+    return this.mutedPlayers.has(playerId);
+  }
+
+  isPlayerSpeaking(playerId: string): boolean {
+    return this.activeSpeakerId === playerId;
+  }
+
   destroy(): void {
     this.destroyed = true;
     this.stopTalking();
@@ -134,7 +169,7 @@ export class VoiceClipManager {
     this.networkManager.off(SocketEvent.VOICE_CLIP, this.handleIncomingClip);
   }
 
-  private enqueueClip(url: string): void {
+  private enqueueClip(url: string, playerId: string): void {
     const audio = document.createElement("audio");
     audio.src = url;
     audio.autoplay = false;
@@ -147,7 +182,7 @@ export class VoiceClipManager {
       evicted.audio.remove();
     }
 
-    this.clipQueue.push({ url, audio });
+    this.clipQueue.push({ url, audio, playerId });
 
     if (!this.currentAudio) {
       this.playNext();
@@ -158,15 +193,18 @@ export class VoiceClipManager {
     const entry = this.clipQueue.shift();
     if (!entry) {
       this.currentAudio = null;
+      this.activeSpeakerId = null;
       return;
     }
 
     this.currentAudio = entry.audio;
+    this.activeSpeakerId = entry.playerId;
 
     const cleanup = () => {
       URL.revokeObjectURL(entry.url);
       entry.audio.remove();
       this.currentAudio = null;
+      this.activeSpeakerId = null;
       this.playNext();
     };
 
@@ -183,9 +221,10 @@ export class VoiceClipManager {
     buffer: ArrayBuffer,
   ): void => {
     if (this.destroyed || data.from === this.playerId) return;
+    if (this.mutedPlayers.has(data.from)) return;
 
     const blob = new Blob([buffer]);
     const url = URL.createObjectURL(blob);
-    this.enqueueClip(url);
+    this.enqueueClip(url, data.from);
   };
 }

@@ -358,7 +358,6 @@ export class GameServer {
                    socket.emit(SocketEvent.ERROR, createError(ErrorCode.RATE_LIMIT_EXCEEDED));
                    return;
                  }
-                  console.log("[VOICE] wrapHandlerWithBinary: dataType=", typeof data, "bufferType=", typeof buffer, "isArrayBuffer=", buffer instanceof ArrayBuffer, "isBuffer=", typeof Buffer !== "undefined" && Buffer.isBuffer(buffer));
                   try {
                     await handler(socket, data, buffer);
                   } catch (error) {
@@ -831,7 +830,6 @@ export class GameServer {
           }
 
           // Broadcast to peers only (skip sender)
-          console.log("[VOICE] Relaying clip from", pid, "to room", data.roomId, "bytes:", buffer.byteLength);
           sock.broadcast.to(data.roomId).emit(
             SocketEvent.VOICE_CLIP,
             { from: pid, clipId: data.clipId, durationMs: data.durationMs },

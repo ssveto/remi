@@ -214,6 +214,7 @@ export class GameScene extends Phaser.Scene {
     this.handManager.destroy();
     this.meldManager.destroy();
     this.playerIconManager.destroy();
+    this.playerIconManager.setVoiceManager(null);
     this.dragDropManager.destroy();
     this.aiManager.destroy();
 
@@ -361,7 +362,8 @@ export class GameScene extends Phaser.Scene {
     const roomId = networkManager.getRoomId();
       const playerId = networkManager.getPlayerId();
       this.voiceManager = roomId && playerId ? new VoiceClipManager(networkManager, roomId, playerId) : null;
-      fetchChatWheel().then((messages) => {
+      this.playerIconManager.setVoiceManager(this.voiceManager);
+    fetchChatWheel().then((messages) => {
         if (!this.scene.isActive()) return;
         this.chatWheel = new ChatWheel(
           this,

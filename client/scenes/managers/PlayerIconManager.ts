@@ -5,6 +5,7 @@ import { LayoutMetrics } from "../../lib/layout-manager";
 import { FONT_FAMILIES } from "../../lib/fonts";
 import { generateHumanAvatarTexture } from "../../lib/avatar-generator";
 import { isValidAvatarUrl } from "../../lib/utils";
+import { VoiceClipManager } from "../../lib/voice-manager";
 
 
 // =============================================================================
@@ -122,11 +123,173 @@ export interface PlayerIcon {
   haloState: TensionState;
   predictionCrown?: Phaser.GameObjects.Text;
   predictionStreakText?: Phaser.GameObjects.Text;
+  audioBadge?: PlayerAudioBadge;
 }
 
 export interface PlayerIconManagerConfig {
   getPlayersInfo: () => PlayerDisplayInfo[];
   onPlayerClick?: (playerIndex: number) => void;
+  voiceManager?: VoiceClipManager | null;
+}
+type AudioState = "idle" | "speaking" | "muted"
+
+class PlayerAudioBadge extends Phaser.GameObjects.Container {
+  private graphics: Phaser.GameObjects.Graphics;
+  private playerId: string;
+  private voiceManager: VoiceClipManager;
+  private currentState: AudioState = "idle";
+  private soundLines: Phaser.GameObjects.Graphics[] = [];
+
+
+  constructor(
+    scene: Phaser.Scene,
+    x: number,
+    y: number,
+    playerId: string,
+    voiceManager: VoiceClipManager,
+  ) {
+    super(scene, x, y);
+
+    this.playerId = playerId;
+    this.voiceManager = voiceManager;
+
+    this.graphics = scene.add.graphics();
+    this.add(this.graphics);
+
+    this.draw("idle");
+
+    this.setSize(36, 30);
+    this.setInteractive(
+      new Phaser.Geom.Rectangle(-18, -15, 36, 30),
+      Phaser.Geom.Rectangle.Contains,
+    );
+
+    this.on("pointerup", (_pointer: Phaser.Input.Pointer, _lx: number, _ly: number, event: Phaser.Types.Input.EventData) => {
+      if (event) event.stopPropagation();
+      this.voiceManager.mutePlayer(this.playerId);
+      this.refresh();
+    });
+  }
+
+  refresh(): void {
+    const muted = this.voiceManager.isPlayerMuted(this.playerId);
+    const speaking = !muted && this.voiceManager.isPlayerSpeaking(this.playerId);
+    const newState: AudioState = muted ? "muted" : speaking ? "speaking" : "idle";
+
+    if (newState === this.currentState) return;
+
+    this.currentState = newState;
+    this.draw(newState);
+  }
+
+  private draw(state: AudioState): void {
+    this.scene.tweens.killTweensOf(this.graphics);
+    this.graphics.clear();
+    this.graphics.setScale(1);
+    this.graphics.setAlpha(1);
+
+    const color =
+      state === "speaking" ? 0x2ee6a6 : state === "muted" ? 0x9aa5b1 : 0x9aa5b1;
+
+    // --- Speaker body: small rounded box (the back of the speaker) ---
+    this.graphics.fillStyle(color, 1);
+    this.graphics.fillRoundedRect(2, -6, 6, 12, 2);
+
+    // --- Cone: smooth trapezoid, opening to the LEFT ---
+    this.graphics.beginPath();
+    this.graphics.moveTo(8, -6);   // top-right, meets the body
+    this.graphics.lineTo(8, 6);    // bottom-right, meets the body
+    this.graphics.lineTo(-2, 11);  // bottom-left, flares outward
+    this.graphics.lineTo(-2, -11); // top-left, flares outward
+    this.graphics.closePath();
+    this.graphics.fillPath();
+
+    // soft highlight edge so it doesn't look flat
+    this.graphics.lineStyle(1, 0xffffff, 0.12);
+    this.graphics.strokePath();
+
+    if (state === "muted") {
+      this.graphics.lineStyle(2.5, 0xff5a5a, 1);
+      this.graphics.beginPath();
+      this.graphics.moveTo(-10, -9);
+      this.graphics.lineTo(9, 9);
+      this.graphics.strokePath();
+      return;
+    }
+
+    if (state === "speaking") {
+      // Curved sound waves, arcing away to the left — the real "speaker icon" tell
+      const waveColor = 0x2ee6a6;
+      [
+        { radius: 6, x: -6 },
+        { radius: 11, x: -6 },
+      ].forEach(({ radius, x }, i) => {
+        const wave = this.scene.add.graphics({ x: this.graphics.x, y: this.graphics.y });
+        this.soundLines.push(wave);
+
+        const redraw = (alpha: number) => {
+          wave.clear();
+          wave.lineStyle(2, waveColor, alpha);
+          // arc centered on the cone's tip, opening toward the left (~150°–210°)
+          wave.beginPath();
+          wave.arc(x, 0, radius, Phaser.Math.DegToRad(150), Phaser.Math.DegToRad(210), false);
+          wave.strokePath();
+        };
+
+        redraw(0.9 - i * 0.3);
+        this.scene.tweens.add({
+          targets: { a: 0.9 - i * 0.3 },
+          a: 0,
+          duration: 800,
+          delay: i * 150,
+          repeat: -1,
+          ease: "Sine.easeOut",
+          onUpdate: (tw) => redraw(tw.getValue()),
+        });
+      });
+
+      // gentle breathing pulse on the speaker itself
+      this.scene.tweens.add({
+        targets: this.graphics,
+        scaleX: { from: 1, to: 1.06 },
+        scaleY: { from: 1, to: 1.06 },
+        duration: 550,
+        yoyo: true,
+        repeat: -1,
+        ease: "Sine.easeInOut",
+      });
+    }
+  }
+
+  private spawnPingRing(color: number): void {
+    const ring = this.scene.add.graphics({ x: this.graphics.x, y: this.graphics.y });
+    ring.lineStyle(2, color, 0.5);
+    ring.strokeCircle(0, 0, 17);
+    this.scene.tweens.add({
+      targets: ring,
+      scaleX: 1.9,
+      scaleY: 1.9,
+      alpha: 0,
+      duration: 900,
+      ease: "Sine.easeOut",
+      repeat: -1,
+      onRepeat: () => {
+        ring.setScale(1);
+        ring.setAlpha(0.5);
+      },
+      onDestroy: () => ring.destroy(),
+    });
+    // tie ring's lifetime to the icon so it cleans up on redraw/destroy
+    this.graphics.once("destroy", () => ring.destroy());
+    this.scene.tweens.killTweensOf(ring); // safety if reused rapidly
+  }
+
+  destroy(fromScene?: boolean): void {
+    this.scene.tweens.killTweensOf(this.graphics);
+    this.soundLines.forEach((line) => line.destroy());
+      this.graphics.destroy();
+    super.destroy(fromScene);
+  }
 }
 
 // =============================================================================
@@ -155,13 +318,15 @@ export class PlayerIconManager {
   private displayedOpponentIndex: number | null = null;
   private disconnectedPlayers: Set<number> = new Set();
   private loadedAvatarIds: Set<string | number> = new Set();
-private avatarGeneration = 0;
+  private avatarGeneration = 0;
+  private voiceManager: VoiceClipManager | null = null;
 
 
 
   constructor(scene: Phaser.Scene, config: PlayerIconManagerConfig) {
     this.scene = scene;
     this.config = config;
+    this.voiceManager = config.voiceManager ?? null;
   }
 
   // ===========================================================================
@@ -391,6 +556,10 @@ private avatarGeneration = 0;
       .image(-80, 0, "playing-cards")
       .setDisplaySize(24, 24)
       .setVisible(false);
+    let audioBadge: PlayerAudioBadge | undefined;
+    if (this.voiceManager && !player.isBot) {
+      audioBadge = new PlayerAudioBadge(this.scene, -50, -30, String(player.id), this.voiceManager);
+    }
 
     // Container for all elements
     const container = this.scene.add.container(x, y, [
@@ -402,6 +571,7 @@ private avatarGeneration = 0;
       cardCount,
       meldIndicator,
       viewIndicator,
+      ...(audioBadge ? [audioBadge] : []),
     ]);
     container.setDepth(DEPTHS.UI);
 
@@ -624,6 +794,7 @@ private avatarGeneration = 0;
        this.displayedOpponentIndex === icon.playerIndex,
      );
 
+     icon.audioBadge?.refresh();
      this.setCurrentPlayerStyle(icon.circle, player.isCurrentPlayer);
      this.applyHaloState(icon, this.resolveTensionState(player.handSize));
    }
@@ -774,6 +945,25 @@ private avatarGeneration = 0;
         this.displayedOpponentIndex === icon.playerIndex,
       );
     });
+  }
+
+  public setVoiceManager(vm: VoiceClipManager | null): void {
+    this.voiceManager = vm;
+
+    if (vm) {
+      const players = this.config.getPlayersInfo();
+
+      this.playerIcons.forEach((icon, playerIndex) => {
+        if (!icon.audioBadge) {
+          const player = players[playerIndex];
+          if (player && !player.isBot) {
+            const badge = new PlayerAudioBadge(this.scene, 30, -30, String(player.id), vm);
+            icon.container.add(badge);
+            icon.audioBadge = badge;
+          }
+        }
+      });
+    }
   }
 
   /**
@@ -1030,6 +1220,8 @@ private avatarGeneration = 0;
     this.loadedAvatarIds.clear();
     this.avatarGeneration++;
     this.playerIcons.forEach((icon) => {
+      if (icon.audioBadge) icon.audioBadge.destroy();
+
       this.scene.tweens.killTweensOf(icon.innerGlow);
       if (icon.predictionCrown) this.scene.tweens.killTweensOf(icon.predictionCrown);
       if (icon.predictionStreakText) this.scene.tweens.killTweensOf(icon.predictionStreakText);
