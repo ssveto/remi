@@ -3,7 +3,6 @@ import Phaser from "phaser";
 import { NetworkManager } from "./network-manager";
 import { DEPTHS } from "../scenes/common";
 import { FONT_FAMILIES } from "./fonts";
-import { argv0 } from "process";
 
 const WHEEL_OPTIONS = [
   "Djes",
@@ -94,7 +93,9 @@ export class ChatWheel {
     this.wheelOptions = options ?? WHEEL_OPTIONS;
 
     this.onStartTalking = onStartTalking;
-        this.onStopTalking = onStopTalking
+    this.onStopTalking = onStopTalking
+    this.onWheelOpen = onWheelOpen;
+    this.onWheelClose = onWheelClose;
 
     this.container = scene.add
       .container(x, y)
@@ -310,8 +311,9 @@ export class ChatWheel {
           this.pttPill!.container.setVisible(false);
         },
       });
-      this.onWheelClose?.();
+
     }
+    this.onWheelClose?.();
   }
 
   private handlePointerUp(): void {
