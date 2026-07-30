@@ -183,80 +183,208 @@ class PlayerAudioBadge extends Phaser.GameObjects.Container {
   }
 
   private draw(state: AudioState): void {
+    // Stop previous animations
     this.scene.tweens.killTweensOf(this.graphics);
+
+    this.soundLines.forEach(g => {
+      this.scene.tweens.killTweensOf(g);
+      g.destroy();
+    });
+    this.soundLines.length = 0;
+
     this.graphics.clear();
     this.graphics.setScale(1);
     this.graphics.setAlpha(1);
 
     const color =
-      state === "speaking" ? 0x2ee6a6 : state === "muted" ? 0x9aa5b1 : 0x9aa5b1;
+      state === "speaking"
+        ? 0x30D98A
+        : state === "muted"
+        ? 0xF35A5A
+        : 0xB7BEC8;
 
-    // --- Speaker body: small rounded box (the back of the speaker) ---
-    this.graphics.fillStyle(color, 1);
-    this.graphics.fillRoundedRect(2, -6, 6, 12, 2);
+    const stroke = 2.6;
 
-    // --- Cone: smooth trapezoid, opening to the LEFT ---
+    this.graphics.lineStyle(stroke, color, 1);
+
+    //
+    // ------------------------------------------------------------------
+    // Speaker body (rounded rectangle outline)
+    // ------------------------------------------------------------------
+    //
+
+    const bodyX = 3;
+    const bodyY = -5;
+    const bodyW = 5;
+    const bodyH = 10;
+
+    this.graphics.strokeRoundedRect(
+      bodyX,
+      bodyY,
+      bodyW,
+      bodyH,
+      2
+    );
+
+    //
+    // ------------------------------------------------------------------
+    // Speaker cone
+    // ------------------------------------------------------------------
+    //
+
     this.graphics.beginPath();
-    this.graphics.moveTo(8, -6);   // top-right, meets the body
-    this.graphics.lineTo(8, 6);    // bottom-right, meets the body
-    this.graphics.lineTo(-2, 11);  // bottom-left, flares outward
-    this.graphics.lineTo(-2, -11); // top-left, flares outward
-    this.graphics.closePath();
-    this.graphics.fillPath();
 
-    // soft highlight edge so it doesn't look flat
-    this.graphics.lineStyle(1, 0xffffff, 0.12);
+    this.graphics.moveTo(bodyX, -6);
+    this.graphics.lineTo(-6, 0);
+    this.graphics.lineTo(bodyX, 6);
+
     this.graphics.strokePath();
 
+    // Rounded cone tip
+    this.graphics.fillStyle(color);
+    this.graphics.fillCircle(-6, 0, stroke * 0.55);
+
+    //
+    // ------------------------------------------------------------------
+    // Mute
+    // ------------------------------------------------------------------
+    //
+
     if (state === "muted") {
-      this.graphics.lineStyle(2.5, 0xff5a5a, 1);
+
+      this.graphics.lineStyle(stroke + 0.5, color, 1);
+
       this.graphics.beginPath();
-      this.graphics.moveTo(-10, -9);
-      this.graphics.lineTo(9, 9);
+      this.graphics.moveTo(-9, -9);
+      this.graphics.lineTo(10, 9);
       this.graphics.strokePath();
+
+      this.graphics.fillCircle(-9, -9, 1.6);
+      this.graphics.fillCircle(10, 9, 1.6);
+
       return;
     }
 
+    //
+    // ------------------------------------------------------------------
+    // Speaking
+    // ------------------------------------------------------------------
+    //
+
     if (state === "speaking") {
-      // Curved sound waves, arcing away to the left — the real "speaker icon" tell
-      const waveColor = 0x2ee6a6;
-      [
-        { radius: 6, x: -6 },
-        { radius: 11, x: -6 },
-      ].forEach(({ radius, x }, i) => {
-        const wave = this.scene.add.graphics({ x: this.graphics.x, y: this.graphics.y });
+
+      const waves = [
+        { r: 6.0, lw: 2.4, alpha: 1.00, delay: 0 },
+        { r: 10.0, lw: 2.0, alpha: 0.65, delay: 120 },
+        { r: 13.5, lw: 1.4, alpha: 0.30, delay: 240 }
+      ];
+
+      waves.forEach(cfg => {
+
+        const wave = this.scene.add.graphics({
+          x: this.graphics.x,
+          y: this.graphics.y
+        });
+
         this.soundLines.push(wave);
 
-        const redraw = (alpha: number) => {
-          wave.clear();
-          wave.lineStyle(2, waveColor, alpha);
-          // arc centered on the cone's tip, opening toward the left (~150°–210°)
-          wave.beginPath();
-          wave.arc(x, 0, radius, Phaser.Math.DegToRad(150), Phaser.Math.DegToRad(210), false);
-          wave.strokePath();
+        const anim = {
+          radius: cfg.r - 1,
+          alpha: 0.15
         };
 
-        redraw(0.9 - i * 0.3);
+        const redraw = () => {
+
+          wave.clear();
+
+          wave.lineStyle(
+            cfg.lw,
+            color,
+            anim.alpha
+          );
+
+          //
+          // Arc opening toward LEFT
+          //
+
+          wave.beginPath();
+
+          wave.arc(
+            -7,
+            0,
+            anim.radius,
+            Phaser.Math.DegToRad(135),
+            Phaser.Math.DegToRad(225),
+            false
+          );
+
+          wave.strokePath();
+
+          //
+          // Fake round caps
+          //
+
+          const a1 = Phaser.Math.DegToRad(135);
+          const a2 = Phaser.Math.DegToRad(225);
+
+          const x1 = -7 + Math.cos(a1) * anim.radius;
+          const y1 = Math.sin(a1) * anim.radius;
+
+          const x2 = -7 + Math.cos(a2) * anim.radius;
+          const y2 = Math.sin(a2) * anim.radius;
+
+          wave.fillStyle(color, anim.alpha);
+
+          wave.fillCircle(x1, y1, cfg.lw * 0.5);
+          wave.fillCircle(x2, y2, cfg.lw * 0.5);
+        };
+
+        redraw();
+
         this.scene.tweens.add({
-          targets: { a: 0.9 - i * 0.3 },
-          a: 0,
-          duration: 800,
-          delay: i * 150,
+
+          targets: anim,
+
+          radius: cfg.r + 1,
+
+          alpha: cfg.alpha,
+
+          duration: 650,
+
+          yoyo: true,
+
           repeat: -1,
-          ease: "Sine.easeOut",
-          onUpdate: (tw) => redraw(tw.getValue()),
+
+          delay: cfg.delay,
+
+          ease: "Sine.easeInOut",
+
+          onUpdate: redraw
+
         });
+
       });
 
-      // gentle breathing pulse on the speaker itself
+      //
+      // Gentle breathing
+      //
+
       this.scene.tweens.add({
+
         targets: this.graphics,
-        scaleX: { from: 1, to: 1.06 },
-        scaleY: { from: 1, to: 1.06 },
-        duration: 550,
+
+        scaleX: 1.05,
+
+        scaleY: 1.05,
+
+        duration: 700,
+
         yoyo: true,
+
         repeat: -1,
-        ease: "Sine.easeInOut",
+
+        ease: "Sine.easeInOut"
+
       });
     }
   }
