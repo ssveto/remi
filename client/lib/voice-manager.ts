@@ -67,7 +67,10 @@ export class VoiceManager {
       if (this.localStream) disableTracks(this.localStream);
       return;
     }
-    if (this.localStream) enableTracks(this.localStream);
+    if (this.localStream) {
+      enableTracks(this.localStream);
+      this.probeOutboundAudio(1000);
+    }
   }
 
   stopTalking(): void {
@@ -123,6 +126,23 @@ export class VoiceManager {
     }
   }
 
+  private probeOutboundAudio(afterMs: number): void {
+    const sample = async () => {
+      for (const [peerId, pc] of this.peerConnections) {
+        const stats = await pc.getStats();
+        let packets = 0, bytes = 0;
+        stats.forEach((r) => {
+          if (r.type === "outbound-rtp" && (r as any).kind === "audio") {
+            packets = (r as any).packetsSent ?? 0;
+            bytes = (r as any).bytesSent ?? 0;
+          }
+        });
+        console.warn(`[voice] stats(${peerId.slice(0,8)}) packetsSent=${packets} bytesSent=${bytes}`);
+      }
+    };
+    setTimeout(sample, afterMs);
+  }
+
   private createPeerConnection(peerId: string): RTCPeerConnection {
     const pc = new RTCPeerConnection({ iceServers: this.iceServers });
     this.peerConnections.set(peerId, pc);
@@ -137,6 +157,7 @@ export class VoiceManager {
     };
 
     pc.ontrack = (e) => {
+      console.warn(`[voice] ontrack peer=${peerId} streams=${e.streams.length} track=${e.track?.kind}/${e.track?.readyState}`);
       if (this.destroyed) return;
       this.remoteAudios.get(peerId)?.remove();
       const audio = document.createElement("audio");
@@ -190,6 +211,8 @@ export class VoiceManager {
     }
 
     const offer = await pc.createOffer();
+    console.warn(`[voice] offer transceivers=`,
+      pc.getTransceivers().map((t) => ({ direction: t.direction, currentDirection: t.currentDirection, hasSenderTrack: !!t.sender?.track })));
     await pc.setLocalDescription(offer);
     this.networkManager.emitToServer(SocketEvent.VOICE_OFFER, {
       to: peerId,
@@ -257,9 +280,15 @@ export class VoiceManager {
 }
 
 function enableTracks(stream: MediaStream): void {
-  stream.getAudioTracks().forEach((t) => (t.enabled = true));
+  stream.getAudioTracks().forEach((t) => {
+    t.enabled = true;
+    console.warn(`[voice] track+ id=${t.id.slice(0,8)} enabled=${t.enabled} muted=${t.muted} readyState=${t.readyState}`);
+  });
 }
 
 function disableTracks(stream: MediaStream): void {
-  stream.getAudioTracks().forEach((t) => (t.enabled = false));
+  stream.getAudioTracks().forEach((t) => {
+    t.enabled = false;
+    console.warn(`[voice] track- id=${t.id.slice(0,8)} enabled=${t.enabled} muted=${t.muted} readyState=${t.readyState}`);
+  });
 }
