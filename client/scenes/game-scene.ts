@@ -370,7 +370,7 @@ export class GameScene extends Phaser.Scene {
           safeZone.right - safeZone.width * 0.1,
           safeZone.bottom - safeZone.height * 0.3,
           networkManager,
-          messages.length === 7 && messages.every((m) => m.trim().length > 0) ? messages : undefined,
+          messages.length === 6 && messages.every((m) => m.trim().length > 0) ? messages : undefined,
           () => this.voiceManager?.startTalking(),
           () => this.voiceManager?.stopTalking(),
           () => { this.voiceManager?.prepare(); },
