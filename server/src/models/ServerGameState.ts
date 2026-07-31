@@ -759,6 +759,58 @@ export class ServerGameState {
   }
 
   /**
+     * Authoritative turn-timeout enforcement: auto-draw if needed, cancel any
+     * pending joker bonus / drew-from-discard constraint, force-discard a
+     * random hand card, and advance the turn.
+     */
+    forceDiscardForTimeout(playerId: string): {
+      success: boolean;
+      roundOver?: boolean;
+      winner?: string;
+      usedFinishingCard?: boolean;
+      openedAndFinished?: boolean;
+    } {
+      if (this.getCurrentPlayerId() !== playerId) {
+        return { success: false };
+      }
+      if (this.phase === GamePhase.DRAW) {
+        this.drawCard(playerId);
+      }
+      this.jokerDiscardPending = false;
+      this.drewFromDiscard = false;
+      this.discardCardDrawnId = null;
+
+      const hand = this.getPlayerHand(playerId);
+      if (hand.length === 0) {
+        this.nextTurn();
+        this.incrementVersion();
+        return { success: true };
+      }
+      const [card] = hand.splice(Math.floor(Math.random() * hand.length), 1);
+      this.discardPile.push(card);
+
+      if (hand.length === 0 && this.playersOpened.has(playerId)) {
+        this.logMutation("DISCARD_CARD", playerId, { cardId: card.id, roundOver: true });
+        this.incrementVersion();
+        return {
+          success: true,
+          roundOver: true,
+          winner: playerId,
+          usedFinishingCard: this.finishingCardDrawn,
+          openedAndFinished:
+            this.openedThisTurn && !this.addedToOpponentMeldThisTurn,
+        };
+      }
+
+      this.openedThisTurn = false;
+      this.addedToOpponentMeldThisTurn = false;
+      this.nextTurn();
+      this.logMutation("DISCARD_CARD", playerId, { cardId: card.id, roundOver: false });
+      this.incrementVersion();
+      return { success: true };
+    }
+
+  /**
    * Skip meld phase (go directly to discard)
    */
   skipMeld(playerId: string): { success: boolean; error?: GameError } {

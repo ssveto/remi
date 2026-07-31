@@ -1860,6 +1860,57 @@ export class GameServer {
     }
   }
 
+  private armTurnTimer(roomId: string): void {
+      const gameState = this.gameStates.get(roomId);
+      const room = this.roomManager.getRoom(roomId);
+      if (!gameState || !room) return;
+      if (room.getHumanConnectedPlayerCount() === 0) return;
+      const currentPlayerId =
+        gameState.playerOrderIds[gameState.currentPlayerIndexValue];
+      const player = room.getPlayer(currentPlayerId);
+      if (!player || player.isBot) return;
+      if (room.shouldAIControlPlayer(currentPlayerId)) return;
+
+      this.clearTimer(`turn_timeout_${roomId}`);
+      this.scheduleTimer(
+        `turn_timeout_${roomId}`,
+        () => this.handleTurnTimeout(roomId),
+        GAME_CONFIG.TURN_TIMEOUT,
+      );
+    }
+
+    private handleTurnTimeout(roomId: string): void {
+      const gameState = this.gameStates.get(roomId);
+      const room = this.roomManager.getRoom(roomId);
+      if (!gameState || !room) return;
+      if (gameState.isRoundOver().roundOver) return;
+
+      const currentPlayerId =
+        gameState.playerOrderIds[gameState.currentPlayerIndexValue];
+      if (room.shouldAIControlPlayer(currentPlayerId)) {
+        this.checkAndRunAITurn(roomId);
+        return;
+      }
+
+      logger.warn(
+        { roomId, playerId: currentPlayerId },
+        "Turn timeout — forcing discard and advancing turn",
+      );
+      const result = gameState.forceDiscardForTimeout(currentPlayerId);
+      if (result.roundOver && result.winner) {
+        this.broadcastGameState(roomId);
+        this.handleRoundEnd(
+          roomId,
+          result.winner,
+          result.usedFinishingCard ?? false,
+          result.openedAndFinished ?? false,
+        );
+        return;
+      }
+      this.broadcastGameState(roomId);
+      this.checkAndRunAITurn(roomId);
+    }
+
   private handleChatMessage(socket: Socket, data: ChatMessageRequest): void {
     const playerId = this.socketToPlayer.get(socket.id);
     if (!playerId) return;
@@ -1989,6 +2040,8 @@ export class GameServer {
         version: publicState.version ?? 0,
       } satisfies MyHandUpdatePayload);
     }
+
+    this.armTurnTimer(roomId);
   }
 
   private broadcastRoomUpdate(roomId: string): void {

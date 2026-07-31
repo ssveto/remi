@@ -11,8 +11,7 @@ process.on("uncaughtException", (err) => {
   process.exit(1);
 });
 process.on("unhandledRejection", (reason) => {
-  logger.error({ reason }, "unhandledRejection — exiting");
-  process.exit(1);
+  logger.error({ reason }, "unhandledRejection — ignored; keeping server alive");
 });
 
 const SHUTDOWN_TIMEOUT_MS = 5000;

@@ -16,7 +16,9 @@ export class MenuScene extends Phaser.Scene {
   private networkManager: NetworkManager | null = null;
   private layoutManager!: LayoutManager;
   private titleText!: Phaser.GameObjects.Text;
+  private titleGlowText!: Phaser.GameObjects.Text;
   private subtitleText!: Phaser.GameObjects.Text;
+  private subtitleUnderline!: Phaser.GameObjects.Rectangle;
   private singlePlayerBtn!: Phaser.GameObjects.Container;
   private multiplayerBtn!: Phaser.GameObjects.Container;
   private settingsBtn!: Phaser.GameObjects.Container;
@@ -40,6 +42,28 @@ export class MenuScene extends Phaser.Scene {
     this.layoutManager = new LayoutManager(this.scale.width, this.scale.height);
     this.createUI(); // creates empty placeholders
     this.refreshUI(this.layoutManager.getMetrics());
+
+    const animateEntry = (
+      target: Phaser.GameObjects.Text | Phaser.GameObjects.Rectangle,
+      delay: number,
+      finalAlpha: number,
+    ) => {
+      target.setAlpha(0);
+      const startY = target.y;
+      target.y += 20;
+      this.tweens.add({
+        targets: target,
+        alpha: finalAlpha,
+        y: startY,
+        duration: 500,
+        delay,
+        ease: "Back.easeOut",
+      });
+    };
+    animateEntry(this.titleGlowText, 0, 0.3);
+    animateEntry(this.titleText, 0, 1);
+    animateEntry(this.subtitleText, 120, 1);
+    animateEntry(this.subtitleUnderline, 240, 1);
 
     this.scene.launch("UIScene");
     const closeBtn = document.getElementById("rules-close-btn");
@@ -71,31 +95,41 @@ export class MenuScene extends Phaser.Scene {
     this.layoutManager = new LayoutManager(this.scale.width, this.scale.height);
     const m = this.layoutManager.getMetrics();
     // Title
+    this.titleGlowText = this.add
+      .text(m.safeZone.centerX, m.safeZone.top, "REMI", {
+        fontSize: `52px`,
+        fontFamily: FONT_FAMILIES.heading,
+        color: "#4caf50",
+        fontStyle: "bold",
+        letterSpacing: 8,
+      })
+      .setOrigin(0.5)
+      .setAlpha(0.3)
+      .setScale(1.15);
+
     this.titleText = this.add
-      .text(
-        m.safeZone.centerX,
-        m.safeZone.top,
-        "REMI",
-        {
-          fontSize: `52px`,
-          fontFamily: FONT_FAMILIES.heading,
-          color: "#ffffff",
-          fontStyle: "bold",
-        },
-      )
-      .setOrigin(0.5);
+      .text(m.safeZone.centerX, m.safeZone.top, "REMI", {
+        fontSize: `52px`,
+        fontFamily: FONT_FAMILIES.heading,
+        color: "#ffffff",
+        fontStyle: "bold",
+        letterSpacing: 8,
+      })
+      .setOrigin(0.5)
+      .setShadow(0, 4, "rgba(0,0,0,0.5)", 4, false, true);
 
     this.subtitleText = this.add
-      .text(
-        m.safeZone.centerX,
-        m.safeZone.top + m.safeZone.height * 0.2,
-        "Igra sa kartama",
-        {
-          fontSize: `22px`,
-          fontFamily: FONT_FAMILIES.heading,
-          color: "#cccccc",
-        },
-      )
+      .text(m.safeZone.centerX, m.safeZone.top + m.safeZone.height * 0.2, "Igra sa kartama", {
+        fontSize: `22px`,
+        fontFamily: FONT_FAMILIES.heading,
+        color: "#FFC107",
+        letterSpacing: 2,
+      })
+      .setOrigin(0.5)
+      .setShadow(0, 2, "rgba(0,0,0,0.5)", 3, false, true);
+
+    this.subtitleUnderline = this.add
+      .rectangle(0, 0, 120, 3, 0x0f0f0f, 0.7)
       .setOrigin(0.5);
     // Call once to ensure the texture exists
     generateHumanAvatarTexture(this);
@@ -224,18 +258,24 @@ export class MenuScene extends Phaser.Scene {
   private refreshUI(metrics: LayoutMetrics): void {
     const { safeZone, fontSize, button, gap, uiScale } = metrics;
 
-    const cornerX = metrics.safeZone.left;
-    const cornerY = metrics.safeZone.top;
+    const titleY = safeZone.top + 220;
+    const subtitleY = safeZone.top + 265;
 
-    // --- Title (position relative to safeZone) ---
-    this.titleText
-      .setPosition(safeZone.centerX, safeZone.top + 220)
+    this.titleGlowText
+      .setPosition(safeZone.centerX, titleY)
       .setFontSize(fontSize.large);
 
-    // --- Subtitle ---
+    this.titleText
+      .setPosition(safeZone.centerX, titleY)
+      .setFontSize(fontSize.large);
+
     this.subtitleText
-      .setPosition(safeZone.centerX, safeZone.top + 265)
+      .setPosition(safeZone.centerX, subtitleY)
       .setFontSize(fontSize.normal);
+
+    this.subtitleUnderline
+      .setPosition(safeZone.centerX, subtitleY + Math.round(fontSize.normal / 2) + 10)
+      .setSize(Math.round(this.subtitleText.width * 0.85), 3);
 
     const avatarRadius = 50 * uiScale;
     this.avatarRadiusScaled = avatarRadius;

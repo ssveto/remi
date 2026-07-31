@@ -184,6 +184,7 @@ export function createGameApp() {
 
       // 2. Per-IP connection cap check
       const ip = getSocketIp(socket);
+      socket.data.ip = ip;
       const count = ipConnectionCounts.get(ip) ?? 0;
       if (count >= MAX_CONNECTIONS_PER_IP) {
         return next(new Error("Too many connections from this IP"));

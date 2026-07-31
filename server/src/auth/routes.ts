@@ -7,11 +7,21 @@ import { requireAuth } from "../middleware/auth";
 import * as refreshTokenService from "../db/refresh-token.service";
 import { sign } from "./jwt";
 import { findById, getAvatarUrl as getPlayerAvatarUrl } from "../db/player.repository";
+import logger from "../utils/logger";
 
 const router = Router();
 
 const authInitiateLimiter = rateLimit({ windowMs: 60000, max: 5, message: { error: "Too many auth attempts" } });
 const authDefaultLimiter = rateLimit({ windowMs: 60000, max: 20, message: { error: "Too many requests" } });
+
+const asyncHandler =
+  (fn: (req: Request, res: Response) => Promise<unknown>) =>
+  (req: Request, res: Response) => {
+    Promise.resolve(fn(req, res)).catch((err) => {
+      logger.error({ err, path: req.path }, "Async route handler rejected");
+      res.status(500).json({ error: "Internal Server Error" });
+    });
+  };
 
 function guardStrategy(req: Request, res: Response, strategyName: string, next: () => void) {
   if (ENV.OAUTH_GOOGLE_CLIENT_ID && strategyName === "google") return next();
@@ -58,7 +68,7 @@ router.get(
     next();
   },
   passport.authenticate("google", { session: false, failureRedirect: ENV.OAUTH_FRONTEND_REDIRECT_URL }),
-    async (req: Request, res: Response) => {
+    asyncHandler(async (req: Request, res: Response) => {
       const user = req.user as any;
       const accessToken = user.token;
       // Create refresh token
@@ -71,7 +81,7 @@ router.get(
         maxAge: ENV.REFRESH_TOKEN_EXPIRY_DAYS * 24 * 60 * 60 * 1000,
       });
       res.redirect(`${ENV.OAUTH_FRONTEND_REDIRECT_URL}#accessToken=${encodeURIComponent(accessToken)}`);
-  }
+      })
 );
 
 // Get current user from access token (Bearer)
@@ -90,7 +100,7 @@ router.get("/auth/me", authDefaultLimiter, requireAuth, async (req: Request, res
 });
 
 // Refresh — rotate refresh token, return new access token
-router.post("/auth/refresh", authDefaultLimiter, async (req: Request, res: Response) => {
+router.post("/auth/refresh", authDefaultLimiter, asyncHandler(async (req: Request, res: Response) => {
   const rawToken = req.cookies?.refreshToken;
     if (!rawToken) return res.status(401).json({ error: "No refresh token" });
     const rotated = await refreshTokenService.rotateRefreshToken(rawToken);
@@ -112,22 +122,22 @@ router.post("/auth/refresh", authDefaultLimiter, async (req: Request, res: Respo
     maxAge: ENV.REFRESH_TOKEN_EXPIRY_DAYS * 24 * 60 * 60 * 1000,
   });
   res.json({ accessToken });
-});
+}));
 
 // Logout — revoke refresh token
-router.post("/auth/logout", authDefaultLimiter, async (req: Request, res: Response) => {
+router.post("/auth/logout", authDefaultLimiter, asyncHandler(async (req: Request, res: Response) => {
   const rawToken = req.cookies?.refreshToken;
   if (rawToken) await refreshTokenService.revokeRefreshToken(rawToken);
   res.clearCookie("refreshToken", { httpOnly: true, sameSite: "strict", secure: ENV.NODE_ENV === "production", path: "/api/auth" });
   res.json({ ok: true });
-});
+}));
 
 // Logout all devices — requires access token
-router.post("/auth/logout-all", authDefaultLimiter, requireAuth, async (req: Request, res: Response) => {
+router.post("/auth/logout-all", authDefaultLimiter, requireAuth, asyncHandler(async (req: Request, res: Response) => {
   await refreshTokenService.revokeAllPlayerTokens(req.user!.playerId);
   res.clearCookie("refreshToken", { httpOnly: true, sameSite: "strict", secure: ENV.NODE_ENV === "production", path: "/api/auth" });
   res.json({ ok: true });
-});
+}));
 
 
 export default router;

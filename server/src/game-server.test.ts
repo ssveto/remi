@@ -113,6 +113,20 @@ describe("GameServer", () => {
         discardPileTop: null,
         finishingCard: null,
       }),
+      getPublicState: jest.fn().mockReturnValue({
+        version: 1,
+        currentPlayerId: "socket-1",
+        phase: "MELD",
+        players: [],
+        drawPileSize: 50,
+        discardPileTop: null,
+        finishingCard: null,
+      }),
+      getPrivateState: jest.fn().mockReturnValue({
+        myHand: [],
+        drewFinishingCard: false,
+      }),
+      isPredictionRevealed: jest.fn().mockReturnValue(false),
       setPlayerConnected: jest.fn(),
       handleRoundEnd: jest.fn().mockReturnValue({
         roundScores: new Map([
@@ -450,6 +464,7 @@ describe("GameServer", () => {
         startGame: jest.fn(),
         toJSON: jest.fn().mockReturnValue({ id: "ABC123" }),
         getHumanConnectedPlayerCount: jest.fn().mockReturnValue(2),
+        getPlayer: jest.fn().mockReturnValue({ id: "socket-1", isBot: false }),
         shouldAIControlPlayer: jest.fn().mockReturnValue(false),
       };
 
@@ -481,6 +496,7 @@ describe("GameServer", () => {
         ["socket-1", "socket-2"],
         expect.any(Map),
         10,
+        expect.any(Map),
       );
       expect(mockIO.to).toHaveBeenCalledWith("ABC123");
       expect(mockIO.emit.mock.calls).toContainEqual([SocketEvent.GAME_STARTED]);
@@ -571,10 +587,19 @@ describe("GameServer", () => {
         }),
         players: [{ id: "player-1", name: "TestPlayer" }],
         toJSON: jest.fn().mockReturnValue({ id: "ABC123" }),
+        getHumanConnectedPlayerCount: jest.fn().mockReturnValue(1),
+        shouldAIControlPlayer: jest.fn().mockReturnValue(false),
       };
       const mockGameStateInstance = {
+        playerOrderIds: ["player-1"],
+        currentPlayerIndexValue: 0,
         setPlayerConnected: jest.fn(),
         getState: jest.fn().mockReturnValue({ phase: "DRAW" }),
+        getPublicState: jest.fn().mockReturnValue({ version: 1 }),
+        getPrivateState: jest.fn().mockReturnValue({
+          myHand: [],
+          drewFinishingCard: false,
+        }),
       };
 
       mockRoomManager.getRoom.mockReturnValue(mockRoom);
@@ -582,6 +607,12 @@ describe("GameServer", () => {
       mockRoomManager.getRoomIdForPlayer.mockReturnValue("ABC123");
       (mockIO.sockets.sockets.get as jest.Mock).mockReturnValue(mockSocket);
       gameServer.gameStates.set("ABC123", mockGameStateInstance);
+      // Guest rejoin is validated against a stored session token
+      gameServer.sessions.set("player-1", {
+        sessionToken: "token-123",
+        roomId: "ABC123",
+        issuedAt: Date.now(),
+      });
 
       setupConnection(mockSocket);
 
@@ -593,6 +624,7 @@ describe("GameServer", () => {
         roomId: "ABC123",
         playerId: "player-1",
         playerName: "TestPlayer",
+        sessionToken: "token-123",
       });
 
       expect(mockSocket.join).toHaveBeenCalledWith("ABC123");
@@ -605,8 +637,9 @@ describe("GameServer", () => {
         SocketEvent.PLAYER_RECONNECTED,
         expect.objectContaining({ playerId: "player-1" }),
       );
+      // The private per-player hand update is sent over the socket
       expect(mockSocket.emit).toHaveBeenCalledWith(
-        SocketEvent.GAME_STATE_UPDATE,
+        SocketEvent.MY_HAND_UPDATE,
         expect.any(Object),
       );
     });
@@ -629,7 +662,7 @@ describe("GameServer", () => {
 
       expect(mockSocket.emit).toHaveBeenCalledWith(
         SocketEvent.ERROR,
-        expect.objectContaining({ code: ErrorCode.UNAUTHORIZED }),
+        expect.objectContaining({ code: ErrorCode.ROOM_NOT_FOUND }),
       );
     });
   });
@@ -734,7 +767,7 @@ describe("GameServer", () => {
       await drawHandler({ roomId: "ABC123" });
 
       expect(mockGameState.drawCard).toHaveBeenCalledWith("socket-1");
-      expect(mockGameState.getState).toHaveBeenCalled();
+      expect(mockGameState.getPublicState).toHaveBeenCalled();
     });
 
     it("should emit error on invalid draw", async () => {
@@ -811,7 +844,7 @@ describe("GameServer", () => {
         "socket-1",
         "card-1",
       );
-      expect(mockGameState.getState).toHaveBeenCalled();
+      expect(mockGameState.getPublicState).toHaveBeenCalled();
     });
 
     it("should handle round end on winning discard", async () => {
@@ -1318,6 +1351,9 @@ describe("GameServer", () => {
         { id: "socket-2", socketId: "socket-2" },
       ],
       updateActivity: jest.fn(),
+      getHumanConnectedPlayerCount: jest.fn().mockReturnValue(2),
+      getPlayer: jest.fn().mockReturnValue({ id: playerId, isBot: false }),
+      shouldAIControlPlayer: jest.fn().mockReturnValue(false),
     };
 
     mockRoomManager.getRoom.mockReturnValue(mockRoom);

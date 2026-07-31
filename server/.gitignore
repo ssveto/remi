@@ -2,3 +2,4 @@ node_modules
 dist
 **/__stress_tests__/
 uploads
+logs

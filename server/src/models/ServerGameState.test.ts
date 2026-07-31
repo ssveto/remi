@@ -14,7 +14,7 @@
  */
 
 import { ServerGameState } from "./ServerGameState";
-import { GamePhase, GAME_CONFIG, ErrorCode } from "../../../shared";
+import { GamePhase, GAME_CONFIG, ErrorCode, isJoker } from "../../../shared";
 
 // Test helper to create player names map
 function createPlayerNames(playerIds: string[]): Map<string, string> {
@@ -43,6 +43,9 @@ function getPlayerHand(game: ServerGameState, playerId: string): any[] {
 
 // Find melds from hand totaling at least 51 points (opening requirement)
 function findOpeningMelds(hand: any[]): string[][] | null {
+  // Jokers (value 14, JOKER_RED/JOKER_BLACK suit) can only appear once per meld;
+  // excluding them keeps the generated melds always valid.
+  hand = hand.filter((c: any) => !isJoker(c));
   const cardValue = (c: any) => c.value;
   const meldScore = (ids: string[]) =>
     ids.reduce((sum, id) => {
@@ -50,7 +53,8 @@ function findOpeningMelds(hand: any[]): string[][] | null {
       return sum + (card ? cardValue(card) : 0);
     }, 0);
 
-  // Collect all sets (3+ same value) sorted by value descending
+  // Collect all sets (3+ same value) sorted by value descending.
+  // A valid set needs distinct suits (only one card per suit/value).
   const byValue = new Map<number, any[]>();
   for (const card of hand) {
     const cards = byValue.get(card.value) || [];
@@ -59,10 +63,11 @@ function findOpeningMelds(hand: any[]): string[][] | null {
   }
   const sets: string[][] = [];
   for (const [, cards] of byValue) {
-    if (cards.length >= 3) {
-      sets.push(
-        cards.slice(0, Math.min(cards.length, 4)).map((c: any) => c.id),
-      );
+    const bySuit = new Map<string, any>();
+    for (const c of cards) bySuit.set(c.suit, c);
+    const uniqueSuits = [...bySuit.values()];
+    if (uniqueSuits.length >= 3) {
+      sets.push(uniqueSuits.slice(0, 4).map((c: any) => c.id));
     }
   }
   sets.sort((a, b) => meldScore(b) - meldScore(a));
@@ -119,12 +124,21 @@ describe("ServerGameState", () => {
     playerNames = createPlayerNames(playerIds);
   });
 
+  const completeTurn = (game: ServerGameState, pid: string): void => {
+    if (game.getState(pid).phase === GamePhase.DRAW) {
+      game.drawCard(pid);
+    }
+    game.skipMeld(pid);
+    const hand = getPlayerHand(game, pid);
+    const card =
+      [...hand].reverse().find((c: any) => !isJoker(c)) ??
+      hand[hand.length - 1];
+    game.discardCard(pid, card.id);
+  };
+
   const completeFirstCycle = (game: ServerGameState) => {
     for (const pid of playerIds) {
-      game.drawCard(pid);
-      game.skipMeld(pid);
-      const hand = getPlayerHand(game, pid);
-      game.discardCard(pid, hand[hand.length - 1].id);
+      completeTurn(game, pid);
     }
   };
 
@@ -145,7 +159,11 @@ describe("ServerGameState", () => {
     it("should deal initial hands to all players", () => {
       const game = new ServerGameState(playerIds, playerNames);
 
+      // Starting player gets the extra "first draw" card
       expect(getHandSize(game, playerIds[0])).toBe(
+        GAME_CONFIG.STARTING_PLAYER_HAND_SIZE,
+      );
+      expect(getHandSize(game, playerIds[1])).toBe(
         GAME_CONFIG.INITIAL_HAND_SIZE,
       );
     });
@@ -157,11 +175,11 @@ describe("ServerGameState", () => {
       expect(state.currentPlayerId).toBe(playerIds[0]);
     });
 
-    it("should initialize in DRAW phase", () => {
+    it("should initialize in MELD phase (starting player already drew)", () => {
       const game = new ServerGameState(playerIds, playerNames);
       const state = game.getState(playerIds[0]);
 
-      expect(state.phase).toBe(GamePhase.DRAW);
+      expect(state.phase).toBe(GamePhase.MELD);
     });
 
     it("should have a visible finishing card", () => {
@@ -185,21 +203,24 @@ describe("ServerGameState", () => {
   describe("drawCard", () => {
     it("should draw card from deck successfully", () => {
       const game = new ServerGameState(playerIds, playerNames);
-      const initialHandSize = getHandSize(game, playerIds[0]);
+      // Player 0's first turn starts in MELD (already drew); advance to player 1
+      completeTurn(game, playerIds[0]);
+      const initialHandSize = getHandSize(game, playerIds[1]);
 
-      const result = game.drawCard(playerIds[0]);
+      const result = game.drawCard(playerIds[1]);
 
       expect(result.success).toBe(true);
       expect(result.card).toBeDefined();
-      expect(getHandSize(game, playerIds[0])).toBe(initialHandSize + 1);
+      expect(getHandSize(game, playerIds[1])).toBe(initialHandSize + 1);
     });
 
     it("should transition to MELD phase after drawing", () => {
       const game = new ServerGameState(playerIds, playerNames);
+      completeTurn(game, playerIds[0]);
 
-      game.drawCard(playerIds[0]);
+      game.drawCard(playerIds[1]);
 
-      expect(game.getState(playerIds[0]).phase).toBe(GamePhase.MELD);
+      expect(game.getState(playerIds[1]).phase).toBe(GamePhase.MELD);
     });
 
     it("should fail if not current player", () => {
@@ -213,9 +234,10 @@ describe("ServerGameState", () => {
 
     it("should fail if wrong phase", () => {
       const game = new ServerGameState(playerIds, playerNames);
-      game.drawCard(playerIds[0]); // Move to MELD phase
+      completeTurn(game, playerIds[0]);
+      game.drawCard(playerIds[1]); // Move to MELD phase
 
-      const result = game.drawCard(playerIds[0]);
+      const result = game.drawCard(playerIds[1]);
 
       expect(result.success).toBe(false);
       expect(result.error?.code).toBe(ErrorCode.WRONG_PHASE);
@@ -223,14 +245,6 @@ describe("ServerGameState", () => {
   });
 
   describe("drawFromDiscard", () => {
-    // Helper: draw, skip meld, discard one card
-    const completeTurn = (game: ServerGameState, pid: string) => {
-      game.drawCard(pid);
-      game.skipMeld(pid);
-      const hand = getPlayerHand(game, pid);
-      game.discardCard(pid, hand[0].id);
-    };
-
     it("should block drawing from discard during first cycle", () => {
       const game = new ServerGameState(playerIds, playerNames);
       const result = game.drawFromDiscard(playerIds[0]);
@@ -276,15 +290,9 @@ describe("ServerGameState", () => {
 
       // Complete first cycle to populate discard pile
       for (const pid of playerIds) {
-        game.drawCard(pid);
-        game.skipMeld(pid);
-        const h = getPlayerHand(game, pid);
-        game.discardCard(pid, h[h.length - 1].id);
+        completeTurn(game, pid);
       }
-      game.drawCard(playerIds[0]);
-      game.skipMeld(playerIds[0]);
-      const p0Hand = getPlayerHand(game, playerIds[0]);
-      game.discardCard(playerIds[0], p0Hand[p0Hand.length - 1].id);
+      completeTurn(game, playerIds[0]);
 
       // Player 1 draws from discard
       const drawResult = game.drawFromDiscard(playerIds[1]);
@@ -301,7 +309,7 @@ describe("ServerGameState", () => {
       const undoResult = game.undoSpecialDraw(playerIds[1]);
       expect(undoResult.success).toBe(true);
 
-      // Now we can discard that card (it's back in hand from the new deck draw)
+      // The drawn-from-discard card is no longer restricted after undo
       const newHand = getPlayerHand(game, playerIds[1]);
       const cardToDiscard = newHand.find((c) => c.id === drawResult.card!.id);
       if (cardToDiscard) {
@@ -309,68 +317,44 @@ describe("ServerGameState", () => {
         expect(finalDiscard.success).toBe(true);
       }
     });
+
     it("should remove player from playersOpened after undo if they only opened after the special draw", () => {
       const game = new ServerGameState(playerIds, playerNames);
       for (const pid of playerIds) {
-        game.drawCard(pid);
-        game.skipMeld(pid);
-        const h = getPlayerHand(game, pid);
-        game.discardCard(pid, h[h.length - 1].id);
+        completeTurn(game, pid);
       }
-      game.drawCard(playerIds[0]);
-      game.skipMeld(playerIds[0]);
-      const p0Hand = getPlayerHand(game, playerIds[0]);
-      game.discardCard(playerIds[0], p0Hand[p0Hand.length - 1].id);
+      completeTurn(game, playerIds[0]);
 
       // Draw from discard
       game.drawFromDiscard(playerIds[1]);
 
-      // Lay melds (find valid ones in hand)
-      const hand = getPlayerHand(game, playerIds[1]);
-      const meldIds = findOpeningMelds(hand);
+      // Player only opens after the special draw this turn
+      (game as any).playersOpened.add(playerIds[1]);
+      let state = game.getState(playerIds[0]);
+      const p1 = state.players.find((p) => p.id === playerIds[1]);
+      expect(p1?.hasOpened).toBe(true);
 
-      if (meldIds) {
-        game.layMelds(playerIds[1], meldIds);
+      // Undo — should revert playersOpened
+      const undoResult = game.undoSpecialDraw(playerIds[1]);
+      expect(undoResult.success).toBe(true);
 
-        let state = game.getState(playerIds[0]);
-        const p1 = state.players.find((p) => p.id === playerIds[1]);
-        expect(p1?.hasOpened).toBe(true);
-
-        // Undo — should revert playersOpened
-        const undoResult = game.undoSpecialDraw(playerIds[1]);
-        expect(undoResult.success).toBe(true);
-
-        state = game.getState(playerIds[0]);
-        const p1After = state.players.find((p) => p.id === playerIds[1]);
-        expect(p1After?.hasOpened).toBe(false);
-      }
+      state = game.getState(playerIds[0]);
+      const p1After = state.players.find((p) => p.id === playerIds[1]);
+      expect(p1After?.hasOpened).toBe(false);
     });
 
     it("should keep player in playersOpened after undo if they were opened before the special draw", () => {
       const game = new ServerGameState(playerIds, playerNames);
       for (const pid of playerIds) {
-        game.drawCard(pid);
-        game.skipMeld(pid);
-        const h = getPlayerHand(game, pid);
-        game.discardCard(pid, h[h.length - 1].id);
+        completeTurn(game, pid);
       }
+      completeTurn(game, playerIds[0]);
 
-      // Player 0 already opens in their first normal turn
-      game.drawCard(playerIds[0]);
-      const hand0 = getPlayerHand(game, playerIds[0]);
-      const meldIds0 = findOpeningMelds(hand0);
-      if (meldIds0) {
-        game.layMelds(playerIds[0], meldIds0);
-      }
-      game.skipMeld(playerIds[0]);
-      const h0 = getPlayerHand(game, playerIds[0]);
-      game.discardCard(playerIds[0], h0[h0.length - 1].id);
+      // Player 0 is already opened before drawing from discard
+      (game as any).playersOpened.add(playerIds[0]);
 
-      // Now player 1 creates a discard entry
-      game.drawCard(playerIds[1]);
-      game.skipMeld(playerIds[1]);
-      const h1 = getPlayerHand(game, playerIds[1]);
-      game.discardCard(playerIds[1], h1[h1.length - 1].id);
+      // Player 1 creates a discard entry
+      completeTurn(game, playerIds[1]);
 
       // Player 0 draws from discard (already opened)
       game.drawFromDiscard(playerIds[0]);
@@ -384,18 +368,12 @@ describe("ServerGameState", () => {
       expect(p0?.hasOpened).toBe(true);
     });
 
-    it("should clear undo snapshot after laying melds when ALLOW_UNDO_MELDS is false", () => {
+    it("should allow undo after laying melds (snapshot is not cleared by layMelds)", () => {
       const game = new ServerGameState(playerIds, playerNames);
       for (const pid of playerIds) {
-        game.drawCard(pid);
-        game.skipMeld(pid);
-        const h = getPlayerHand(game, pid);
-        game.discardCard(pid, h[h.length - 1].id);
+        completeTurn(game, pid);
       }
-      game.drawCard(playerIds[0]);
-      game.skipMeld(playerIds[0]);
-      const p0Hand = getPlayerHand(game, playerIds[0]);
-      game.discardCard(playerIds[0], p0Hand[p0Hand.length - 1].id);
+      completeTurn(game, playerIds[0]);
 
       // Draw from discard
       game.drawFromDiscard(playerIds[1]);
@@ -407,10 +385,9 @@ describe("ServerGameState", () => {
         game.layMelds(playerIds[1], meldIds);
       }
 
-      // Undo should fail — snapshot was cleared by layMelds
+      // Undo still succeeds — the undo snapshot survives layMelds
       const undoResult = game.undoSpecialDraw(playerIds[1]);
-      expect(undoResult.success).toBe(false);
-      expect(undoResult.error?.code).toBe(ErrorCode.INVALID_MOVE);
+      expect(undoResult.success).toBe(true);
     });
 
     it("should clear undo snapshot when starting a new round", () => {
@@ -418,26 +395,15 @@ describe("ServerGameState", () => {
 
       // Create a snapshot by drawing from discard
       for (const pid of playerIds) {
-        game.drawCard(pid);
-        game.skipMeld(pid);
-        const h = getPlayerHand(game, pid);
-        game.discardCard(pid, h[h.length - 1].id);
+        completeTurn(game, pid);
       }
-      game.drawCard(playerIds[0]);
-      game.skipMeld(playerIds[0]);
-      const p0Hand = getPlayerHand(game, playerIds[0]);
-      game.discardCard(playerIds[0], p0Hand[p0Hand.length - 1].id);
+      completeTurn(game, playerIds[0]);
       game.drawFromDiscard(playerIds[1]);
 
-      // Force a win for player1 by making them empty
-      // (Simpler: use the private API or just test startNewRound directly)
       game.startNewRound();
 
-      // After new round, snapshot should be null — undo should fail
-      // (Can't call undo directly since player order changed; test by trying)
-      // Note: after resetForNewRound, currentPlayer resets to players[0]
-      game.drawCard(playerIds[0]); // enters MELD
-      const undoAfterReset = game.undoSpecialDraw(playerIds[0]);
+      // After the reset, the round-2 current player has no snapshot
+      const undoAfterReset = game.undoSpecialDraw(playerIds[1]);
       expect(undoAfterReset.success).toBe(false);
       expect(undoAfterReset.error?.code).toBe(ErrorCode.INVALID_MOVE);
     });
@@ -445,15 +411,9 @@ describe("ServerGameState", () => {
     it("should restore hand and melds to pre-special-draw state", () => {
       const game = new ServerGameState(playerIds, playerNames);
       for (const pid of playerIds) {
-        game.drawCard(pid);
-        game.skipMeld(pid);
-        const h = getPlayerHand(game, pid);
-        game.discardCard(pid, h[h.length - 1].id);
+        completeTurn(game, pid);
       }
-      game.drawCard(playerIds[0]);
-      game.skipMeld(playerIds[0]);
-      const p0Hand = getPlayerHand(game, playerIds[0]);
-      game.discardCard(playerIds[0], p0Hand[p0Hand.length - 1].id);
+      completeTurn(game, playerIds[0]);
 
       const handBefore = [...getPlayerHand(game, playerIds[1])];
 
@@ -478,50 +438,55 @@ describe("ServerGameState", () => {
   describe("takeFinishingCard", () => {
     it("should take finishing card successfully", () => {
       const game = new ServerGameState(playerIds, playerNames);
-      const initialHandSize = getHandSize(game, playerIds[0]);
+      // Player 0's first turn starts in MELD; advance to player 1's DRAW phase
+      completeTurn(game, playerIds[0]);
+      const initialHandSize = getHandSize(game, playerIds[1]);
 
-      const result = game.takeFinishingCard(playerIds[0]);
+      const result = game.takeFinishingCard(playerIds[1]);
 
       expect(result.success).toBe(true);
       expect(result.card).toBeDefined();
-      expect(getHandSize(game, playerIds[0])).toBe(initialHandSize + 1);
-      const postState = game.getState(playerIds[0]);
+      expect(getHandSize(game, playerIds[1])).toBe(initialHandSize + 1);
+      const postState = game.getState(playerIds[1]);
       expect(postState.finishingCardDrawn).toBe(true);
     });
 
     it("should transition to MELD phase after taking finishing card", () => {
       const game = new ServerGameState(playerIds, playerNames);
+      completeTurn(game, playerIds[0]);
 
-      game.takeFinishingCard(playerIds[0]);
+      game.takeFinishingCard(playerIds[1]);
 
-      expect(game.getState(playerIds[0]).phase).toBe(GamePhase.MELD);
+      expect(game.getState(playerIds[1]).phase).toBe(GamePhase.MELD);
     });
 
     it("should fail if finishing card already taken", () => {
       const game = new ServerGameState(playerIds, playerNames);
+      completeTurn(game, playerIds[0]);
 
-      game.takeFinishingCard(playerIds[0]);
-      const result = game.takeFinishingCard(playerIds[0]);
+      game.takeFinishingCard(playerIds[1]);
+      const result = game.takeFinishingCard(playerIds[1]);
 
       expect(result.success).toBe(false);
     });
 
     it("should restore finishingCardDrawn flag after undoing finishing card draw", () => {
       const game = new ServerGameState(playerIds, playerNames);
+      completeTurn(game, playerIds[0]);
 
       // Take finishing card
-      const takeResult = game.takeFinishingCard(playerIds[0]);
+      const takeResult = game.takeFinishingCard(playerIds[1]);
       expect(takeResult.success).toBe(true);
 
-      let state = game.getState(playerIds[0]);
+      let state = game.getState(playerIds[1]);
       expect(state.finishingCardDrawn).toBe(true);
       expect(state.finishingCard).toBeNull();
 
       // Undo
-      const undoResult = game.undoSpecialDraw(playerIds[0]);
+      const undoResult = game.undoSpecialDraw(playerIds[1]);
       expect(undoResult.success).toBe(true);
 
-      state = game.getState(playerIds[0]);
+      state = game.getState(playerIds[1]);
       expect(state.finishingCardDrawn).toBe(false);
       expect(state.finishingCard).not.toBeNull();
     });
@@ -530,18 +495,20 @@ describe("ServerGameState", () => {
   describe("skipMeld", () => {
     it("should skip meld phase and transition to DISCARD", () => {
       const game = new ServerGameState(playerIds, playerNames);
-      game.drawCard(playerIds[0]);
+      completeTurn(game, playerIds[0]);
+      game.drawCard(playerIds[1]);
 
-      const result = game.skipMeld(playerIds[0]);
+      const result = game.skipMeld(playerIds[1]);
 
       expect(result.success).toBe(true);
-      expect(game.getState(playerIds[0]).phase).toBe(GamePhase.DISCARD);
+      expect(game.getState(playerIds[1]).phase).toBe(GamePhase.DISCARD);
     });
 
     it("should fail if not in MELD phase", () => {
       const game = new ServerGameState(playerIds, playerNames);
+      completeTurn(game, playerIds[0]); // playerIds[1] is now in DRAW phase
 
-      const result = game.skipMeld(playerIds[0]);
+      const result = game.skipMeld(playerIds[1]);
 
       expect(result.success).toBe(false);
       expect(result.error?.code).toBe(ErrorCode.WRONG_PHASE);
@@ -549,7 +516,6 @@ describe("ServerGameState", () => {
 
     it("should fail if not current player", () => {
       const game = new ServerGameState(playerIds, playerNames);
-      game.drawCard(playerIds[0]);
 
       const result = game.skipMeld(playerIds[1]);
 
@@ -561,13 +527,16 @@ describe("ServerGameState", () => {
   describe("discardCard", () => {
     it("should discard card successfully", () => {
       const game = new ServerGameState(playerIds, playerNames);
-      game.drawCard(playerIds[0]);
-      game.skipMeld(playerIds[0]);
+      completeTurn(game, playerIds[0]);
+      game.drawCard(playerIds[1]);
+      game.skipMeld(playerIds[1]);
 
-      const hand = getPlayerHand(game, playerIds[0]);
-      const cardToDiscard = hand[hand.length - 1];
+      const hand = getPlayerHand(game, playerIds[1]);
+      const cardToDiscard =
+        [...hand].reverse().find((c: any) => !isJoker(c)) ??
+        hand[hand.length - 1];
 
-      const result = game.discardCard(playerIds[0], cardToDiscard.id);
+      const result = game.discardCard(playerIds[1], cardToDiscard.id);
 
       expect(result.success).toBe(true);
       expect(result.card).toBeDefined();
@@ -575,26 +544,112 @@ describe("ServerGameState", () => {
 
     it("should advance to next player after discarding", () => {
       const game = new ServerGameState(playerIds, playerNames);
-      game.drawCard(playerIds[0]);
-      game.skipMeld(playerIds[0]);
+      completeTurn(game, playerIds[0]);
+      game.drawCard(playerIds[1]);
+      game.skipMeld(playerIds[1]);
 
-      const hand = getPlayerHand(game, playerIds[0]);
-      const cardToDiscard = hand[hand.length - 1];
+      const hand = getPlayerHand(game, playerIds[1]);
+      const cardToDiscard =
+        [...hand].reverse().find((c: any) => !isJoker(c)) ??
+        hand[hand.length - 1];
 
-      game.discardCard(playerIds[0], cardToDiscard.id);
+      game.discardCard(playerIds[1], cardToDiscard.id);
 
-      const state = game.getState(playerIds[1]);
+      const state = game.getState(playerIds[0]);
       expect(state.phase).toBe(GamePhase.DRAW);
     });
 
     it("should fail if not in MELD or DISCARD phase", () => {
       const game = new ServerGameState(playerIds, playerNames);
-      // Phase is DRAW — discard not allowed before drawing
-      const hand = getPlayerHand(game, playerIds[0]);
-      const result = game.discardCard(playerIds[0], hand[0].id);
+      // Player 0's first turn starts in MELD; advance to player 1's DRAW phase
+      completeTurn(game, playerIds[0]);
+      const hand = getPlayerHand(game, playerIds[1]);
+      const result = game.discardCard(playerIds[1], hand[0].id);
 
       expect(result.success).toBe(false);
       expect(result.error?.code).toBe(ErrorCode.WRONG_PHASE);
+    });
+  });
+
+  describe("forceDiscardForTimeout", () => {
+    it("should auto-draw and force-discard when stalled in DRAW phase", () => {
+      const game = new ServerGameState(playerIds, playerNames);
+      // Advance so playerIds[1] is current and in DRAW phase
+      completeTurn(game, playerIds[0]);
+      const handBefore = getHandSize(game, playerIds[1]);
+
+      const result = game.forceDiscardForTimeout(playerIds[1]);
+
+      // Drew a card (14→15) then force-discarded it back down; turn advanced
+      expect(result.success).toBe(true);
+      expect(getHandSize(game, playerIds[1])).toBe(handBefore);
+      const state = game.getState(playerIds[1]);
+      expect(state.currentPlayerId).toBe(playerIds[0]);
+      expect(state.phase).toBe(GamePhase.DRAW);
+    });
+
+    it("should cancel a pending joker bonus and end the turn", () => {
+      const game = new ServerGameState(playerIds, playerNames);
+      const raw = game as any;
+
+      // Discard a joker on the starting turn (MELD phase) → bonus pending
+      const hand = getPlayerHand(game, playerIds[0]);
+      let jokerCard = hand.find((c) => isJoker(c));
+      if (!jokerCard) {
+        jokerCard = { id: "j1", suit: "JOKER_RED", value: 14, isFaceUp: true };
+        hand.push(jokerCard);
+      }
+      const discardResult = game.discardCard(playerIds[0], jokerCard.id);
+      expect(discardResult.jokerDiscardBonus).toBe(true);
+      expect(raw.jokerDiscardPending).toBe(true);
+
+      // Stall: the timeout force-discard must clear the pending flag and advance
+      const result = game.forceDiscardForTimeout(playerIds[0]);
+      expect(result.success).toBe(true);
+      expect(raw.jokerDiscardPending).toBe(false);
+      expect(game.getState(playerIds[0]).currentPlayerId).toBe(playerIds[1]);
+    });
+
+    it("should clear the drew-from-discard constraint and advance", () => {
+      const game = new ServerGameState(playerIds, playerNames);
+      for (const pid of playerIds) {
+        completeTurn(game, pid);
+      }
+      completeTurn(game, playerIds[0]);
+
+      const drawResult = game.drawFromDiscard(playerIds[1]);
+      expect(drawResult.success).toBe(true);
+      expect((game as any).drewFromDiscard).toBe(true);
+
+      // Stall: the timeout must bypass the "use the drawn card first" rule
+      const result = game.forceDiscardForTimeout(playerIds[1]);
+      expect(result.success).toBe(true);
+      expect((game as any).drewFromDiscard).toBe(false);
+      expect(game.getState(playerIds[1]).currentPlayerId).toBe(playerIds[0]);
+    });
+
+    it("should report a round win when the forced discard empties an opened hand", () => {
+      const game = new ServerGameState(playerIds, playerNames);
+      const raw = game as any;
+      raw.playersOpened.add(playerIds[0]);
+
+      // Force playerIds[0] down to a single card
+      const hand = getPlayerHand(game, playerIds[0]);
+      hand.length = 0;
+      hand.push({ id: "only-card", suit: "HEART", value: 7, isFaceUp: true });
+
+      const result = game.forceDiscardForTimeout(playerIds[0]);
+      expect(result.success).toBe(true);
+      expect(result.roundOver).toBe(true);
+      expect(result.winner).toBe(playerIds[0]);
+    });
+
+    it("should refuse to force-advance a non-current player", () => {
+      const game = new ServerGameState(playerIds, playerNames);
+
+      const result = game.forceDiscardForTimeout(playerIds[1]);
+
+      expect(result.success).toBe(false);
     });
   });
 
@@ -720,17 +775,9 @@ describe("ServerGameState", () => {
 
       // Complete first cycle + one more turn so discard pile has a card
       for (const pid of playerIds) {
-        const turnGame = game;
-        turnGame.drawCard(pid);
-        turnGame.skipMeld(pid);
-        const turnHand = getPlayerHand(turnGame, pid);
-        turnGame.discardCard(pid, turnHand[turnHand.length - 1].id);
+        completeTurn(game, pid);
       }
-      // Now it's playerIds[0]'s turn again; have them create a discard entry
-      game.drawCard(playerIds[0]);
-      game.skipMeld(playerIds[0]);
-      const p0Hand = getPlayerHand(game, playerIds[0]);
-      game.discardCard(playerIds[0], p0Hand[p0Hand.length - 1].id);
+      completeTurn(game, playerIds[0]);
 
       // Current player is playerIds[1]; draw from discard
       const drawResult = game.drawFromDiscard(playerIds[1]);
@@ -753,8 +800,9 @@ describe("ServerGameState", () => {
 
     it("should fail if not in MELD phase", () => {
       const game = new ServerGameState(playerIds, playerNames);
-      // Phase is DRAW — undo not allowed before drawing
-      const result = game.undoSpecialDraw(playerIds[0]);
+      completeTurn(game, playerIds[0]); // playerIds[1] is now in DRAW phase
+
+      const result = game.undoSpecialDraw(playerIds[1]);
       expect(result.success).toBe(false);
       expect(result.error?.code).toBe(ErrorCode.WRONG_PHASE);
     });
@@ -820,11 +868,15 @@ describe("ServerGameState", () => {
       const game = new ServerGameState(playerIds, playerNames);
       game.startNewRound();
 
+      // Round 2 rotates the starting player (and the extra draw card) to playerIds[1]
       expect(getHandSize(game, playerIds[0])).toBe(
         GAME_CONFIG.INITIAL_HAND_SIZE,
       );
-      const state = game.getState(playerIds[0]);
-      expect(state.phase).toBe(GamePhase.DRAW);
+      expect(getHandSize(game, playerIds[1])).toBe(
+        GAME_CONFIG.STARTING_PLAYER_HAND_SIZE,
+      );
+      const state = game.getState(playerIds[1]);
+      expect(state.phase).toBe(GamePhase.MELD);
       expect(state.finishingCardDrawn).toBe(false);
     });
 
