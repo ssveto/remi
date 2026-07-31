@@ -159,6 +159,7 @@ export class GameScene extends Phaser.Scene {
     this.currentMetrics = this.layoutManager.getMetrics();
 
     this.initializeManagers();
+    this.input.dragDistanceThreshold = 10;
     this.createUI();
 
     if (this.isMultiplayer) {
