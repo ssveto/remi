@@ -134,7 +134,8 @@ export interface PlayerIconManagerConfig {
 type AudioState = "idle" | "speaking" | "muted"
 
 class PlayerAudioBadge extends Phaser.GameObjects.Container {
-  private ring: Phaser.GameObjects.Graphics;
+  private pulseTimer: Phaser.Time.TimerEvent | null = null;
+  private pulseRings: Phaser.GameObjects.Arc[] = [];
   private mic: Phaser.GameObjects.Image;
   private muteX: Phaser.GameObjects.Graphics;
   private playerId: string;
@@ -156,8 +157,7 @@ class PlayerAudioBadge extends Phaser.GameObjects.Container {
 
     this.mic = scene.add.image(0, 0, ASSET_KEYS.MIC).setDisplaySize(10, 10);
     this.muteX = scene.add.graphics();
-    this.ring = scene.add.graphics();
-    this.add([this.ring, this.mic, this.muteX]);
+    this.add([this.mic, this.muteX]);
 
     this.draw("idle");
     this.speakingChangeCb = () => {
@@ -191,14 +191,14 @@ class PlayerAudioBadge extends Phaser.GameObjects.Container {
 
   private draw(state: AudioState): void {
     this.scene.tweens.killTweensOf(this.mic);
+    this.stopPulse();
     this.muteX.clear();
-    this.ring.clear();
+
     this.mic.setDisplaySize(45, 40);
     this.mic.setAlpha(1);
 
     if (state === "speaking") {
-      this.ring.lineStyle(2, 0x30D98A, 1);
-      this.ring.strokeCircle(0, 0, this.mic.displayWidth / 2 + 3);
+      this.startPulse();
     }
 
 
@@ -233,15 +233,58 @@ class PlayerAudioBadge extends Phaser.GameObjects.Container {
     }
   }
 
+  private startPulse(): void {
+    this.stopPulse();
+    this.spawnPulse();
+    this.pulseTimer = this.scene.time.addEvent({
+      delay: 200,
+      repeat: -1,
+      callback: () => this.spawnPulse(),
+    });
+  }
+
+  private spawnPulse(): void {
+    const startRadius = this.mic.displayWidth / 2 + 3;
+    const ring = this.scene.add
+      .circle(0, 0, startRadius, 0x000000, 0)
+      .setStrokeStyle(2, 0x30D98A, 1)
+      .setAlpha(0.85);
+    this.addAt(ring, 0);
+    this.pulseRings.push(ring);
+
+    this.scene.tweens.add({
+      targets: ring,
+      radius: startRadius + 18,
+      alpha: 0,
+      duration: 600,
+      ease: "Sine.easeOut",
+      onComplete: () => {
+        this.pulseRings = this.pulseRings.filter((r) => r !== ring);
+        ring.destroy();
+      },
+    });
+  }
+
+  private stopPulse(): void {
+    if (this.pulseTimer) {
+      this.pulseTimer.remove();
+      this.pulseTimer = null;
+    }
+    this.scene.tweens.killTweensOf(this.pulseRings);
+    this.pulseRings.forEach((ring) => ring.destroy());
+    this.pulseRings = [];
+  }
+
   destroy(fromScene?: boolean): void {
     if (this.speakingChangeCb) {
       this.voiceManager.removeOnSpeakingChangeListener(this.speakingChangeCb);
       this.speakingChangeCb = null;
     }
     this.scene.tweens.killTweensOf(this.mic);
+    this.stopPulse();
     this.muteX.destroy();
     this.mic.destroy();
-    this.ring.destroy();
+
     super.destroy(fromScene);
   }
 }
