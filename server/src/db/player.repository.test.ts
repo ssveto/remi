@@ -39,14 +39,14 @@ describe("player.repository", () => {
           externalPlayerId: "sock-alice",
           displayName: "Alice",
           finalScore: 100,
-          accountId: "meta-1",
+          accountId: "google:meta-1",
         },
       ],
     });
 
-    const result = await findByAccountId("meta-1");
+    const result = await findByAccountId("google:meta-1");
     expect(result).not.toBeNull();
-    expect(result!.metaAccountId).toBe("meta-1");
+    expect(result!.metaAccountId).toBe("google:meta-1");
     expect(result!.displayName).toBe("Alice");
     expect(typeof result!.id).toBe("string");
   });
@@ -84,7 +84,7 @@ describe("player.repository", () => {
             externalPlayerId: "sock-alice-1",
             displayName: "Alice",
             finalScore: 100,
-            accountId: "meta-alice",
+            accountId: "google:meta-alice",
           },
           {
             externalPlayerId: "sock-bob-1",
@@ -95,7 +95,7 @@ describe("player.repository", () => {
       });
 
       // Retrieve Alice's generated ID so we can query her stats
-      const alice = await findByAccountId("meta-alice");
+      const alice = await findByAccountId("google:meta-alice");
       expect(alice).not.toBeNull();
       const aliceId = alice!.id;
 
@@ -109,7 +109,7 @@ describe("player.repository", () => {
             externalPlayerId: "sock-alice-2",
             displayName: "Alice",
             finalScore: 100,
-            accountId: "meta-alice",
+            accountId: "google:meta-alice",
           },
           {
             externalPlayerId: "sock-bob-2",

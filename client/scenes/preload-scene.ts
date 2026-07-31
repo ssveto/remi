@@ -27,7 +27,8 @@ export class PreloadScene extends Phaser.Scene {
     texture.setFilter(Phaser.Textures.FilterMode.NEAREST);
 
     // capture the access token handed back by the OAuth callback redirect
-    const params = new URLSearchParams(window.location.search);
+    const hash = window.location.hash.slice(1);
+    const params = new URLSearchParams(hash);
     const tok = params.get("accessToken");
     if (tok) {
       localStorage.setItem("accessToken", tok);

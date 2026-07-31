@@ -56,6 +56,8 @@ export interface OpponentActionEntry {
   melds?: CardData[][];
 }
 
+export const OPPONENT_ACTION_HISTORY_LIMIT = 50;
+
 export type AIWorkerResult = AIDrawDecision | AIMeldAndDiscardResult | FullTurnResult | (AIWorkerResultBase & { error: true; message?: string });
 
 export class WorkerGameState implements IRemiGame {
@@ -224,6 +226,6 @@ export function extractFullTurnTaskData(
     numPlayers, playerIndex, difficulty, randomness,
     drawPileSize: state.drawPileSize ?? 0,
     deckTopCard: deckTopCard ? cardToCardData(deckTopCard) : undefined,
-    opponentActionHistory,
+    opponentActionHistory: opponentActionHistory?.slice(-OPPONENT_ACTION_HISTORY_LIMIT),
   };
 }

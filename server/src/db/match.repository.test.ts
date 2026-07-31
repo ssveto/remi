@@ -39,7 +39,7 @@ describe("match.repository", () => {
         externalPlayerId: "sock-a",
         displayName: "Alice",
         finalScore: 150,
-        accountId: "meta-1",
+        accountId: "google:meta-1",
       },
       { externalPlayerId: "sock-b", displayName: "Bob", finalScore: 200 },
     ];
@@ -54,7 +54,7 @@ describe("match.repository", () => {
     const [aliceRow] = await db
       .select()
       .from(players)
-      .where(eq(players.metaAccountId, "meta-1"))
+      .where(eq(players.metaAccountId, "google:meta-1"))
       .limit(1);
     expect(aliceRow).toBeDefined();
     expect(aliceRow.displayName).toBe("Alice");
@@ -135,7 +135,7 @@ describe("match.repository", () => {
           externalPlayerId: "sock-a",
           displayName: "Alice",
           finalScore: 100,
-          accountId: "meta-1",
+          accountId: "google:meta-1",
         },
         { externalPlayerId: "sock-b", displayName: "Bob", finalScore: 200 },
       ],
@@ -149,7 +149,7 @@ describe("match.repository", () => {
           externalPlayerId: "sock-c",
           displayName: "Alice II",
           finalScore: 100,
-          accountId: "meta-1",
+          accountId: "google:meta-1",
         },
         {
           externalPlayerId: "sock-d",
@@ -175,7 +175,7 @@ describe("match.repository", () => {
           externalPlayerId: "sock-alice",
           displayName: "Alice",
           finalScore: 200,
-          accountId: "meta-1",
+          accountId: "google:meta-1",
         },
       ],
     });
@@ -187,7 +187,7 @@ describe("match.repository", () => {
     const [alicePlayer] = await db
       .select()
       .from(players)
-      .where(eq(players.metaAccountId, "meta-1"))
+      .where(eq(players.metaAccountId, "google:meta-1"))
       .limit(1);
     expect(alicePlayer).toBeDefined();
 
@@ -215,7 +215,7 @@ describe("match.repository", () => {
           externalPlayerId: "sock-bob",
           displayName: "Bob Sr",
           finalScore: 100,
-          accountId: "meta-bob",
+          accountId: "google:meta-bob",
         },
         {
           externalPlayerId: "sock-alice",
@@ -233,7 +233,7 @@ describe("match.repository", () => {
           externalPlayerId: "sock-bob2",
           displayName: "Bob Jr",
           finalScore: 50,
-          accountId: "meta-bob",
+          accountId: "google:meta-bob",
         },
         {
           externalPlayerId: "sock-alice2",
@@ -246,7 +246,7 @@ describe("match.repository", () => {
     const [bobPlayer] = await db
       .select()
       .from(players)
-      .where(eq(players.metaAccountId, "meta-bob"))
+      .where(eq(players.metaAccountId, "google:meta-bob"))
       .limit(1);
     expect(bobPlayer.displayName).toBe("Bob Sr");
 
@@ -271,7 +271,7 @@ describe("match.repository", () => {
             externalPlayerId: `sock-a-${i}`,
             displayName: "Alice",
             finalScore: 100 + i,
-            accountId: "meta-1",
+            accountId: "google:meta-1",
           },
           {
             externalPlayerId: `sock-b-${i}`,
@@ -285,7 +285,7 @@ describe("match.repository", () => {
     const [alicePlayer] = await db
       .select()
       .from(players)
-      .where(eq(players.metaAccountId, "meta-1"))
+      .where(eq(players.metaAccountId, "google:meta-1"))
       .limit(1);
 
     const inserted = await db.select().from(matches).orderBy(matches.playedAt);
@@ -322,7 +322,7 @@ describe("match.repository", () => {
         externalPlayerId: "sock-alice",
         displayName: "Alice",
         finalScore: 150,
-        accountId: "meta-1",
+        accountId: "google:meta-1",
       },
       { externalPlayerId: "sock-bob", displayName: "Bob", finalScore: 150 },
     ];
@@ -351,13 +351,13 @@ describe("match.repository", () => {
             externalPlayerId: "sock-a-1",
             displayName: "Alice",
             finalScore: 100,
-            accountId: "meta-alice",
+            accountId: "google:meta-alice",
           },
           {
             externalPlayerId: "sock-b-1",
             displayName: "Bob",
             finalScore: 200,
-            accountId: "meta-bob",
+            accountId: "google:meta-bob",
           },
         ],
       });
@@ -372,13 +372,13 @@ describe("match.repository", () => {
             externalPlayerId: "sock-a-2",
             displayName: "Alice",
             finalScore: 100,
-            accountId: "meta-alice",
+            accountId: "google:meta-alice",
           },
           {
             externalPlayerId: "sock-b-2",
             displayName: "Bob",
             finalScore: 200,
-            accountId: "meta-bob",
+            accountId: "google:meta-bob",
           },
         ],
       });
@@ -393,13 +393,13 @@ describe("match.repository", () => {
             externalPlayerId: "sock-a-3",
             displayName: "Alice",
             finalScore: 200,
-            accountId: "meta-alice",
+            accountId: "google:meta-alice",
           },
           {
             externalPlayerId: "sock-b-3",
             displayName: "Bob",
             finalScore: 100,
-            accountId: "meta-bob",
+            accountId: "google:meta-bob",
           },
         ],
       });
@@ -419,14 +419,14 @@ describe("match.repository", () => {
     });
   it("Elo — qualified 2-human match: ratings move symmetrically, eloDelta set", async () => {
       const participants: PersistMatchParticipantInput[] = [
-        { externalPlayerId: "sock-a", displayName: "Alice", finalScore: 100, accountId: "meta-1" },
-        { externalPlayerId: "sock-b", displayName: "Bob", finalScore: 200, accountId: "meta-2" },
+        { externalPlayerId: "sock-a", displayName: "Alice", finalScore: 100, accountId: "google:meta-1" },
+        { externalPlayerId: "sock-b", displayName: "Bob", finalScore: 200, accountId: "google:meta-2" },
       ];
       await recordMatch({ rounds: 8, gameLengthSeconds: 600, totalTurns: 120, participants });
 
       // Both should have non-default ratings now.
-      const [alice] = await db.select().from(players).where(eq(players.metaAccountId, "meta-1")).limit(1);
-      const [bob] = await db.select().from(players).where(eq(players.metaAccountId, "meta-2")).limit(1);
+      const [alice] = await db.select().from(players).where(eq(players.metaAccountId, "google:meta-1")).limit(1);
+      const [bob] = await db.select().from(players).where(eq(players.metaAccountId, "google:meta-2")).limit(1);
       expect(alice.elo).not.toBe(1000);
       expect(bob.elo).not.toBe(1000);
 
@@ -446,13 +446,13 @@ describe("match.repository", () => {
     });
   it("Elo — solo-vs-bots: ratings unchanged, eloDelta null", async () => {
       const participants: PersistMatchParticipantInput[] = [
-        { externalPlayerId: "sock-a", displayName: "Alice", finalScore: 100, accountId: "meta-1" },
+        { externalPlayerId: "sock-a", displayName: "Alice", finalScore: 100, accountId: "google:meta-1" },
         { externalPlayerId: "bot-1", displayName: "Bot1", finalScore: 200, isBot: true },
         { externalPlayerId: "bot-2", displayName: "Bot2", finalScore: 300, isBot: true },
       ];
       await recordMatch({ rounds: 8, gameLengthSeconds: 600, totalTurns: 120, participants });
 
-      const [alice] = await db.select().from(players).where(eq(players.metaAccountId, "meta-1")).limit(1);
+      const [alice] = await db.select().from(players).where(eq(players.metaAccountId, "google:meta-1")).limit(1);
       expect(alice.elo).toBe(1000); // unchanged
 
       const rows = await db.select().from(matchParticipants);
@@ -462,23 +462,23 @@ describe("match.repository", () => {
     });
   it("Elo — returning player gets rating updated (not reset)", async () => {
       const p1: PersistMatchParticipantInput[] = [
-        { externalPlayerId: "sock-a", displayName: "Alice", finalScore: 100, accountId: "meta-1" },
-        { externalPlayerId: "sock-b", displayName: "Bob", finalScore: 200, accountId: "meta-2" },
+        { externalPlayerId: "sock-a", displayName: "Alice", finalScore: 100, accountId: "google:meta-1" },
+        { externalPlayerId: "sock-b", displayName: "Bob", finalScore: 200, accountId: "google:meta-2" },
       ];
       await recordMatch({ rounds: 8, gameLengthSeconds: 600, totalTurns: 120, participants: p1 });
 
-      const [aliceAfter1] = await db.select().from(players).where(eq(players.metaAccountId, "meta-1")).limit(1);
+      const [aliceAfter1] = await db.select().from(players).where(eq(players.metaAccountId, "google:meta-1")).limit(1);
       const ratingAfter1 = aliceAfter1.elo;
       expect(ratingAfter1).not.toBe(1000);
 
       // Play a second match — Alice loses this time.
       const p2: PersistMatchParticipantInput[] = [
-        { externalPlayerId: "sock-a", displayName: "Alice", finalScore: 300, accountId: "meta-1" },
-        { externalPlayerId: "sock-b", displayName: "Bob", finalScore: 100, accountId: "meta-2" },
+        { externalPlayerId: "sock-a", displayName: "Alice", finalScore: 300, accountId: "google:meta-1" },
+        { externalPlayerId: "sock-b", displayName: "Bob", finalScore: 100, accountId: "google:meta-2" },
       ];
       await recordMatch({ rounds: 8, gameLengthSeconds: 600, totalTurns: 120, participants: p2 });
 
-      const [aliceAfter2] = await db.select().from(players).where(eq(players.metaAccountId, "meta-1")).limit(1);
+      const [aliceAfter2] = await db.select().from(players).where(eq(players.metaAccountId, "google:meta-1")).limit(1);
       // Rating changed again — proves the conflict path + Elo update both work.
       expect(aliceAfter2.elo).not.toBe(ratingAfter1);
     });
@@ -486,8 +486,8 @@ describe("match.repository", () => {
   it("getLeaderboardByElo — returns players ordered by elo DESC, tiebreaker displayName ASC", async () => {
     // seed two players with different elo values, then assert order
     const participants: PersistMatchParticipantInput[] = [
-      { externalPlayerId: "sock-a", displayName: "Alice", finalScore: 100, accountId: "meta-1" },
-      { externalPlayerId: "sock-b", displayName: "Bob", finalScore: 200, accountId: "meta-2" },
+      { externalPlayerId: "sock-a", displayName: "Alice", finalScore: 100, accountId: "google:meta-1" },
+      { externalPlayerId: "sock-b", displayName: "Bob", finalScore: 200, accountId: "google:meta-2" },
     ];
     await recordMatch({ rounds: 8, gameLengthSeconds: null, totalTurns: 10, participants });
 

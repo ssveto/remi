@@ -2,6 +2,13 @@ import { db } from "../db";
 import { accounts, players } from "../db/schema";
 import { eq, and } from "drizzle-orm";
 
+export function buildMetaAccountId(
+  provider: string,
+  providerAccountId: string,
+): string {
+  return `${provider}:${providerAccountId}`;
+}
+
 interface UpsertResult {
   playerId: string;
   accountId: string;   // "${provider}:${providerAccountId}"
@@ -17,7 +24,7 @@ export async function upsertByProvider(
   if (existing) {
     return {
       playerId: existing.playerId,
-      accountId: `${provider}:${providerAccountId}`,
+      accountId: buildMetaAccountId(provider, providerAccountId),
       displayName: existing.displayName,             // ← persisted (post-rename) name
     };
   }
@@ -26,7 +33,7 @@ export async function upsertByProvider(
     const [player] = await tx
       .insert(players)
       .values({
-        metaAccountId: `${provider}:${providerAccountId}`,   // backward compat
+        metaAccountId: buildMetaAccountId(provider, providerAccountId),   // backward compat
         displayName,
       })
       .returning({ id: players.id });
@@ -39,7 +46,7 @@ export async function upsertByProvider(
 
     return {
       playerId: player.id,
-      accountId: `${provider}:${providerAccountId}`,
+      accountId: buildMetaAccountId(provider, providerAccountId),
       displayName,
     };
   });

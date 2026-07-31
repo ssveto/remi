@@ -38,9 +38,13 @@ export async function getAvatarUrl(playerId: string): Promise<string | null> {
 }
 
 export async function updateAvatarUrl(playerId: string, url: string) {
+  // Defense in depth: only accept locally-served re-encoded avatars.
+  if (url && !url.startsWith("/uploads/avatars/avatar_")) {
+    throw new Error("Invalid avatar URL prefix");
+  }
   await db
     .update(players)
-    .set({ avatarUrl: url })
+    .set({ avatarUrl: url || null })
     .where(eq(players.id, playerId));
 }
 

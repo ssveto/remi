@@ -105,7 +105,14 @@ export class AIWorkerPool {
       workerPath = jsPath;
     }
 
-    const worker = new Worker(workerPath, { execArgv });
+    const worker = new Worker(workerPath, {
+      execArgv,
+      resourceLimits: {
+        maxOldGenerationSizeMb: 256,
+        maxYoungGenerationSizeMb: 64,
+        stackSizeMb: 8,
+      },
+    });
 
     worker.on("message", (msg: AIWorkerResult) => {
       const active = this.activeTasks.get(worker);

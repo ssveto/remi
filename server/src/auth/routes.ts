@@ -70,9 +70,9 @@ router.get(
         path: "/api/auth",
         maxAge: ENV.REFRESH_TOKEN_EXPIRY_DAYS * 24 * 60 * 60 * 1000,
       });
-      res.redirect(`${ENV.OAUTH_FRONTEND_REDIRECT_URL}?accessToken=${encodeURIComponent(accessToken)}`);
-    }
-  );
+      res.redirect(`${ENV.OAUTH_FRONTEND_REDIRECT_URL}#accessToken=${encodeURIComponent(accessToken)}`);
+  }
+);
 
 // Get current user from access token (Bearer)
 router.get("/auth/me", authDefaultLimiter, requireAuth, async (req: Request, res: Response) => {

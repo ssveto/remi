@@ -59,8 +59,12 @@ function detectImageType(buf: Buffer): AvatarImageType | null {
 
 export function createGameApp() {
   const app = express();
-  if (ENV.TRUST_PROXY) {
-    app.set("trust proxy", 1);
+  // Number = exact count of trusted reverse proxies in front of us.
+  // Express then takes the Nth-from-right of X-Forwarded-For, which a client
+  // cannot inject past. 0 (default) = not behind a proxy; req.ip falls back
+  // to socket.remoteAddress and XFF is ignored.
+  if (ENV.TRUST_PROXY_HOPS > 0) {
+    app.set("trust proxy", ENV.TRUST_PROXY_HOPS);
   }
   const httpServer = createServer(app);
 
@@ -75,14 +79,15 @@ export function createGameApp() {
       contentSecurityPolicy: {
         directives: {
           "default-src": ["'self'"],
-          "media-src": ["'self'", "blob:"],
-          "img-src": ["'self'", "data:", "blob:", "https:"],
-          "connect-src": ["'self'", "wss:", "https:"],
+          // Avatars are locally re-encoded WebP; no need for any https: host.
+          "img-src": ["'self'", "data:", "blob:"],
+          "connect-src": ["'self'", "wss:"],
           "script-src": ["'self'"],
           "style-src": ["'self'", "'unsafe-inline'"],
           "frame-ancestors": ["'none'"],
           "base-uri": ["'self'"],
           "form-action": ["'self'"],
+          "object-src": ["'none'"],
         },
       },
     }),
@@ -151,25 +156,70 @@ export function createGameApp() {
     pingInterval: 15000,
   });
 
-  io.use((socket, next) => {
-    try {
-        const token = socket.handshake.auth?.token as string | undefined;
-        if (token) {
+  // Socket connection tracking & rate-limiting helpers
+    const MAX_CONNECTIONS = ENV.MAX_SOCKET_CONNECTIONS;
+    const MAX_CONNECTIONS_PER_IP = ENV.MAX_SOCKET_CONNECTIONS_PER_IP;
+    const ipConnectionCounts = new Map<string, number>();
+
+    /**
+     * Helper to safely extract client IP respecting trusted reverse proxy hops
+     */
+    function getSocketIp(socket: any): string {
+      if (ENV.TRUST_PROXY_HOPS > 0) {
+        const xff = socket.request.headers["x-forwarded-for"];
+        if (typeof xff === "string") {
+          const ips = xff.split(",").map((s: string) => s.trim());
+          const index = ips.length - ENV.TRUST_PROXY_HOPS;
+          if (index >= 0) return ips[index];
+        }
+      }
+      return socket.handshake.address || "unknown";
+    }
+
+    io.use((socket, next) => {
+      // 1. Global capacity check
+      if (io.engine.clientsCount >= MAX_CONNECTIONS) {
+        return next(new Error("Server at capacity"));
+      }
+
+      // 2. Per-IP connection cap check
+      const ip = getSocketIp(socket);
+      const count = ipConnectionCounts.get(ip) ?? 0;
+      if (count >= MAX_CONNECTIONS_PER_IP) {
+        return next(new Error("Too many connections from this IP"));
+      }
+
+      // 3. Authentication & token validation (runs BEFORE incrementing connection counters)
+      const token = socket.handshake.auth?.token as string | undefined;
+      if (token) {
+        try {
           const payload = verify(token);
           socket.data.accountId = payload.accountId;
           socket.data.playerId = payload.playerId;
           socket.data.avatarUrl = payload.avatarUrl;
           socket.data.isGuest = false;
-        } else {
-          socket.data.accountId = undefined;
-          socket.data.isGuest = true;
+        } catch {
+          // Explicitly reject invalid tokens to avoid silent guest downgrades
+          return next(new Error("Invalid or expired token"));
         }
-        next();
-      } catch {
+      } else {
         socket.data.accountId = undefined;
         socket.data.isGuest = true;
-        next();
       }
+
+      // 4. Record successful connection count & register cleanup
+      ipConnectionCounts.set(ip, count + 1);
+
+      socket.on("disconnect", () => {
+        const c = ipConnectionCounts.get(ip) ?? 0;
+        if (c <= 1) {
+          ipConnectionCounts.delete(ip);
+        } else {
+          ipConnectionCounts.set(ip, c - 1);
+        }
+      });
+
+      next();
     });
 
 

@@ -35,7 +35,7 @@ export const ENV = {
   DATABASE_URL:
     process.env.DATABASE_URL ||
     "postgresql://remi:remi@localhost:5432/remi_dev",
-  TRUST_PROXY: process.env.TRUST_PROXY === "true",
+  TRUST_PROXY_HOPS: parseInt(process.env.TRUST_PROXY_HOPS || "0", 10),
   VOICE_CLIP_MAX_SECONDS: parseInt(process.env.VOICE_CLIP_MAX_SECONDS || "5", 10),
 
   // Game settings (can override defaults)
@@ -74,6 +74,15 @@ export const ENV = {
     process.env.RATE_LIMIT_MAX_REQUESTS || "100",
     10,
   ),
+  // Socket.io connection caps (DoS bounding)
+    MAX_SOCKET_CONNECTIONS: parseInt(
+      process.env.MAX_SOCKET_CONNECTIONS || "1000",
+      10,
+    ),
+    MAX_SOCKET_CONNECTIONS_PER_IP: parseInt(
+      process.env.MAX_SOCKET_CONNECTIONS_PER_IP || "50",
+      10,
+    ),
   // AI worker pool
     // Number of worker_threads used for AI decisions.
     // 0 (default) = use os.availableParallelism() (or os.cpus().length as fallback).
@@ -113,9 +122,16 @@ export function validateEnv(): void {
     errors.push("CORS_ORIGIN cannot contain .trycloudflare.com in production");
   }
 
+  if (ENV.NODE_ENV === "production" && !ENV.DATABASE_URL.includes("sslmode=")) {
+      errors.push("DATABASE_URL must include ?sslmode= in production (e.g. sslmode=require)");
+    }
+
   if (ENV.PORT < 1 || ENV.PORT > 65535) {
     errors.push("PORT must be between 1 and 65535");
   }
+  if (!Number.isInteger(ENV.TRUST_PROXY_HOPS) || ENV.TRUST_PROXY_HOPS < 0 || ENV.TRUST_PROXY_HOPS > 10) {
+      errors.push("TRUST_PROXY_HOPS must be an integer between 0 and 10 (0 = not behind a proxy; set to the exact number of reverse proxies in front of the server)");
+    }
 
   if (ENV.MAX_ROOMS < 1) {
     errors.push("MAX_ROOMS must be at least 1");
@@ -134,13 +150,27 @@ export function validateEnv(): void {
       ENV.AI_WORKER_POOL_SIZE < 0
     ) {
       errors.push("AI_WORKER_POOL_SIZE must be a non-negative integer (0 = auto)");
+  }
+  if (
+      !Number.isInteger(ENV.MAX_SOCKET_CONNECTIONS) ||
+      ENV.MAX_SOCKET_CONNECTIONS < 1
+    ) {
+      errors.push("MAX_SOCKET_CONNECTIONS must be a positive integer");
+    }
+    if (
+      !Number.isInteger(ENV.MAX_SOCKET_CONNECTIONS_PER_IP) ||
+      ENV.MAX_SOCKET_CONNECTIONS_PER_IP < 1
+    ) {
+      errors.push("MAX_SOCKET_CONNECTIONS_PER_IP must be a positive integer");
     }
   if (!ENV.DATABASE_URL.startsWith("postgresql://")) {
      errors.push("DATABASE_URL must start with 'postgresql://'");
    }
    if (!ENV.JWT_SECRET) {
-     errors.push("JWT_SECRET is required");
-   }
+      errors.push("JWT_SECRET is required");
+    } else if (ENV.JWT_SECRET.length < 32) {
+      errors.push("JWT_SECRET must be at least 32 characters (use: openssl rand -hex 32)");
+    }
 
    if (ENV.VOICE_CLIP_MAX_SECONDS < 1 || ENV.VOICE_CLIP_MAX_SECONDS > 30) {
        errors.push("VOICE_CLIP_MAX_SECONDS must be between 1 and 30");

@@ -73,30 +73,30 @@ export class GameServer {
     [SocketEvent.GET_ROOMS]:    { points: 20, duration: 60  },
 
     // Gameplay moves (turn-bounded)
-    [SocketEvent.DRAW_CARD]:            { points: 10, duration: 60 },
-    [SocketEvent.DRAW_FROM_DISCARD]:     { points: 10, duration: 60 },
-    [SocketEvent.TAKE_FINISHING_CARD]:   { points: 5,  duration: 60 },
-    [SocketEvent.DISCARD_CARD]:          { points: 10, duration: 60 },
-    [SocketEvent.LAY_MELDS]:             { points: 20, duration: 60 },
-    [SocketEvent.SKIP_MELD]:             { points: 5,  duration: 60 },
-    [SocketEvent.ADD_TO_MELD]:           { points: 20, duration: 60 },
-    [SocketEvent.UNDO_SPECIAL_DRAW]: { points: 5, duration: 60 },
+    [SocketEvent.DRAW_CARD]:            { points: 30, duration: 60 },
+    [SocketEvent.DRAW_FROM_DISCARD]:     { points: 30, duration: 60 },
+    [SocketEvent.TAKE_FINISHING_CARD]:   { points: 15,  duration: 60 },
+    [SocketEvent.DISCARD_CARD]:          { points: 30, duration: 60 },
+    [SocketEvent.LAY_MELDS]:             { points: 40, duration: 60 },
+    [SocketEvent.SKIP_MELD]:             { points: 15,  duration: 60 },
+    [SocketEvent.ADD_TO_MELD]:           { points: 60, duration: 60 },
+    [SocketEvent.UNDO_SPECIAL_DRAW]: { points: 15, duration: 60 },
 
     // Voice clips — ≤5s Opus uploads
-    [SocketEvent.VOICE_CLIP]: { points: 30, duration: 60 },
+    [SocketEvent.VOICE_CLIP]: { points: 60, duration: 60 },
 
     // High-frequency UI event — drag-drop reordering is spammy by nature
-    [SocketEvent.REORDER_HAND]:   { points: 60, duration: 60 },
+    [SocketEvent.REORDER_HAND]:   { points: 120, duration: 60 },
 
     // Round-scoped action — once per round
-    [SocketEvent.PREDICT_WIN]:    { points: 3,  duration: 30 },
+    [SocketEvent.PREDICT_WIN]:    { points: 6,  duration: 30 },
 
     // Social
-    [SocketEvent.CHAT_MESSAGE]:   { points: 30, duration: 60 }, // 5 / 10s
-    [SocketEvent.EMOTE]:           { points: 20, duration: 60 },
+    [SocketEvent.CHAT_MESSAGE]:   { points: 100, duration: 60 }, // 5 / 10s
+    [SocketEvent.EMOTE]:           { points: 60, duration: 60 },
 
     // Recovery / resync
-    [SocketEvent.GET_GAME_STATE]: { points: 10, duration: 60 },
+    [SocketEvent.GET_GAME_STATE]: { points: 30, duration: 60 },
   };
 
   private readonly eventLimiters: Map<string, RateLimiterMemory> = new Map(
@@ -187,20 +187,14 @@ export class GameServer {
 
     // AI_WORKER_POOL_SIZE=0  -> auto (availableParallelism / cpus().length)
     // AI_WORKER_POOL_SIZE=N  -> exactly N workers
-    const poolSize =
-      ENV.AI_WORKER_POOL_SIZE > 0 ? ENV.AI_WORKER_POOL_SIZE : undefined;
-    this.aiWorkerPool = new AIWorkerPool(poolSize);
-    this.aiWorkerPool.initialize().catch((err) => {
-      logger.error({ err }, "Failed to initialize AI worker pool");
-    });
-
     if (!this.skipAiPool) {
-        const poolSize = ENV.AI_WORKER_POOL_SIZE > 0 ? ENV.AI_WORKER_POOL_SIZE : undefined;
-        this.aiWorkerPool = new AIWorkerPool(poolSize);
-        this.aiWorkerPool.initialize().catch((err) => {
-          logger.error({ err }, "Failed to initialize AI worker pool");
-        });
-      }
+      const poolSize =
+        ENV.AI_WORKER_POOL_SIZE > 0 ? ENV.AI_WORKER_POOL_SIZE : undefined;
+      this.aiWorkerPool = new AIWorkerPool(poolSize);
+      this.aiWorkerPool.initialize().catch((err) => {
+        logger.error({ err }, "Failed to initialize AI worker pool");
+      });
+    }
 
     this.setupSocketHandlers();
     logger.info("GameServer initialized");
@@ -269,7 +263,7 @@ export class GameServer {
               `INCOMING ${event}`,
             );
 
-            const limiterKey = socket.data.playerId ?? socket.id;
+            const limiterKey = socket.data.playerId ?? socket.data.ip ?? socket.id;
             const limiter = this.eventLimiters.get(event) ?? this.defaultLimiter;
             try {
               await limiter.consume(limiterKey);
@@ -309,7 +303,7 @@ export class GameServer {
               { event, socketId: socket.id, data },
               `INCOMING ${event}`,
             );
-            const limiterKey = socket.data.playerId ?? socket.id;
+            const limiterKey = socket.data.playerId ?? socket.data.ip ?? socket.id;
             const limiter = this.eventLimiters.get(event) ?? this.defaultLimiter;
             try {
               await limiter.consume(limiterKey);
@@ -346,7 +340,7 @@ export class GameServer {
                    { event, socketId: socket.id, data },
                    `INCOMING ${event}`,
                  );
-                 const limiterKey = socket.data.playerId ?? socket.id;
+                 const limiterKey = socket.data.playerId ?? socket.data.ip ?? socket.id;
                  const limiter = this.eventLimiters.get(event) ?? this.defaultLimiter;
                  try {
                    await limiter.consume(limiterKey);

@@ -7,6 +7,7 @@ import type {
 } from "../../../shared/types/player.types";
 import { QUALIFIED_MATCH_MIN_HUMANS } from "../../../shared/constants/game-config";
 import { computeEloUpdates, ParticipantForElo } from "./elo";
+import { buildMetaAccountId } from "./accounts.repository";
 
 interface RecordMatchInput {
   rounds: number;
@@ -28,17 +29,18 @@ export async function recordMatch(input: RecordMatchInput) {
       );
       const playerIdByAccount = new Map<string, string>();
 
-      for (const p of authed) {
-        const colonIdx = p.accountId.indexOf(":");
-        const provider =
-          colonIdx !== -1 ? p.accountId.slice(0, colonIdx) : "unknown";
-        const providerAccountId =
-          colonIdx !== -1 ? p.accountId.slice(colonIdx + 1) : p.accountId;
+    for (const p of authed) {
+      if (!/^[a-z]+:[A-Za-z0-9_-]+$/.test(p.accountId)) {
+        throw new Error(`Malformed accountId "${p.accountId}" — expected provider:providerAccountId`);
+      }
+      const colonIdx = p.accountId.indexOf(":");
+      const provider = p.accountId.slice(0, colonIdx);
+      const providerAccountId = p.accountId.slice(colonIdx + 1);
 
         const [row] = await tx
           .insert(players)
           .values({
-            metaAccountId: p.accountId,
+            metaAccountId: buildMetaAccountId(provider, providerAccountId),
             displayName: p.displayName,
           })
           .onConflictDoNothing({

@@ -38,10 +38,22 @@ export async function revokeAllPlayerTokens(playerId: string): Promise<void> {
   await refreshTokenRepo.revokeAllByPlayer(playerId);
 }
 
-export async function rotateRefreshToken(rawToken: string): Promise<{ token: string; expiresAt: Date; playerId: string } | null> {
+export async function rotateRefreshToken(
+  rawToken: string
+): Promise<{ token: string; expiresAt: Date; playerId: string } | null> {
   const result = await validateRefreshToken(rawToken);
   if (!result) return null;
-  await refreshTokenRepo.revoke(result.tokenId);
+
+  // Compare-and-set: only one concurrent caller can flip this row from
+  // revoked=false -> revoked=true. If this call flips 0 rows, someone else
+  // already rotated (or revoked) the token — treat as replay/breach and
+  // revoke every device for this player.
+  const wasActive = await refreshTokenRepo.revokeIfActive(result.tokenId);
+  if (!wasActive) {
+    await refreshTokenRepo.revokeAllByPlayer(result.playerId);
+    return null;
+  }
+
   const newToken = await createRefreshToken(result.playerId);
   return { ...newToken, playerId: result.playerId };
 }

@@ -12,6 +12,7 @@ import { AIWorkerPool } from "./ai-worker-pool";
 import {
   type OpponentActionEntry,
   extractFullTurnTaskData,
+  OPPONENT_ACTION_HISTORY_LIMIT,
 } from "./ai-task-data";
 
 // Extend the interface locally or globally to support emergency recovery methods cleanly
@@ -88,6 +89,9 @@ export class ServerAIManager {
       const history = this.actionHistory.get(idx);
       if (history) {
         history.push(entry);
+        if (history.length > OPPONENT_ACTION_HISTORY_LIMIT) {
+          history.splice(0, history.length - OPPONENT_ACTION_HISTORY_LIMIT);
+        }
       }
     }
   }

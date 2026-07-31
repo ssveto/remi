@@ -26,9 +26,21 @@ export async function revoke(id: string): Promise<void> {
   await db.update(refreshTokens).set({ revoked: true }).where(eq(refreshTokens.id, id));
 }
 
-export async function revokeAllByPlayer(playerId: string): Promise<void> {
-  await db
-    .update(refreshTokens)
-    .set({ revoked: true })
-    .where(and(eq(refreshTokens.playerId, playerId), eq(refreshTokens.revoked, false)));
-}
+/**
+ * Compare-and-set revoke: returns true only if this call flipped
+ * revoked from false -> true. A return of false means the token was
+ * already revoked (rotated/revoked by a concurrent request), which
+ * callers MUST treat as a replay/breach signal.
+ */
+ export async function revokeIfActive(id: string): Promise<boolean> {
+   const result = await db
+     .update(refreshTokens)
+     .set({ revoked: true })
+     .where(and(eq(refreshTokens.id, id), eq(refreshTokens.revoked, false)));
+
+   return (result.rowCount ?? 0) > 0;
+ }
+
+ export async function revokeAllByPlayer(playerId: string): Promise<void> {
+   await db.update(refreshTokens).set({ revoked: true }).where(eq(refreshTokens.playerId, playerId));
+ }
