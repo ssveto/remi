@@ -246,7 +246,7 @@ class PlayerAudioBadge extends Phaser.GameObjects.Container {
   private spawnPulse(): void {
     const startRadius = this.mic.displayWidth / 2 + 3;
     const ring = this.scene.add
-      .circle(0, 0, startRadius, 0x000000, 0)
+      .circle(0, 0, 4, 0x000000, 0)
       .setStrokeStyle(2, 0x30D98A, 1)
       .setAlpha(0.85);
     this.addAt(ring, 0);
@@ -254,7 +254,7 @@ class PlayerAudioBadge extends Phaser.GameObjects.Container {
 
     this.scene.tweens.add({
       targets: ring,
-      radius: startRadius + 18,
+      radius: startRadius + 10,
       alpha: 0,
       duration: 600,
       ease: "Sine.easeOut",
