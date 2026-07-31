@@ -81,6 +81,7 @@ export function createGameApp() {
           "default-src": ["'self'"],
           // Avatars are locally re-encoded WebP; no need for any https: host.
           "img-src": ["'self'", "data:", "blob:"],
+          "media-src": ["'self'", "blob:"],
           "connect-src": ["'self'", "wss:"],
           "script-src": ["'self'"],
           "style-src": ["'self'", "'unsafe-inline'"],
