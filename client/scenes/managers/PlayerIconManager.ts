@@ -237,7 +237,7 @@ class PlayerAudioBadge extends Phaser.GameObjects.Container {
     this.stopPulse();
     this.spawnPulse();
     this.pulseTimer = this.scene.time.addEvent({
-      delay: 200,
+      delay: 350,
       repeat: -1,
       callback: () => this.spawnPulse(),
     });
@@ -254,9 +254,9 @@ class PlayerAudioBadge extends Phaser.GameObjects.Container {
 
     this.scene.tweens.add({
       targets: ring,
-      radius: startRadius + 10,
+      radius: startRadius + 12,
       alpha: 0,
-      duration: 600,
+      duration: 1000,
       ease: "Sine.easeOut",
       onComplete: () => {
         this.pulseRings = this.pulseRings.filter((r) => r !== ring);
