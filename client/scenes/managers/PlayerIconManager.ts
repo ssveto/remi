@@ -139,6 +139,7 @@ class PlayerAudioBadge extends Phaser.GameObjects.Container {
   private muteX: Phaser.GameObjects.Graphics;
   private playerId: string;
   private voiceManager: VoiceClipManager;
+  private speakingChangeCb: ((playerId: string | null) => void) | null = null;
   private currentState: AudioState = "idle";
 
   constructor(
@@ -159,9 +160,10 @@ class PlayerAudioBadge extends Phaser.GameObjects.Container {
     this.add([this.ring, this.mic, this.muteX]);
 
     this.draw("idle");
-    this.voiceManager.setOnSpeakingChange(() => {
+    this.speakingChangeCb = () => {
       if (this.scene) this.refresh();
-    });
+    };
+    this.voiceManager.addOnSpeakingChangeListener(this.speakingChangeCb);
 
     this.setSize(45, 40);
     this.setInteractive(
@@ -232,6 +234,10 @@ class PlayerAudioBadge extends Phaser.GameObjects.Container {
   }
 
   destroy(fromScene?: boolean): void {
+    if (this.speakingChangeCb) {
+      this.voiceManager.removeOnSpeakingChangeListener(this.speakingChangeCb);
+      this.speakingChangeCb = null;
+    }
     this.scene.tweens.killTweensOf(this.mic);
     this.muteX.destroy();
     this.mic.destroy();
@@ -505,7 +511,7 @@ export class PlayerIconManager {
       .setDisplaySize(24, 24)
       .setVisible(false);
     let audioBadge: PlayerAudioBadge | undefined;
-    if (this.voiceManager) {
+    if (this.voiceManager && !player.isBot) {
       audioBadge = new PlayerAudioBadge(this.scene, -55, -25, String(player.id), this.voiceManager);
     }
 
