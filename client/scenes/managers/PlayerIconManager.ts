@@ -161,10 +161,10 @@ class PlayerAudioBadge extends Phaser.GameObjects.Container {
       if (this.scene) this.refresh();
     });
 
-    this.setScale(0.27);
-    this.setSize(140, 120);
+    this.setScale(0.33);
+    this.setSize(50, 80);
     this.setInteractive(
-      new Phaser.Geom.Rectangle(-70, -60, 140, 120),
+      new Phaser.Geom.Rectangle(-25, -40, 50, 80),
       Phaser.Geom.Rectangle.Contains,
     );
 
@@ -206,158 +206,75 @@ class PlayerAudioBadge extends Phaser.GameObjects.Container {
         ? 0xF35A5A
         : 0xB7BEC8;
 
-    const THICK = 2.6;
-    const THIN = 1.2;
+    const stroke = 3;
 
     // -------------------------------------------------------------------
-    // Geometry anchors
+    // Capsule (pill shape) — filled when speaking, outline otherwise
     // -------------------------------------------------------------------
-    const capX = 18;
-    const capW = 20;
-    const capTopY = -18, capBotY = 18;
+    const capW = 18, capH = 48;
+    const capX = -capW / 2, capY = -40;
 
-    const mouthCx = -18, mouthCy = 1;
-    const mouthRx = 16, mouthRy = 58;
-
-    // -------------------------------------------------------------------
-    // 1. Cross-hatched shadow band under the horn
-    // -------------------------------------------------------------------
-    this.graphics.lineStyle(0.8, color, 0.5);
-    drawCrossHatchBand(
-      this.graphics,
-      { x: capX, y: capBotY }, { x: mouthCx, y: mouthCy + mouthRy },
-      6, 20,
-      5,
-    );
+    if (state === "speaking") {
+      this.graphics.fillStyle(color, 1);
+      this.graphics.fillRoundedRect(capX, capY, capW, capH, capW / 2);
+    }
+    this.graphics.lineStyle(stroke, color, 1);
+    this.graphics.strokeRoundedRect(capX, capY, capW, capH, capW / 2);
 
     // -------------------------------------------------------------------
-    // 2. Base cap with parallel hatching
+    // Stand — U-shaped arc
     // -------------------------------------------------------------------
-    this.graphics.lineStyle(0.8, color, 0.45);
-    drawParallelHatch(this.graphics, capX, capTopY, capW, capBotY - capTopY, 4);
-
-    this.graphics.lineStyle(THICK, color, 1);
-    this.graphics.strokeRoundedRect(capX, capTopY, capW, capBotY - capTopY, 6);
-
-    // -------------------------------------------------------------------
-    // 3. Horn body — two flaring lines
-    // -------------------------------------------------------------------
-    this.graphics.lineStyle(THICK, color, 1);
-    this.graphics.beginPath();
-    this.graphics.moveTo(capX, capTopY);
-    this.graphics.lineTo(mouthCx, mouthCy - mouthRy);
-    this.graphics.strokePath();
-
-    this.graphics.beginPath();
-    this.graphics.moveTo(capX, capBotY);
-    this.graphics.lineTo(mouthCx, mouthCy + mouthRy);
-    this.graphics.strokePath();
-
-    // -------------------------------------------------------------------
-    // 4. Mouth: outer rim + inner rim
-    // -------------------------------------------------------------------
-    this.graphics.lineStyle(THICK, color, 1);
-    this.graphics.strokeEllipse(mouthCx, mouthCy, mouthRx * 2, mouthRy * 2);
-
-    this.graphics.lineStyle(THIN, color, 1);
-    this.graphics.strokeEllipse(mouthCx, mouthCy, (mouthRx - 4) * 2, (mouthRy - 6) * 2);
-
-    // -------------------------------------------------------------------
-    // 5. Dust cap — concave hemisphere opening left
-    // -------------------------------------------------------------------
-    const dustCx = mouthCx - 8, dustCy = mouthCy, dustR = 10;
-    this.graphics.lineStyle(THIN, color, 1);
+    this.graphics.lineStyle(stroke, color, 1);
     this.graphics.beginPath();
     this.graphics.arc(
-      dustCx, dustCy, dustR,
-      Phaser.Math.DegToRad(90),
-      Phaser.Math.DegToRad(270),
+      0, 8, 16,
+      Phaser.Math.DegToRad(30),
+      Phaser.Math.DegToRad(150),
       false,
     );
     this.graphics.strokePath();
 
     // -------------------------------------------------------------------
-    // Mute
+    // Stem
     // -------------------------------------------------------------------
+    this.graphics.beginPath();
+    this.graphics.moveTo(0, 24);
+    this.graphics.lineTo(0, 36);
+    this.graphics.strokePath();
 
+    // -------------------------------------------------------------------
+    // Base foot
+    // -------------------------------------------------------------------
+    this.graphics.beginPath();
+    this.graphics.moveTo(-10, 36);
+    this.graphics.lineTo(10, 36);
+    this.graphics.strokePath();
+
+    // -------------------------------------------------------------------
+    // Mute X overlay
+    // -------------------------------------------------------------------
     if (state === "muted") {
-      this.graphics.lineStyle(THICK, color, 1);
+      this.graphics.lineStyle(stroke, color, 1);
       this.graphics.beginPath();
       this.graphics.moveTo(-10, -10);
       this.graphics.lineTo(10, 10);
       this.graphics.strokePath();
-
       this.graphics.beginPath();
       this.graphics.moveTo(-10, 10);
       this.graphics.lineTo(10, -10);
       this.graphics.strokePath();
-
       this.graphics.fillStyle(color);
-      this.graphics.fillCircle(-10, -10, THICK * 0.5);
-      this.graphics.fillCircle(10, 10, THICK * 0.5);
-      this.graphics.fillCircle(-10, 10, THICK * 0.5);
-      this.graphics.fillCircle(10, -10, THICK * 0.5);
+      this.graphics.fillCircle(-10, -10, stroke * 0.5);
+      this.graphics.fillCircle(10, 10, stroke * 0.5);
+      this.graphics.fillCircle(-10, 10, stroke * 0.5);
+      this.graphics.fillCircle(10, -10, stroke * 0.5);
       return;
     }
 
     // -------------------------------------------------------------------
-    // Speaking — animated sound-wave arcs
+    // Speaking — gentle breathing
     // -------------------------------------------------------------------
-
     if (state === "speaking") {
-
-      const waves = [
-        { r: 22, lw: 2.0, alpha: 1.00, delay: 0, halfAngleDeg: 30 },
-        { r: 38, lw: 1.8, alpha: 0.65, delay: 120, halfAngleDeg: 40 },
-        { r: 56, lw: 1.4, alpha: 0.30, delay: 240, halfAngleDeg: 50 },
-      ];
-
-      const waveCx = mouthCx - mouthRx - 6;
-      const waveCy = mouthCy;
-
-      waves.forEach((cfg) => {
-
-        const wave = this.scene.add.graphics();
-        this.add(wave);
-        this.soundLines.push(wave);
-
-        const anim = { radius: cfg.r - 1, alpha: 0.15 };
-
-        const redraw = () => {
-          wave.clear();
-          wave.lineStyle(cfg.lw, color, anim.alpha);
-          wave.beginPath();
-          wave.arc(
-            waveCx, waveCy, anim.radius,
-            Phaser.Math.DegToRad(180 - cfg.halfAngleDeg),
-            Phaser.Math.DegToRad(180 + cfg.halfAngleDeg),
-            false,
-          );
-          wave.strokePath();
-
-          const a1 = Phaser.Math.DegToRad(180 - cfg.halfAngleDeg);
-          const a2 = Phaser.Math.DegToRad(180 + cfg.halfAngleDeg);
-          wave.fillStyle(color, anim.alpha);
-          wave.fillCircle(waveCx + Math.cos(a1) * anim.radius, waveCy + Math.sin(a1) * anim.radius, cfg.lw * 0.5);
-          wave.fillCircle(waveCx + Math.cos(a2) * anim.radius, waveCy + Math.sin(a2) * anim.radius, cfg.lw * 0.5);
-        };
-
-        redraw();
-
-        this.scene.tweens.add({
-          targets: anim,
-          radius: cfg.r + 1,
-          alpha: cfg.alpha,
-          duration: 650,
-          yoyo: true,
-          repeat: -1,
-          delay: cfg.delay,
-          ease: "Sine.easeInOut",
-          onUpdate: redraw,
-        });
-
-      });
-
       this.scene.tweens.add({
         targets: this.graphics,
         scaleX: 1.035,
@@ -1378,58 +1295,4 @@ export class PlayerIconManager {
   }
 }
 
-// =============================================================================
-// HORN DRAWING HELPERS
-// =============================================================================
 
-/** Parallel diagonal hatch inside a rectangular region. */
-function drawParallelHatch(
-  g: Phaser.GameObjects.Graphics,
-  rx: number, ry: number, rw: number, rh: number,
-  spacing: number,
-): void {
-  for (let ox = -rh; ox < rw; ox += spacing) {
-    const x1 = Phaser.Math.Clamp(rx + ox, rx, rx + rw);
-    const y1 = ry + Math.max(0, -ox);
-    const x2 = Phaser.Math.Clamp(rx + ox + rh, rx, rx + rw);
-    const y2 = ry + rh - Math.max(0, rw - (ox + rh));
-    g.beginPath();
-    g.moveTo(x1, y1);
-    g.lineTo(x2, y2);
-    g.strokePath();
-  }
-}
-
-/** Cross-hatched band tracing a line, tapering in thickness. */
-function drawCrossHatchBand(
-  g: Phaser.GameObjects.Graphics,
-  from: { x: number; y: number },
-  to: { x: number; y: number },
-  bandStart: number,
-  bandEnd: number,
-  spacing: number,
-): void {
-  const steps = Math.floor(
-    Phaser.Math.Distance.Between(from.x, from.y, to.x, to.y) / spacing,
-  );
-  const dx = to.x - from.x, dy = to.y - from.y;
-  const nx = -dy, ny = dx;
-  const nLen = Math.hypot(nx, ny) || 1;
-
-  for (let i = 0; i <= steps; i++) {
-    const t = i / steps;
-    const bandW = Phaser.Math.Linear(bandStart, bandEnd, t);
-    const px = from.x + dx * t;
-    const py = from.y + dy * t;
-
-    g.beginPath();
-    g.moveTo(px, py);
-    g.lineTo(px + (nx / nLen) * bandW * 0.6, py + (ny / nLen) * bandW);
-    g.strokePath();
-
-    g.beginPath();
-    g.moveTo(px + (nx / nLen) * bandW, py + (ny / nLen) * bandW);
-    g.lineTo(px + (nx / nLen) * bandW * 0.4, py);
-    g.strokePath();
-  }
-}
