@@ -1,6 +1,6 @@
 // client/scenes/managers/PlayerIconManager.ts
 import * as Phaser from "phaser";
-import { DEPTHS } from "../common";
+import { ASSET_KEYS, DEPTHS } from "../common";
 import { LayoutMetrics } from "../../lib/layout-manager";
 import { FONT_FAMILIES } from "../../lib/fonts";
 import { generateHumanAvatarTexture } from "../../lib/avatar-generator";
@@ -134,12 +134,12 @@ export interface PlayerIconManagerConfig {
 type AudioState = "idle" | "speaking" | "muted"
 
 class PlayerAudioBadge extends Phaser.GameObjects.Container {
-  private graphics: Phaser.GameObjects.Graphics;
+  private ring: Phaser.GameObjects.Graphics;
+  private mic: Phaser.GameObjects.Image;
+  private muteX: Phaser.GameObjects.Graphics;
   private playerId: string;
   private voiceManager: VoiceClipManager;
   private currentState: AudioState = "idle";
-  private soundLines: Phaser.GameObjects.Graphics[] = [];
-
 
   constructor(
     scene: Phaser.Scene,
@@ -153,18 +153,19 @@ class PlayerAudioBadge extends Phaser.GameObjects.Container {
     this.playerId = playerId;
     this.voiceManager = voiceManager;
 
-    this.graphics = scene.add.graphics();
-    this.add(this.graphics);
+    this.mic = scene.add.image(0, 0, ASSET_KEYS.MIC).setDisplaySize(10, 10);
+    this.muteX = scene.add.graphics();
+    this.ring = scene.add.graphics();
+    this.add([this.ring, this.mic, this.muteX]);
 
     this.draw("idle");
     this.voiceManager.setOnSpeakingChange(() => {
       if (this.scene) this.refresh();
     });
 
-    this.setScale(0.33);
-    this.setSize(50, 80);
+    this.setSize(45, 40);
     this.setInteractive(
-      new Phaser.Geom.Rectangle(-25, -40, 50, 80),
+      new Phaser.Geom.Rectangle(-5, -5, 45, 40),
       Phaser.Geom.Rectangle.Contains,
     );
 
@@ -187,99 +188,41 @@ class PlayerAudioBadge extends Phaser.GameObjects.Container {
   }
 
   private draw(state: AudioState): void {
-    this.scene.tweens.killTweensOf(this.graphics);
-
-    this.soundLines.forEach(g => {
-      this.scene.tweens.killTweensOf(g);
-      g.destroy();
-    });
-    this.soundLines.length = 0;
-
-    this.graphics.clear();
-    this.graphics.setScale(1);
-    this.graphics.setAlpha(1);
-
-    const color =
-      state === "speaking"
-        ? 0x30D98A
-        : state === "muted"
-        ? 0xF35A5A
-        : 0xB7BEC8;
-
-    const stroke = 3;
-
-    // -------------------------------------------------------------------
-    // Capsule (pill shape) — filled when speaking, outline otherwise
-    // -------------------------------------------------------------------
-    const capW = 18, capH = 48;
-    const capX = -capW / 2, capY = -40;
+    this.scene.tweens.killTweensOf(this.mic);
+    this.muteX.clear();
+    this.ring.clear();
+    this.mic.setDisplaySize(45, 40);
+    this.mic.setAlpha(1);
 
     if (state === "speaking") {
-      this.graphics.fillStyle(color, 1);
-      this.graphics.fillRoundedRect(capX, capY, capW, capH, capW / 2);
+      this.ring.lineStyle(2, 0x30D98A, 1);
+      this.ring.strokeCircle(0, 0, this.mic.displayWidth / 2 + 3);
     }
-    this.graphics.lineStyle(stroke, color, 1);
-    this.graphics.strokeRoundedRect(capX, capY, capW, capH, capW / 2);
 
-    // -------------------------------------------------------------------
-    // Stand — U-shaped arc
-    // -------------------------------------------------------------------
-    this.graphics.lineStyle(stroke, color, 1);
-    this.graphics.beginPath();
-    this.graphics.arc(
-      0, 8, 16,
-      Phaser.Math.DegToRad(30),
-      Phaser.Math.DegToRad(150),
-      false,
-    );
-    this.graphics.strokePath();
 
-    // -------------------------------------------------------------------
-    // Stem
-    // -------------------------------------------------------------------
-    this.graphics.beginPath();
-    this.graphics.moveTo(0, 24);
-    this.graphics.lineTo(0, 36);
-    this.graphics.strokePath();
-
-    // -------------------------------------------------------------------
-    // Base foot
-    // -------------------------------------------------------------------
-    this.graphics.beginPath();
-    this.graphics.moveTo(-10, 36);
-    this.graphics.lineTo(10, 36);
-    this.graphics.strokePath();
-
-    // -------------------------------------------------------------------
-    // Mute X overlay
-    // -------------------------------------------------------------------
     if (state === "muted") {
-      this.graphics.lineStyle(stroke, color, 1);
-      this.graphics.beginPath();
-      this.graphics.moveTo(-10, -10);
-      this.graphics.lineTo(10, 10);
-      this.graphics.strokePath();
-      this.graphics.beginPath();
-      this.graphics.moveTo(-10, 10);
-      this.graphics.lineTo(10, -10);
-      this.graphics.strokePath();
-      this.graphics.fillStyle(color);
-      this.graphics.fillCircle(-10, -10, stroke * 0.5);
-      this.graphics.fillCircle(10, 10, stroke * 0.5);
-      this.graphics.fillCircle(-10, 10, stroke * 0.5);
-      this.graphics.fillCircle(10, -10, stroke * 0.5);
+      const h = this.mic.displayWidth / 5;
+      const stroke = 2;
+      this.muteX.lineStyle(stroke, 0xffffff, 1);
+      this.muteX.beginPath();
+      this.muteX.moveTo(-h, -h);
+        this.muteX.lineTo(h, h);
+        this.muteX.strokePath();
+        this.muteX.beginPath();
+        this.muteX.moveTo(-h, h);
+        this.muteX.lineTo(h, -h);
+        this.muteX.strokePath();
       return;
     }
 
-    // -------------------------------------------------------------------
-    // Speaking — gentle breathing
-    // -------------------------------------------------------------------
     if (state === "speaking") {
+      const sx = this.mic.displayWidth / this.mic.width;   // 45/512 ≈ 0.088
+      const sy = this.mic.displayHeight / this.mic.height; // 40/512 ≈ 0.078
       this.scene.tweens.add({
-        targets: this.graphics,
-        scaleX: 1.035,
-        scaleY: 1.035,
-        alpha: { from: .92, to: 1 },
+        targets: this.mic,
+        scaleX: sx * 1.08,
+        scaleY: sy * 1.08,
+        alpha: { from: 0.92, to: 1 },
         duration: 900,
         yoyo: true,
         repeat: -1,
@@ -288,33 +231,11 @@ class PlayerAudioBadge extends Phaser.GameObjects.Container {
     }
   }
 
-  private spawnPingRing(color: number): void {
-    const ring = this.scene.add.graphics({ x: this.graphics.x, y: this.graphics.y });
-    ring.lineStyle(2, color, 0.5);
-    ring.strokeCircle(0, 0, 17);
-    this.scene.tweens.add({
-      targets: ring,
-      scaleX: 1.9,
-      scaleY: 1.9,
-      alpha: 0,
-      duration: 900,
-      ease: "Sine.easeOut",
-      repeat: -1,
-      onRepeat: () => {
-        ring.setScale(1);
-        ring.setAlpha(0.5);
-      },
-      onDestroy: () => ring.destroy(),
-    });
-    // tie ring's lifetime to the icon so it cleans up on redraw/destroy
-    this.graphics.once("destroy", () => ring.destroy());
-    this.scene.tweens.killTweensOf(ring); // safety if reused rapidly
-  }
-
   destroy(fromScene?: boolean): void {
-    this.scene.tweens.killTweensOf(this.graphics);
-    this.soundLines.forEach((line) => line.destroy());
-      this.graphics.destroy();
+    this.scene.tweens.killTweensOf(this.mic);
+    this.muteX.destroy();
+    this.mic.destroy();
+    this.ring.destroy();
     super.destroy(fromScene);
   }
 }
@@ -584,8 +505,8 @@ export class PlayerIconManager {
       .setDisplaySize(24, 24)
       .setVisible(false);
     let audioBadge: PlayerAudioBadge | undefined;
-    if (this.voiceManager && !player.isBot) {
-      audioBadge = new PlayerAudioBadge(this.scene, -55, -30, String(player.id), this.voiceManager);
+    if (this.voiceManager) {
+      audioBadge = new PlayerAudioBadge(this.scene, -55, -25, String(player.id), this.voiceManager);
     }
 
     // Container for all elements
@@ -984,7 +905,7 @@ export class PlayerIconManager {
         if (!icon.audioBadge) {
           const player = players[playerIndex];
           if (player && !player.isBot) {
-            const badge = new PlayerAudioBadge(this.scene, 30, -30, String(player.id), vm);
+            const badge = new PlayerAudioBadge(this.scene, -55, -30, String(player.id), vm);
             icon.container.add(badge);
             icon.audioBadge = badge;
           }
@@ -1294,5 +1215,3 @@ export class PlayerIconManager {
     return chars.slice(0, maxLength - 1).join("") + "…";
   }
 }
-
-

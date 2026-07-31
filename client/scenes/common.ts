@@ -20,6 +20,7 @@ export const ASSET_KEYS = {
   CLICK_TO_START: "CLICK_TO_START",
   CARDS: "CARDS",
   TURN_NOTIFICATION: "turn-notification",
+  MIC: "mic-icon",
 } as const;
 
 

@@ -15,6 +15,7 @@ export class PreloadScene extends Phaser.Scene {
       //endFrame: 55, // 55 cards total (0-54)
     });
     this.load.image("playing-cards", "assets/images/playing-cards.png");
+    this.load.image(ASSET_KEYS.MIC, "assets/images/mic.png");
     this.load.audio(ASSET_KEYS.TURN_NOTIFICATION, [
       "assets/audio/turn-notification.ogg",
       "assets/audio/turn-notification.m4a",
