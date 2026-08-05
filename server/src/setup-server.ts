@@ -457,7 +457,7 @@ export function createGameApp() {
 
     if (
       !Array.isArray(messages) ||
-      messages.length !== 7 ||
+      messages.length !== 6 ||
       !messages.every((m) => typeof m === "string" && m.length <= 24)
     ) {
       res
@@ -465,7 +465,7 @@ export function createGameApp() {
         .json(
           createError(
             ErrorCode.INVALID_INPUT,
-            "Must provide exactly 7 strings of ≤24 chars",
+            "Must provide exactly 6 strings of ≤24 chars",
           ),
         );
       return;

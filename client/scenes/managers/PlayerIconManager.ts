@@ -165,9 +165,9 @@ class PlayerAudioBadge extends Phaser.GameObjects.Container {
     };
     this.voiceManager.addOnSpeakingChangeListener(this.speakingChangeCb);
 
-    this.setSize(45, 40);
+    this.setSize(35, 35);
     this.setInteractive(
-      new Phaser.Geom.Rectangle(-5, -5, 45, 40),
+      new Phaser.Geom.Rectangle(-5, -5, 35, 35),
       Phaser.Geom.Rectangle.Contains,
     );
 
@@ -194,7 +194,7 @@ class PlayerAudioBadge extends Phaser.GameObjects.Container {
     this.stopPulse();
     this.muteX.clear();
 
-    this.mic.setDisplaySize(45, 40);
+    this.mic.setDisplaySize(35, 35);
     this.mic.setAlpha(1);
 
     if (state === "speaking") {

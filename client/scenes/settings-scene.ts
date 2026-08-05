@@ -842,8 +842,12 @@ export class SettingsScene extends Phaser.Scene {
         const el = document.getElementById(`chatWheel${i}`) as HTMLInputElement;
         messages.push(el?.value ?? "");
       }
-      await saveChatWheel(messages);
-      this.showMessage("Sačuvano");
+      const saved = await saveChatWheel(messages);
+      if (saved.length === 6) {
+        this.showMessage("Sačuvano");
+      } else {
+        this.showMessage("Greška pri čuvanju");
+      }
     });
     this.addToGroup(group, saveBtn);
   }

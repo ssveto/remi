@@ -16,7 +16,6 @@ export class MenuScene extends Phaser.Scene {
   private networkManager: NetworkManager | null = null;
   private layoutManager!: LayoutManager;
   private titleText!: Phaser.GameObjects.Text;
-  private titleGlowText!: Phaser.GameObjects.Text;
   private subtitleText!: Phaser.GameObjects.Text;
   private subtitleUnderline!: Phaser.GameObjects.Rectangle;
   private singlePlayerBtn!: Phaser.GameObjects.Container;
@@ -60,7 +59,6 @@ export class MenuScene extends Phaser.Scene {
         ease: "Back.easeOut",
       });
     };
-    animateEntry(this.titleGlowText, 0, 0.3);
     animateEntry(this.titleText, 0, 1);
     animateEntry(this.subtitleText, 120, 1);
     animateEntry(this.subtitleUnderline, 240, 1);
@@ -95,20 +93,9 @@ export class MenuScene extends Phaser.Scene {
     this.layoutManager = new LayoutManager(this.scale.width, this.scale.height);
     const m = this.layoutManager.getMetrics();
     // Title
-    this.titleGlowText = this.add
-      .text(m.safeZone.centerX, m.safeZone.top, "REMI", {
-        fontSize: `52px`,
-        fontFamily: FONT_FAMILIES.heading,
-        color: "#4caf50",
-        fontStyle: "bold",
-        letterSpacing: 8,
-      })
-      .setOrigin(0.5)
-      .setAlpha(0.3)
-      .setScale(1.15);
 
     this.titleText = this.add
-      .text(m.safeZone.centerX, m.safeZone.top, "REMI", {
+      .text(m.safeZone.centerX, m.safeZone.top, "REMI.ba", {
         fontSize: `52px`,
         fontFamily: FONT_FAMILIES.heading,
         color: "#ffffff",
@@ -260,10 +247,6 @@ export class MenuScene extends Phaser.Scene {
 
     const titleY = safeZone.top + 220;
     const subtitleY = safeZone.top + 265;
-
-    this.titleGlowText
-      .setPosition(safeZone.centerX, titleY)
-      .setFontSize(fontSize.large);
 
     this.titleText
       .setPosition(safeZone.centerX, titleY)
