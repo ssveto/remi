@@ -1,5 +1,7 @@
 // shared/AI/iremi-game.ts
 import { Card } from "./card";
+import type { GameStateSnapshot } from "./game-event";
+import type { GamePhase } from "../types/game-state.types";
 
 export interface IRemiGame {
   // Draw phase
@@ -26,24 +28,34 @@ export interface IRemiGame {
   getPlayerMelds(playerIndex: number): Card[][];
   hasPlayerOpened(playerIndex: number): boolean;
   getCurrentPlayer(): number;
-  getPhase(): string;
+  getPhase(): GamePhase;
   getDiscardPile(): Card[];
   getFinishingCard(): Card | null;
   hasDrawnFinishingCard(): boolean;
-  getState(): any; // or a more specific type
+  getState(): GameStateSnapshot;
   checkGameOver(): boolean;
-
 
   // --- EMERGENCY RECOVERY METHODS ---
   /** Overrides internal state logic to forcefully advance the phase to 'DISCARD' */
   forceDiscardPhase?(playerIndex: number): void;
   /** Overrides internal turn counters to jump directly to the next player's turn */
-  forceNextTurn?(): void;
+  forceNextTurn?(reason?: string): void;
 
   /** Overrides internal state to force the phase to 'MELD' (recovery) */
   forceMeldPhase?(playerIndex: number): void;
 
   peekDeckCard?(): Card | null;
+
+  /** True while a discarded joker forces one more (bonus) discard this turn. */
+  hasPendingJokerBonus?(): boolean;
+
+  // Prediction ("guess the round")
+  isPredictionWindowOpen?(): boolean;
+  isPredictionEnabled?(): boolean;
+  hasPredicted?(playerIndex: number): boolean;
+  registerPrediction?(playerIndex: number): boolean;
+  skipPrediction?(playerIndex: number): void;
+  getPredictionStreak?(playerIndex: number): number;
 
   validateMelds(
     playerIndex: number,

@@ -17,8 +17,8 @@ export interface Player {
 }
 
 export class Room {
-  public readonly id: string;
-  public readonly hostId: string;
+  public id: string;
+  public hostId: string;
   public readonly maxPlayers: number;
   public readonly isPrivate: boolean;
   public readonly createdAt: number;
@@ -82,7 +82,9 @@ export class Room {
       isHost: false,
       isBot: player.isBot || false,
       botDifficulty: player.botDifficulty,
-      isConnected: player.isBot ? true : ((player as any).isConnected ?? true),
+      // A player is connected at the moment they join (reconnects are handled
+      // by the existingPlayer branch above).
+      isConnected: true,
       joinedAt: Date.now(),
     });
 
@@ -204,8 +206,12 @@ export class Room {
       return false;
     }
 
-    // Find first connected player
-    const newHost = this.players.find((p) => p.isConnected && !p.isBot);
+    // Find first connected human that is not the current (outgoing) host.
+    // Excluding the current host makes the method safe to call directly: a
+    // still-connected host is never "promoted to itself".
+    const newHost = this.players.find(
+      (p) => p.isConnected && !p.isBot && p.id !== this.hostId,
+    );
     if (!newHost) {
       return false;
     }
@@ -215,7 +221,7 @@ export class Room {
 
     // Set new host
     newHost.isHost = true;
-    (this as any).hostId = newHost.id; // Override readonly for this case
+    this.hostId = newHost.id;
 
     return true;
   }
@@ -308,6 +314,6 @@ export class Room {
     return result;
   }
   public regenerateId(): void {
-    (this as any).id = this.generateRoomId();
+    this.id = this.generateRoomId();
   }
 }

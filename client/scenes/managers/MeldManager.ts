@@ -2,7 +2,7 @@
 import * as Phaser from "phaser";
 import { Card } from "../../lib/card";
 import { CardData } from "../../../shared/types/socket-events";
-import { DEPTHS, ASSET_KEYS } from "../common";
+import { DEPTHS, ASSET_KEYS, COLORS } from "../common";
 import { LayoutManager, LayoutMetrics } from "../../lib/layout-manager";
 import { BASE_CARD_HEIGHT, BASE_CARD_WIDTH } from "../../lib/utils";
 
@@ -299,8 +299,8 @@ export class MeldManager {
 
     const highlight = this.scene.add
       .rectangle(centerX, position.y, owidth, oheight)
-      .setStrokeStyle(2, 0x00ff00, 0)
-      .setFillStyle(0x00ff00, 0)
+      .setStrokeStyle(2, COLORS.SUCCESS, 0)
+      .setFillStyle(COLORS.SUCCESS, 0)
       .setDepth(DEPTHS.CARDS - 1);
 
     const dropZone = this.scene.add
@@ -314,13 +314,13 @@ export class MeldManager {
 
     // Highlight on drag over
     dropZone.on("dragenter", () => {
-      highlight.setStrokeStyle(3, 0x00ff00, 1);
-      highlight.setFillStyle(0x00ff00, 0.2);
+      highlight.setStrokeStyle(3, COLORS.SUCCESS, 1);
+      highlight.setFillStyle(COLORS.SUCCESS, 0.2);
     });
 
     dropZone.on("dragleave", () => {
-      highlight.setStrokeStyle(2, 0x00ff00, 0);
-      highlight.setFillStyle(0x00ff00, 0);
+      highlight.setStrokeStyle(2, COLORS.SUCCESS, 0);
+      highlight.setFillStyle(COLORS.SUCCESS, 0);
     });
 
     //this.scene.input.enableDebug(dropZone, 0xff0000);
@@ -825,8 +825,8 @@ export class MeldManager {
     // 3. Create Highlight
     const highlight = this.scene.add
       .rectangle(centerX, centerY, owidth, oheight)
-      .setStrokeStyle(2, 0x00ff00, 0)
-      .setFillStyle(0x00ff00, 0)
+      .setStrokeStyle(2, COLORS.SUCCESS, 0)
+      .setFillStyle(COLORS.SUCCESS, 0)
       .setDepth(DEPTHS.CARDS - 1);
 
     // 4. Create Drop Zone
@@ -841,13 +841,13 @@ export class MeldManager {
 
     // 5. Add Interaction Events
     dropZone.on("dragenter", () => {
-      highlight.setStrokeStyle(3, 0x00ff00, 1);
-      highlight.setFillStyle(0x00ff00, 0.2);
+      highlight.setStrokeStyle(3, COLORS.SUCCESS, 1);
+      highlight.setFillStyle(COLORS.SUCCESS, 0.2);
     });
 
     dropZone.on("dragleave", () => {
-      highlight.setStrokeStyle(2, 0x00ff00, 0);
-      highlight.setFillStyle(0x00ff00, 0);
+      highlight.setStrokeStyle(2, COLORS.SUCCESS, 0);
+      highlight.setFillStyle(COLORS.SUCCESS, 0);
     });
 
     // Assign back to meld

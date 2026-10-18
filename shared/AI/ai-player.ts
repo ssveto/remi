@@ -1,7 +1,29 @@
 import { Card } from "./card";
-import { IRemiGame } from "./interfaceRemi";
+import type { IRemiGame } from "./interfaceRemi";
+import type { GameStateSnapshot } from "./game-event";
 import { MeldValidator } from "../validation/meld-validator";
-import { cardsToCardData } from "../types/card-data.types";
+import {
+  cardsToCardData,
+  pointsForValue,
+  type Suit,
+} from "../types/card-data.types";
+
+// Structured candidate generation bounds. A meld is 3..6 cards; a set is capped
+// at 4 (one per suit) and a run at 6. Runs ascend through the high Ace (14).
+const MIN_MELD_SIZE = 3;
+const MAX_MELD_SIZE = 6;
+// A physical Ace (value 1) may also occupy the high position in a run.
+const ACE_HIGH_VALUE = 14;
+// Windows may extend a single joker slot beyond each end (positions 0 and 15).
+// This is what lets a run whose only valid orientation is descending (for
+// example Joker, 2, Ace, Joker) be represented in ascending value space before
+// being reversed for validation.
+const LOWEST_RUN_POSITION = 0;
+const HIGHEST_RUN_POSITION = 15;
+// With no two adjacent jokers in <=6 slots the most a run can hold is 3.
+const MAX_JOKERS_PER_MELD = 3;
+// Deterministic suit order so candidates (and therefore self-play) reproduce.
+const SUIT_ORDER: Suit[] = ["HEART", "DIAMOND", "CLUB", "SPADE"];
 
 const yieldToEventLoop =
   typeof setImmediate !== "undefined"
@@ -232,7 +254,10 @@ export class AIPlayer {
   private pruneCache(): void {
     if (this.solutionCache.size > this.MAX_CACHE_SIZE) {
       const entries = [...this.solutionCache.entries()];
-      const toDelete = entries.slice(0, entries.length - Math.floor(this.MAX_CACHE_SIZE / 2));
+      const toDelete = entries.slice(
+        0,
+        entries.length - Math.floor(this.MAX_CACHE_SIZE / 2),
+      );
       for (const [key] of toDelete) this.solutionCache.delete(key);
     }
   }
@@ -270,6 +295,54 @@ export class AIPlayer {
       return finishingCardIsInMeld || finishingCardIsTheDiscard;
     } catch (error) {
       console.error("[AI] Error in shouldTakeFinishingCard:", error);
+      return false;
+    }
+  }
+
+  /**
+   * Decide whether to bet ("guess the round") that we will win this round.
+   *
+   * The bet happens on a player's first turn, so the hand is essentially the
+   * opening hand. We reuse the meld solver to gauge opening strength: a strong
+   * opening (well past the 51-point threshold) is a real shot at going out
+   * first. Difficulty tunes how confident the AI insists on being, and a dash
+   * of randomness keeps weaker bots from being perfectly predictable.
+   */
+  public async shouldPredictWin(
+    logic: IRemiGame,
+    playerIndex: number,
+  ): Promise<boolean> {
+    try {
+      const hand = logic.getPlayerHand(playerIndex);
+      // The window is only open on the first turn; anything much shorter than a
+      // full hand means we're past it, so don't bet.
+      if (hand.length < 12) return false;
+
+      const solution = await this.solveHandWithValidation(
+        hand,
+        logic,
+        playerIndex,
+      );
+
+      const canOpen = solution.totalScore >= 51;
+      const closeToGoingOut = solution.remainingCards.length <= 3;
+      if (!canOpen && !closeToGoingOut) return false;
+
+      // Minimum opening score the AI wants before betting, per difficulty.
+      const thresholdByDifficulty: Record<AIDifficulty, number> = {
+        [AIDifficulty.EASY]: 75,
+        [AIDifficulty.MEDIUM]: 62,
+        [AIDifficulty.HARD]: 55,
+        [AIDifficulty.EXPERT]: 51,
+      };
+      const threshold = thresholdByDifficulty[this.config.difficulty] ?? 55;
+
+      if (solution.totalScore >= threshold || closeToGoingOut) return true;
+
+      // Not confident enough: fall back to a difficulty-scaled coin flip.
+      return Math.random() < this.config.randomness;
+    } catch (error) {
+      console.error("[AI] Error in shouldPredictWin:", error);
       return false;
     }
   }
@@ -324,18 +397,26 @@ export class AIPlayer {
         meldsToLay = this.determineMeldsToLay(solution, hasOpened, hand);
       }
 
-      // Order cards properly
+      // The structured generator already emits melds in a canonical valid order
+      // (ascending runs with jokers in their gap slots), so leave valid melds
+      // untouched. Re-ordering them both risks turning a legal run with more
+      // than one joker into an adjacent-joker sequence and can change the
+      // meld's score, which would invalidate the opening total.
       meldsToLay = meldsToLay.map((meld) =>
-        this.orderCardsInMeldAdvanced(meld),
+        MeldValidator.isValidSet(meld) || MeldValidator.isValidRun(meld)
+          ? meld
+          : this.orderCardsInMeldAdvanced(meld),
       );
 
-      // Ensure at least 1 card remains for discard
-      const cardsInMelds = meldsToLay.flat();
-      const cardsRemainingAfterMelds = hand.filter(
-        (c) => !cardsInMelds.some((mc) => mc.id === c.id),
-      );
-
-      if (cardsRemainingAfterMelds.length === 0 && meldsToLay.length > 0) {
+      // Ensure the plan is actually layable: at least one non-joker must remain
+      // for the discard, and an unopened player must still clear the opening
+      // requirement after any meld is dropped. Dropping the lowest-scoring meld
+      // first is optimal for both constraints (it frees a regular card and
+      // leaves the most opening points). Repeatedly drop until legal.
+      while (
+        meldsToLay.length > 0 &&
+        !this.isLayPlanLegal(meldsToLay, hand, hasOpened)
+      ) {
         const meldScores = meldsToLay.map((meld, index) => ({
           meld,
           index,
@@ -758,7 +839,7 @@ export class AIPlayer {
     hand: Card[],
     meldsToLay: Card[][],
     logic: IRemiGame,
-    state: any,
+    state: GameStateSnapshot,
     playerIndex: number,
   ): Array<{ card: Card; meldOwner: number; meldIndex: number }> {
     try {
@@ -874,6 +955,33 @@ export class AIPlayer {
   // MELD DETERMINATION
   // ===========================================================================
 
+  /**
+   * Mirrors the lay-down constraints that MoveValidator.canLayMelds enforces on
+   * top of MeldValidator: a card must remain for the mandatory discard, the
+   * remaining hand may not be all jokers, and an unopened player must still
+   * clear the 51-point opening requirement with the melds actually laid.
+   */
+  private isLayPlanLegal(
+    melds: Card[][],
+    hand: Card[],
+    hasOpened: boolean,
+  ): boolean {
+    const meldedIds = new Set(melds.flat().map((c) => c.id));
+    const remaining = hand.filter((c) => !meldedIds.has(c.id));
+
+    if (remaining.length === 0) return false;
+    if (remaining.every((c) => this.isJoker(c))) return false;
+
+    if (!hasOpened) {
+      const total = melds.reduce(
+        (sum, meld) => sum + MeldValidator.calculateMeldScore(meld),
+        0,
+      );
+      if (total < 51) return false;
+    }
+    return true;
+  }
+
   private determineMeldsToLay(
     solution: HandSolution,
     hasOpened: boolean,
@@ -987,7 +1095,7 @@ export class AIPlayer {
     return `${card.value}-${card.suit}`;
   }
 
-  private updateGamePhase(state: any): void {
+  private updateGamePhase(state: GameStateSnapshot): void {
     const avgHandSize =
       state.handSizes.reduce((a: number, b: number) => a + b, 0) /
       state.numPlayers;
@@ -1007,8 +1115,8 @@ export class AIPlayer {
 
   private async solveHandWithValidation(
     hand: Card[],
-    logic: IRemiGame,
-    playerIndex: number,
+    _logic: IRemiGame,
+    _playerIndex: number,
   ): Promise<HandSolution> {
     // Use cache for repeated calculations
     const cacheKey = hand
@@ -1018,11 +1126,7 @@ export class AIPlayer {
     const cached = this.solutionCache.get(cacheKey);
     if (cached) return cached;
 
-    const candidates = await this.findAllValidCandidates(
-      hand,
-      logic,
-      playerIndex,
-    );
+    const candidates = await this.findAllValidCandidates(hand);
 
     candidates.sort((a, b) => {
       if (Math.abs(b.efficiency - a.efficiency) > 0.5) {
@@ -1053,46 +1157,248 @@ export class AIPlayer {
     return result;
   }
 
-  private async findAllValidCandidates(
-    hand: Card[],
-    logic: IRemiGame,
-    playerIndex: number,
-  ): Promise<MeldCandidate[]> {
+  private async findAllValidCandidates(hand: Card[]): Promise<MeldCandidate[]> {
+    // Structured generation: propose meld shapes directly from the hand's
+    // value/suit structure instead of enumerating every 3..6 card subset. The
+    // generators propose, MeldValidator filters — the rules stay in one place
+    // and cannot drift. `Card` is structurally a `CardData` (id/suit/value/
+    // isFaceUp) and the validator only reads suit/value, so card arrays are
+    // passed directly with no per-candidate conversion.
+    const proposals = [
+      ...this.generateSetProposals(hand),
+      ...this.generateRunProposals(hand),
+    ];
+
     const candidates: MeldCandidate[] = [];
 
-    // Limit combination sizes for performance
-    const maxSize = Math.min(hand.length, 6);
+    for (let i = 0; i < proposals.length; i++) {
+      const meld = proposals[i];
+      const score = MeldValidator.calculateMeldScore(meld);
+      const type = this.isValidSet(meld) ? "SET" : "RUN";
 
-    let comboCount = 0;
+      candidates.push({
+        cards: meld,
+        score,
+        type,
+        efficiency: score / meld.length,
+        priority: this.calculateMeldPriority(meld, type),
+        flexibility: this.calculateMeldFlexibility(meld, hand),
+      });
 
-    for (let size = 3; size <= maxSize; size++) {
-      const combinations = this.getCombinations(hand, size);
+      // Keep the event loop responsive even when a joker-heavy hand produces
+      // many proposals.
+      if (i > 0 && i % 200 === 0) await yieldToEventLoop();
+    }
 
-      for (const combo of combinations) {
-        const validation = logic.validateMelds(playerIndex, combo);
+    return this.deduplicateCandidates(candidates);
+  }
 
-        if (validation.validMelds.length > 0) {
-          for (let i = 0; i < validation.validMelds.length; i++) {
-            const meld = validation.validMelds[i];
-            const score = validation.meldScores[i];
-            const type = this.isValidSet(meld) ? "SET" : "RUN";
+  /**
+   * Structured SET proposals.
+   *
+   * Group non-joker cards by value and collapse duplicate value+suit copies to
+   * one, then emit every distinct-suit 3- and 4-card combination plus the
+   * one-joker variants (2 regulars + joker, 3 regulars + joker). Each proposal
+   * is filtered through MeldValidator.isValidSet, the single source of truth.
+   */
+  private generateSetProposals(hand: Card[]): Card[][] {
+    const proposals: Card[][] = [];
 
-            candidates.push({
-              cards: meld,
-              score,
-              type,
-              efficiency: score / meld.length,
-              priority: this.calculateMeldPriority(meld, type),
-              flexibility: this.calculateMeldFlexibility(meld, hand),
-            });
-            comboCount++;
-            if (comboCount % 200 === 0) await yieldToEventLoop();
+    const jokers = hand
+      .filter((c) => this.isJoker(c))
+      .sort((a, b) => a.id.localeCompare(b.id));
+
+    const byValue = new Map<number, Card[]>();
+    for (const card of hand) {
+      if (this.isJoker(card)) continue;
+      const group = byValue.get(card.value);
+      if (!group) {
+        byValue.set(card.value, [card]);
+      } else if (!group.some((c) => c.suit === card.suit)) {
+        group.push(card);
+      }
+    }
+
+    const values = [...byValue.keys()].sort((a, b) => a - b);
+    for (const value of values) {
+      const regulars = byValue
+        .get(value)!
+        .slice()
+        .sort(
+          (a, b) => SUIT_ORDER.indexOf(a.suit) - SUIT_ORDER.indexOf(b.suit),
+        );
+
+      // All-regular sets of size 3 and 4.
+      proposals.push(...this.getCombinations(regulars, 3));
+      proposals.push(...this.getCombinations(regulars, 4));
+
+      // Sets with a single joker (the maximum a set may contain). One variant
+      // per available joker identity keeps the candidate set a superset of the
+      // legacy brute-force enumeration, which saw every physical copy.
+      const pairs = this.getCombinations(regulars, 2);
+      const triples = this.getCombinations(regulars, 3);
+      for (const joker of jokers) {
+        for (const combo of pairs) proposals.push([...combo, joker]);
+        for (const combo of triples) proposals.push([...combo, joker]);
+      }
+    }
+
+    return proposals.filter((cards) => MeldValidator.isValidSet(cards));
+  }
+
+  /**
+   * Structured RUN proposals.
+   *
+   * Group non-jokers by suit and collapse duplicate values (keep one). For every
+   * contiguous value window of length 3..6 over positions 0..15, fill each slot
+   * with the present card or a joker (never two adjacent). A joker may also
+   * stand in for a value that is present, freeing that card for another meld.
+   * Windows are built in ascending order with jokers physically in their gap
+   * slots; when only the descending orientation validates (for example
+   * Joker,2,Ace,Joker) the reversed order is emitted instead. Each proposal is
+   * filtered through MeldValidator.isValidRun, so MoveValidator.canLayMelds
+   * accepts every emission positionally.
+   */
+  private generateRunProposals(hand: Card[]): Card[][] {
+    const proposals: Card[][] = [];
+
+    const jokers = hand
+      .filter((c) => this.isJoker(c))
+      .sort((a, b) => a.id.localeCompare(b.id));
+
+    const bySuit = new Map<Suit, Map<number, Card>>();
+    for (const card of hand) {
+      if (this.isJoker(card)) continue;
+      let byValue = bySuit.get(card.suit);
+      if (!byValue) {
+        byValue = new Map();
+        bySuit.set(card.suit, byValue);
+      }
+      if (!byValue.has(card.value)) byValue.set(card.value, card);
+    }
+
+    for (const suit of SUIT_ORDER) {
+      const byValue = bySuit.get(suit);
+      if (!byValue || byValue.size === 0) continue;
+
+      for (let start = LOWEST_RUN_POSITION; start <= ACE_HIGH_VALUE; start++) {
+        for (
+          let length = MIN_MELD_SIZE;
+          length <= MAX_MELD_SIZE && start + length - 1 <= HIGHEST_RUN_POSITION;
+          length++
+        ) {
+          for (const window of this.buildRunWindow(
+            byValue,
+            jokers,
+            start,
+            length,
+          )) {
+            proposals.push(window);
           }
         }
       }
     }
 
-    return this.deduplicateCandidates(candidates);
+    // Keep every proposal the validator accepts, and fall back to the reversed
+    // order for runs (such as Joker,2,Ace,Joker) that only validate descending.
+    const valid: Card[][] = [];
+    for (const cards of proposals) {
+      if (MeldValidator.isValidRun(cards)) {
+        valid.push(cards);
+      } else {
+        const reversed = [...cards].reverse();
+        if (MeldValidator.isValidRun(reversed)) valid.push(reversed);
+      }
+    }
+    return valid;
+  }
+
+  /**
+   * Fill one contiguous value window [start, start + length - 1] for a single
+   * suit. Every position is either the present card for that value or a joker;
+   * positions with no matching card must be jokers. Jokers may also stand in
+   * for a value that is present in hand (freeing that card for another meld),
+   * and a physical Ace (value 1) may also fill the high position (14). All
+   * placements keep jokers non-adjacent and within the hand's joker supply.
+   */
+  private buildRunWindow(
+    byValue: Map<number, Card>,
+    jokers: Card[],
+    start: number,
+    length: number,
+  ): Card[][] {
+    const slots: Array<Card | undefined> = [];
+    for (let offset = 0; offset < length; offset++) {
+      slots.push(this.cardForRunValue(byValue, start + offset));
+    }
+
+    const jokerLimit = Math.min(jokers.length, MAX_JOKERS_PER_MELD);
+    const results: Card[][] = [];
+    const jokerPositions: number[] = [];
+
+    const emit = (): void => {
+      // A run needs at least one regular card.
+      if (jokerPositions.length === length) return;
+
+      if (jokerPositions.length === 0) {
+        results.push(slots as Card[]);
+        return;
+      }
+
+      for (const jokerChoice of this.getCombinations(
+        jokers,
+        jokerPositions.length,
+      )) {
+        const sequence: Card[] = new Array(length);
+        let jokerIdx = 0;
+        for (let offset = 0; offset < length; offset++) {
+          if (jokerPositions.includes(offset)) {
+            sequence[offset] = jokerChoice[jokerIdx++];
+          } else {
+            sequence[offset] = slots[offset]!;
+          }
+        }
+        results.push(sequence);
+      }
+    };
+
+    const walk = (
+      offset: number,
+      jokerCount: number,
+      previousWasJoker: boolean,
+    ): void => {
+      if (offset === length) {
+        emit();
+        return;
+      }
+
+      const present = slots[offset] !== undefined;
+
+      // Option A: use the present card (when there is one).
+      if (present) walk(offset + 1, jokerCount, false);
+
+      // Option B: place a joker (never adjacent to another joker, within the
+      // per-meld and per-hand ceilings).
+      if (!previousWasJoker && jokerCount < jokerLimit) {
+        jokerPositions.push(offset);
+        walk(offset + 1, jokerCount + 1, true);
+        jokerPositions.pop();
+      }
+    };
+
+    walk(0, 0, false);
+    return results;
+  }
+
+  private cardForRunValue(
+    byValue: Map<number, Card>,
+    value: number,
+  ): Card | undefined {
+    const direct = byValue.get(value);
+    if (direct) return direct;
+    // A physical Ace (value 1) can also represent the high Ace (value 14).
+    if (value === ACE_HIGH_VALUE) return byValue.get(1);
+    return undefined;
   }
 
   private calculateMeldPriority(meld: Card[], type: string): number {
@@ -1100,7 +1406,9 @@ export class AIPlayer {
     const jokerCount = meld.filter((c) => this.isJoker(c)).length;
     priority += jokerCount * 5;
     if (type === "RUN") priority += 3;
-    const highValueCards = meld.filter((c) => !this.isJoker(c) && this.getCardPoints(c) >= 10);
+    const highValueCards = meld.filter(
+      (c) => !this.isJoker(c) && this.getCardPoints(c) >= 10,
+    );
     priority += highValueCards.length * 2;
     return priority;
   }
@@ -1239,7 +1547,7 @@ export class AIPlayer {
 
   private getAllTableMelds(
     logic: IRemiGame,
-    state: any,
+    state: GameStateSnapshot,
   ): Array<{ cards: Card[]; owner: number; index: number }> {
     const allMelds: Array<{ cards: Card[]; owner: number; index: number }> = [];
 
@@ -1297,8 +1605,26 @@ export class AIPlayer {
       }
     }
 
-    while (jokerIdx < jokers.length) {
-      result.push(jokers[jokerIdx++]);
+    // Place any surplus jokers. A run ascends to the high Ace (value 14) and
+    // nothing may follow it, so when there is no room left above the top card
+    // the jokers go in front of the run (e.g. K,A + Joker -> Joker,K,A == Q,K,A)
+    // instead of being appended past the Ace.
+    const remainingJokers = jokers.length - jokerIdx;
+    if (remainingJokers > 0) {
+      const lastRegular = regulars[regulars.length - 1];
+      const lastValue =
+        lastRegular.value === 1 && hasHighCards ? 14 : lastRegular.value;
+      if (lastValue + remainingJokers <= 14) {
+        while (jokerIdx < jokers.length) {
+          result.push(jokers[jokerIdx++]);
+        }
+      } else {
+        const front: Card[] = [];
+        while (jokerIdx < jokers.length) {
+          front.push(jokers[jokerIdx++]);
+        }
+        result.unshift(...front);
+      }
     }
 
     return result;
@@ -1388,11 +1714,7 @@ export class AIPlayer {
 
   private getCardPoints(card: Card): number {
     if (this.isJoker(card)) return 25;
-    if (card.value === 1) return 10;
-    if (card.value >= 2 && card.value <= 10) return card.value;
-    if (card.value >= 11 && card.value <= 13) return 10;
-    if (card.value === 14) return 10;
-    return 0;
+    return pointsForValue(card.value);
   }
 
   private calcScore(meld: Card[]): number {
@@ -1423,15 +1745,32 @@ export class AIPlayer {
   }
 
   private getCombinations<T>(arr: T[], size: number): T[][] {
-    if (size > arr.length) return [];
-    if (size === 1) return arr.map((i) => [i]);
+    const n = arr.length;
+    if (size > n) return [];
 
     const result: T[][] = [];
-    for (let i = 0; i < arr.length - size + 1; i++) {
-      const head = arr[i];
-      const tailCombinations = this.getCombinations(arr.slice(i + 1), size - 1);
-      tailCombinations.forEach((tail) => result.push([head, ...tail]));
-    }
+    if (size <= 0) return result;
+    if (size === 1) return arr.map((i) => [i]);
+
+    // Index-based enumeration: same combinations in the same lexicographic
+    // order as the previous slice/spread recursion, but without allocating a
+    // sliced sub-array at every recursion level (which produced thousands of
+    // throwaway arrays per solve).
+    const indices: number[] = new Array(size);
+    const collect = (start: number, depth: number): void => {
+      if (depth === size) {
+        const combo = new Array<T>(size);
+        for (let k = 0; k < size; k++) combo[k] = arr[indices[k]];
+        result.push(combo);
+        return;
+      }
+      for (let i = start; i <= n - (size - depth); i++) {
+        indices[depth] = i;
+        collect(i + 1, depth + 1);
+      }
+    };
+    collect(0, 0);
+
     return result;
   }
 
@@ -1513,8 +1852,26 @@ export class AIPlayer {
       }
     }
 
-    while (jokerIdx < jokers.length) {
-      result.push(jokers[jokerIdx++]);
+    // Place any surplus jokers. A run ascends to the high Ace (value 14) and
+    // nothing may follow it, so when there is no room left above the top card
+    // the jokers go in front of the run (e.g. K,A + Joker -> Joker,K,A == Q,K,A)
+    // instead of being appended past the Ace.
+    const remainingJokers = jokers.length - jokerIdx;
+    if (remainingJokers > 0) {
+      const lastRegular = regulars[regulars.length - 1];
+      const lastValue =
+        lastRegular.value === 1 && hasHighCards ? 14 : lastRegular.value;
+      if (lastValue + remainingJokers <= 14) {
+        while (jokerIdx < jokers.length) {
+          result.push(jokers[jokerIdx++]);
+        }
+      } else {
+        const front: Card[] = [];
+        while (jokerIdx < jokers.length) {
+          front.push(jokers[jokerIdx++]);
+        }
+        result.unshift(...front);
+      }
     }
 
     return result;
@@ -1540,7 +1897,7 @@ export class AIPlayer {
       const v1 = current.card.value;
       const v2 = next.card.value;
 
-      let diff = v2 - v1;
+      const diff = v2 - v1;
       let validStep = false;
       let stepDirectionIsAscending = true;
       let thisStepUsesHighAce: boolean | null = null;

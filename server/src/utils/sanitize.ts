@@ -6,7 +6,11 @@ const STRIP_REGEX = /[\p{Cc}\p{Cf}\p{Co}\p{Cs}]/gu;
 // Strip emoji: extended pictographic + regional indicators (flag emoji).
 const EMOJI_REGEX = /[\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}]/gu;
 
-function sanitizeDisplayText(input: string, minLen: number, maxLen: number): string {
+function sanitizeDisplayText(
+  input: string,
+  minLen: number,
+  maxLen: number,
+): string {
   if (typeof input !== "string") return "";
   // 1. NFC: fold combining sequences into precomposed form (e + U+0301 -> é)
   let text = input.normalize("NFC");
@@ -47,7 +51,5 @@ export function sanitizeChatMessage(input: string): string {
 // For logs: strip newlines + control/format chars to prevent log injection.
 export function sanitizeForLog(input: string): string {
   if (typeof input !== "string") return "";
-  return input
-    .replace(/[\r\n\t]/g, " ")
-    .replace(/[\p{Cc}\p{Cf}]/gu, "");
+  return input.replace(/[\r\n\t]/g, " ").replace(/[\p{Cc}\p{Cf}]/gu, "");
 }

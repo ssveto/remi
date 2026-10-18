@@ -52,6 +52,23 @@ const logger = pino({
     return correlationId ? { correlationId } : {};
   },
 
+  // Never write credentials to disk/console. Room passwords, session tokens
+  // and JWTs can otherwise leak into logs when inbound socket payloads are
+  // logged at debug level (see the wrapHandler helpers).
+  redact: {
+    paths: [
+      "data.password",
+      "data.sessionToken",
+      "data.token",
+      "*.password",
+      "*.sessionToken",
+      "*.token",
+      "*.accessToken",
+      "*.refreshToken",
+    ],
+    censor: "[redacted]",
+  },
+
   transport: {
     targets,
   },

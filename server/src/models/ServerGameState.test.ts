@@ -25,89 +25,22 @@ function createPlayerNames(playerIds: string[]): Map<string, string> {
   return names;
 }
 
-// // Test helper to create valid cards
-// function createTestCard(suit: string = "HEART", value: number = 5): any {
-//   return {
-//     id: `card_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
-//     suit,
-//     value,
-//     isFaceUp: true,
-//   };
-// }
+// Helper to create card data
+function card(suit: string, value: number, id = `${suit}-${value}`): any {
+  return { id, suit, value, isFaceUp: true };
+}
+
+// Overwrite a player's hand with known cards so tests are deterministic
+function setHand(game: ServerGameState, playerId: string, cards: any[]): void {
+  const hand = (game as any).getPlayerHand(playerId);
+  hand.length = 0;
+  hand.push(...cards);
+}
 
 // Helper function to safely get player hand
 function getPlayerHand(game: ServerGameState, playerId: string): any[] {
   const state = game.getState(playerId);
   return state.myHand ?? [];
-}
-
-// Find melds from hand totaling at least 51 points (opening requirement)
-function findOpeningMelds(hand: any[]): string[][] | null {
-  // Jokers (value 14, JOKER_RED/JOKER_BLACK suit) can only appear once per meld;
-  // excluding them keeps the generated melds always valid.
-  hand = hand.filter((c: any) => !isJoker(c));
-  const cardValue = (c: any) => c.value;
-  const meldScore = (ids: string[]) =>
-    ids.reduce((sum, id) => {
-      const card = hand.find((c: any) => c.id === id);
-      return sum + (card ? cardValue(card) : 0);
-    }, 0);
-
-  // Collect all sets (3+ same value) sorted by value descending.
-  // A valid set needs distinct suits (only one card per suit/value).
-  const byValue = new Map<number, any[]>();
-  for (const card of hand) {
-    const cards = byValue.get(card.value) || [];
-    cards.push(card);
-    byValue.set(card.value, cards);
-  }
-  const sets: string[][] = [];
-  for (const [, cards] of byValue) {
-    const bySuit = new Map<string, any>();
-    for (const c of cards) bySuit.set(c.suit, c);
-    const uniqueSuits = [...bySuit.values()];
-    if (uniqueSuits.length >= 3) {
-      sets.push(uniqueSuits.slice(0, 4).map((c: any) => c.id));
-    }
-  }
-  sets.sort((a, b) => meldScore(b) - meldScore(a));
-
-  // Try combinations: start with highest scoring sets
-  const used = new Set<string>();
-  const chosen: string[][] = [];
-  let total = 0;
-  for (const s of sets) {
-    if (total >= 51) break;
-    chosen.push(s);
-    total += meldScore(s);
-    s.forEach((id) => used.add(id));
-  }
-  if (total >= 51) return chosen;
-
-  // If sets are not enough, also look for runs
-  const remaining = hand.filter((c: any) => !used.has(c.id));
-  const bySuit = new Map<string, any[]>();
-  for (const card of remaining) {
-    const cards = bySuit.get(card.suit) || [];
-    cards.push(card);
-    bySuit.set(card.suit, cards);
-  }
-  for (const [, cards] of bySuit) {
-    cards.sort((a: any, b: any) => a.value - b.value);
-    for (let i = 0; i <= cards.length - 3; i++) {
-      if (
-        cards[i + 1].value === cards[i].value + 1 &&
-        cards[i + 2].value === cards[i].value + 2
-      ) {
-        const run = [cards[i].id, cards[i + 1].id, cards[i + 2].id];
-        chosen.push(run);
-        total += meldScore(run);
-        if (total >= 51) return chosen;
-      }
-    }
-  }
-
-  return total >= 51 ? chosen : null;
 }
 
 // Helper function to safely get hand size
@@ -200,6 +133,26 @@ describe("ServerGameState", () => {
     });
   });
 
+  describe("diagnostic accessors", () => {
+    it("getVersion starts at 1 and grows as the game mutates", () => {
+      const game = new ServerGameState(playerIds, playerNames);
+
+      expect(game.getVersion()).toBe(1);
+      completeTurn(game, playerIds[0]);
+      expect(game.getVersion()).toBeGreaterThan(1);
+    });
+
+    it("getHandSizes and getOpenedPlayerIds reflect current state", () => {
+      const game = new ServerGameState(playerIds, playerNames);
+
+      expect(game.getHandSizes()).toEqual({
+        [playerIds[0]]: GAME_CONFIG.STARTING_PLAYER_HAND_SIZE,
+        [playerIds[1]]: GAME_CONFIG.INITIAL_HAND_SIZE,
+      });
+      expect(game.getOpenedPlayerIds()).toEqual([]);
+    });
+  });
+
   describe("drawCard", () => {
     it("should draw card from deck successfully", () => {
       const game = new ServerGameState(playerIds, playerNames);
@@ -241,6 +194,52 @@ describe("ServerGameState", () => {
 
       expect(result.success).toBe(false);
       expect(result.error?.code).toBe(ErrorCode.WRONG_PHASE);
+    });
+  });
+
+  describe("deck recycle metric guard", () => {
+    it("counts a reshuffle when the draw pile is empty", () => {
+      const game = new ServerGameState(playerIds, playerNames, 1);
+      const g = game as any;
+
+      g.drawPile = [];
+      g.discardPile = [
+        { id: "d1", suit: "HEART", value: 5, isFaceUp: true },
+        { id: "d2", suit: "CLUB", value: 6, isFaceUp: true },
+      ];
+
+      expect(game.getDeckRecycleCount()).toBe(0);
+      g.shuffleDiscardIntoDeck();
+
+      expect(game.getDeckRecycleCount()).toBe(1);
+      // Top discard card is preserved; the rest move to the draw pile.
+      expect(g.discardPile).toHaveLength(1);
+      expect(g.drawPile).toHaveLength(1);
+    });
+
+    it("does not count and does not throw when the discard pile is empty", () => {
+      const game = new ServerGameState(playerIds, playerNames, 1);
+      const g = game as any;
+      g.drawPile = [];
+      g.discardPile = [];
+
+      expect(() => g.shuffleDiscardIntoDeck()).not.toThrow();
+      expect(game.getDeckRecycleCount()).toBe(0);
+    });
+
+    it("resets the counter on a new round", () => {
+      const game = new ServerGameState(playerIds, playerNames, 5);
+      const g = game as any;
+      g.drawPile = [];
+      g.discardPile = [
+        { id: "d1", suit: "HEART", value: 5, isFaceUp: true },
+        { id: "d2", suit: "CLUB", value: 6, isFaceUp: true },
+      ];
+      g.shuffleDiscardIntoDeck();
+      expect(game.getDeckRecycleCount()).toBe(1);
+
+      game.startNewRound();
+      expect(game.getDeckRecycleCount()).toBe(0);
     });
   });
 
@@ -378,12 +377,15 @@ describe("ServerGameState", () => {
       // Draw from discard
       game.drawFromDiscard(playerIds[1]);
 
-      // Lay melds (if possible)
-      const hand = getPlayerHand(game, playerIds[1]);
-      const meldIds = findOpeningMelds(hand);
-      if (meldIds) {
-        game.layMelds(playerIds[1], meldIds);
-      }
+      // Lay a deterministic opening meld; the undo snapshot must survive it
+      const tens = [card("HEART", 10), card("DIAMOND", 10), card("SPADE", 10)];
+      const kings = [card("HEART", 13), card("DIAMOND", 13), card("SPADE", 13)];
+      setHand(game, playerIds[1], [...tens, ...kings, card("CLUB", 2)]);
+      const laid = game.layMelds(playerIds[1], [
+        tens.map((c) => c.id),
+        kings.map((c) => c.id),
+      ]);
+      expect(laid.success).toBe(true);
 
       // Undo still succeeds — the undo snapshot survives layMelds
       const undoResult = game.undoSpecialDraw(playerIds[1]);
@@ -432,6 +434,44 @@ describe("ServerGameState", () => {
       handBefore.forEach((c) => {
         expect(handAfter.some((hc) => hc.id === c.id)).toBe(true);
       });
+    });
+
+    it("rejects a discard after drawing from discard, then undo restores the pile and draws from the deck", () => {
+      const game = new ServerGameState(playerIds, playerNames);
+      const raw = game as any;
+      for (const pid of playerIds) {
+        completeTurn(game, pid);
+      }
+      completeTurn(game, playerIds[0]);
+
+      const pileBefore = raw.discardPile.length;
+      const drawPileBefore = raw.drawPile.length;
+      const handBefore = getHandSize(game, playerIds[1]);
+
+      const drawResult = game.drawFromDiscard(playerIds[1]);
+      expect(drawResult.success).toBe(true);
+      const drawnId = drawResult.card!.id;
+      expect(raw.drewFromDiscard).toBe(true);
+
+      // Any discard is rejected while the constraint is active.
+      const hand = getPlayerHand(game, playerIds[1]);
+      const regular = hand.find((c: any) => !isJoker(c) && c.id !== drawnId)!;
+      const rejected = game.discardCard(playerIds[1], regular.id);
+      expect(rejected.success).toBe(false);
+      expect(rejected.error?.code).toBe(ErrorCode.INVALID_MOVE);
+
+      // Reverse: the card returns to the top of the discard pile...
+      const undoResult = game.undoSpecialDraw(playerIds[1]);
+      expect(undoResult.success).toBe(true);
+      expect(undoResult.newCard).toBeDefined();
+      expect(undoResult.newCard!.id).not.toBe(drawnId);
+      expect(raw.discardPile).toHaveLength(pileBefore);
+      expect(raw.discardPile[raw.discardPile.length - 1].id).toBe(drawnId);
+      expect(raw.drewFromDiscard).toBe(false);
+
+      // ...and the player draws from the deck instead (pile shrinks by one).
+      expect(raw.drawPile).toHaveLength(drawPileBefore - 1);
+      expect(getHandSize(game, playerIds[1])).toBe(handBefore + 1);
     });
   });
 
@@ -569,6 +609,167 @@ describe("ServerGameState", () => {
       expect(result.success).toBe(false);
       expect(result.error?.code).toBe(ErrorCode.WRONG_PHASE);
     });
+
+    it("rejects discarding a regular card that would leave a lone joker", () => {
+      const game = new ServerGameState(playerIds, playerNames);
+      const raw = game as any;
+      raw.playersOpened.add(playerIds[0]);
+
+      const regular = { id: "reg-1", suit: "HEART", value: 5, isFaceUp: true };
+      const joker = {
+        id: "joker-only",
+        suit: "JOKER_RED",
+        value: 14,
+        isFaceUp: true,
+      };
+      setHand(game, playerIds[0], [regular, joker]);
+
+      const result = game.discardCard(playerIds[0], regular.id);
+
+      expect(result.success).toBe(false);
+      expect(result.error?.code).toBe(ErrorCode.JOKER_LAST_CARD);
+      // Card stays in hand and never lands on the discard pile.
+      expect(getHandSize(game, playerIds[0])).toBe(2);
+      expect(raw.discardPile).toHaveLength(0);
+    });
+
+    it("treats a joker discard as ordinary with only two cards", () => {
+      const game = new ServerGameState(playerIds, playerNames);
+      const raw = game as any;
+      raw.playersOpened.add(playerIds[0]);
+
+      const regular = { id: "reg-1", suit: "HEART", value: 5, isFaceUp: true };
+      const joker = {
+        id: "joker-only",
+        suit: "JOKER_RED",
+        value: 14,
+        isFaceUp: true,
+      };
+      setHand(game, playerIds[0], [regular, joker]);
+
+      // Two cards: the regular is the last regular card (undiscardable while a
+      // joker is held), so the joker is an ordinary discard with no bonus.
+      const jokerDiscard = game.discardCard(playerIds[0], joker.id);
+      expect(jokerDiscard.success).toBe(true);
+      expect(jokerDiscard.jokerDiscardBonus).toBeUndefined();
+      expect(raw.jokerDiscardPending).toBe(false);
+
+      // Turn advanced and the player kept the regular card.
+      expect(getHandSize(game, playerIds[0])).toBe(1);
+      expect(game.getState(playerIds[0]).currentPlayerId).toBe(playerIds[1]);
+    });
+
+    it("allows discarding a regular when the hand keeps two cards", () => {
+      const game = new ServerGameState(playerIds, playerNames);
+      const raw = game as any;
+      raw.playersOpened.add(playerIds[0]);
+
+      const r1 = { id: "reg-1", suit: "HEART", value: 5, isFaceUp: true };
+      const r2 = { id: "reg-2", suit: "HEART", value: 6, isFaceUp: true };
+      const joker = {
+        id: "joker-only",
+        suit: "JOKER_RED",
+        value: 14,
+        isFaceUp: true,
+      };
+      setHand(game, playerIds[0], [r1, r2, joker]);
+
+      const result = game.discardCard(playerIds[0], r1.id);
+
+      expect(result.success).toBe(true);
+      expect(getHandSize(game, playerIds[0])).toBe(2);
+    });
+
+    it("rejects discarding the last regular card while jokers remain", () => {
+      const game = new ServerGameState(playerIds, playerNames);
+      const raw = game as any;
+      raw.playersOpened.add(playerIds[0]);
+
+      const reg = { id: "reg-1", suit: "HEART", value: 5, isFaceUp: true };
+      const j1 = { id: "j1", suit: "JOKER_RED", value: 14, isFaceUp: true };
+      const j2 = { id: "j2", suit: "JOKER_BLACK", value: 14, isFaceUp: true };
+      setHand(game, playerIds[0], [reg, j1, j2]);
+
+      // Discarding the only regular card would leave [joker, joker] -> rejected,
+      // so a hand can never become all-jokers.
+      const result = game.discardCard(playerIds[0], reg.id);
+      expect(result.success).toBe(false);
+      expect(result.error?.code).toBe(ErrorCode.JOKER_LAST_CARD);
+      expect(getHandSize(game, playerIds[0])).toBe(3);
+      expect(raw.discardPile).toHaveLength(0);
+    });
+
+    it("treats a joker discard as ordinary on a full 15-card hand", () => {
+      const game = new ServerGameState(playerIds, playerNames);
+      const raw = game as any;
+      raw.playersOpened.add(playerIds[0]);
+
+      const cards = Array.from({ length: 14 }, (_, i) => ({
+        id: `r${i}`,
+        suit: "HEART",
+        value: (i % 13) + 1,
+        isFaceUp: true,
+      }));
+      const joker = { id: "j15", suit: "JOKER_RED", value: 14, isFaceUp: true };
+      setHand(game, playerIds[0], [...cards, joker]);
+
+      const result = game.discardCard(playerIds[0], joker.id);
+      expect(result.success).toBe(true);
+      expect(result.jokerDiscardBonus).toBeUndefined();
+      expect(raw.jokerDiscardPending).toBe(false);
+    });
+
+    it("rejects a bonus discard that would leave a lone joker but allows the other joker", () => {
+      const game = new ServerGameState(playerIds, playerNames);
+      const raw = game as any;
+      raw.playersOpened.add(playerIds[0]);
+
+      const j1 = { id: "j1", suit: "JOKER_RED", value: 14, isFaceUp: true };
+      const reg = { id: "reg-1", suit: "HEART", value: 5, isFaceUp: true };
+      const j2 = { id: "j2", suit: "JOKER_BLACK", value: 14, isFaceUp: true };
+      setHand(game, playerIds[0], [j1, reg, j2]);
+
+      // Discard a joker -> bonus discard pending, hand is now [reg, j2].
+      const jokerDiscard = game.discardCard(playerIds[0], j1.id);
+      expect(jokerDiscard.success).toBe(true);
+      expect(jokerDiscard.jokerDiscardBonus).toBe(true);
+
+      // The bonus discard of the regular would leave a lone joker -> rejected,
+      // and neither the hand, the pile, nor the pending flag may change.
+      const pileBefore = raw.discardPile.length;
+      const rejected = game.discardCard(playerIds[0], reg.id);
+      expect(rejected.success).toBe(false);
+      expect(rejected.error?.code).toBe(ErrorCode.JOKER_LAST_CARD);
+      expect(getHandSize(game, playerIds[0])).toBe(2);
+      expect(raw.discardPile).toHaveLength(pileBefore);
+      expect(raw.jokerDiscardPending).toBe(true);
+
+      // Bonus-discarding the other joker is fine and ends the turn.
+      const allowed = game.discardCard(playerIds[0], j2.id);
+      expect(allowed.success).toBe(true);
+      expect(raw.jokerDiscardPending).toBe(false);
+    });
+
+    it("applies the lone-joker rejection to unopened players too", () => {
+      const game = new ServerGameState(playerIds, playerNames);
+      // playerIds[0] has NOT opened.
+      const regular = { id: "reg-1", suit: "HEART", value: 5, isFaceUp: true };
+      const joker = {
+        id: "joker-1",
+        suit: "JOKER_RED",
+        value: 14,
+        isFaceUp: true,
+      };
+      setHand(game, playerIds[0], [regular, joker]);
+
+      const rejected = game.discardCard(playerIds[0], regular.id);
+      expect(rejected.success).toBe(false);
+      expect(rejected.error?.code).toBe(ErrorCode.JOKER_LAST_CARD);
+
+      // The joker itself may go; it leaves the regular, not a lone joker.
+      const allowed = game.discardCard(playerIds[0], joker.id);
+      expect(allowed.success).toBe(true);
+    });
   });
 
   describe("forceDiscardForTimeout", () => {
@@ -592,13 +793,22 @@ describe("ServerGameState", () => {
       const game = new ServerGameState(playerIds, playerNames);
       const raw = game as any;
 
-      // Discard a joker on the starting turn (MELD phase) → bonus pending
-      const hand = getPlayerHand(game, playerIds[0]);
-      let jokerCard = hand.find((c) => isJoker(c));
-      if (!jokerCard) {
-        jokerCard = { id: "j1", suit: "JOKER_RED", value: 14, isFaceUp: true };
-        hand.push(jokerCard);
-      }
+      // Only an opened player gets the joker bonus discard.
+      raw.playersOpened.add(playerIds[0]);
+
+      // Opened player with a normal-sized (4-card) hand holding a joker.
+      const jokerCard = {
+        id: "j1",
+        suit: "JOKER_RED",
+        value: 14,
+        isFaceUp: true,
+      };
+      setHand(game, playerIds[0], [
+        jokerCard,
+        { id: "r1", suit: "HEART", value: 5, isFaceUp: true },
+        { id: "r2", suit: "HEART", value: 6, isFaceUp: true },
+        { id: "r3", suit: "HEART", value: 7, isFaceUp: true },
+      ]);
       const discardResult = game.discardCard(playerIds[0], jokerCard.id);
       expect(discardResult.jokerDiscardBonus).toBe(true);
       expect(raw.jokerDiscardPending).toBe(true);
@@ -608,6 +818,53 @@ describe("ServerGameState", () => {
       expect(result.success).toBe(true);
       expect(raw.jokerDiscardPending).toBe(false);
       expect(game.getState(playerIds[0]).currentPlayerId).toBe(playerIds[1]);
+    });
+
+    it("should treat a joker discard as ordinary for an unopened player", () => {
+      const game = new ServerGameState(playerIds, playerNames);
+      const raw = game as any;
+
+      // playerIds[0] has NOT opened.
+      const hand = getPlayerHand(game, playerIds[0]);
+      let jokerCard = hand.find((c) => isJoker(c));
+      if (!jokerCard) {
+        jokerCard = {
+          id: "j-unopened",
+          suit: "JOKER_RED",
+          value: 14,
+          isFaceUp: true,
+        };
+        hand.push(jokerCard);
+      }
+
+      const result = game.discardCard(playerIds[0], jokerCard.id);
+      expect(result.success).toBe(true);
+      expect(result.jokerDiscardBonus).toBeUndefined();
+      expect(raw.jokerDiscardPending).toBe(false);
+      // Ordinary discard → turn advanced.
+      expect(game.getState(playerIds[0]).currentPlayerId).toBe(playerIds[1]);
+    });
+
+    it("should reject discarding a joker as the last card of an opened player", () => {
+      const game = new ServerGameState(playerIds, playerNames);
+      const raw = game as any;
+      raw.playersOpened.add(playerIds[0]);
+
+      // Force down to a single joker.
+      const joker = {
+        id: "j-only",
+        suit: "JOKER_RED",
+        value: 14,
+        isFaceUp: true,
+      };
+      setHand(game, playerIds[0], [joker]);
+
+      const result = game.discardCard(playerIds[0], joker.id);
+      expect(result.success).toBe(false);
+      expect(raw.jokerDiscardPending).toBe(false);
+      // Card returned to hand and not left on the discard pile.
+      expect(getHandSize(game, playerIds[0])).toBe(1);
+      expect(raw.discardPile).toHaveLength(0);
     });
 
     it("should clear the drew-from-discard constraint and advance", () => {
@@ -654,103 +911,92 @@ describe("ServerGameState", () => {
   });
 
   describe("layMelds", () => {
-    it("should lay melds successfully", () => {
+    it("lays valid melds, opens the player, removes the cards, and stays in MELD", () => {
       const game = new ServerGameState(playerIds, playerNames);
       completeFirstCycle(game);
       game.drawCard(playerIds[0]);
 
-      const hand = getPlayerHand(game, playerIds[0]);
-      const meldIds = findOpeningMelds(hand);
-      if (!meldIds) return; // no valid meld in this random hand
+      // Deterministic hand: a 10-set + a K-set (60 opening points) plus a spare.
+      // canLayMelds forbids laying every card in hand, hence the spare.
+      const tens = [card("HEART", 10), card("DIAMOND", 10), card("SPADE", 10)];
+      const kings = [card("HEART", 13), card("DIAMOND", 13), card("SPADE", 13)];
+      setHand(game, playerIds[0], [...tens, ...kings, card("CLUB", 2)]);
 
+      const meldIds = [tens.map((c) => c.id), kings.map((c) => c.id)];
       const result = game.layMelds(playerIds[0], meldIds);
 
       expect(result.success).toBe(true);
-      expect(result.melds).toBeDefined();
+      expect(result.melds).toHaveLength(2);
+      expect(getHandSize(game, playerIds[0])).toBe(1);
+      expect(game.getOpenedPlayerIds()).toEqual([playerIds[0]]);
+      // Still in MELD phase: the player must discard to end the turn
+      expect(game.getState(playerIds[0]).phase).toBe(GamePhase.MELD);
     });
 
-    it("should mark player as opened after laying melds", () => {
+    it("rejects melding away the last regular card while jokers remain", () => {
       const game = new ServerGameState(playerIds, playerNames);
       completeFirstCycle(game);
       game.drawCard(playerIds[0]);
 
-      const hand = getPlayerHand(game, playerIds[0]);
-      const meldIds = findOpeningMelds(hand);
-      if (!meldIds) return;
+      const run = [card("HEART", 5), card("HEART", 6), card("HEART", 7)];
+      setHand(game, playerIds[0], [...run, card("JOKER_RED", 14)]);
+      (game as any).playersOpened.add(playerIds[0]); // already opened
 
-      game.layMelds(playerIds[0], meldIds);
+      // Melding the run would leave only the joker in hand -> rejected.
+      const result = game.layMelds(playerIds[0], [run.map((c) => c.id)]);
 
-      const state = game.getState(playerIds[0]);
-      const player = state.players.find((p) => p.id === playerIds[0]);
-      expect(player?.hasOpened).toBe(true);
-    });
-
-    it("should remove cards from hand after laying melds", () => {
-      const game = new ServerGameState(playerIds, playerNames);
-      completeFirstCycle(game);
-      game.drawCard(playerIds[0]);
-
-      const hand = getPlayerHand(game, playerIds[0]);
-      const beforeHandSize = hand.length;
-      const meldIds = findOpeningMelds(hand);
-      if (!meldIds) return;
-
-      const meldCardCount = meldIds.reduce((sum, ids) => sum + ids.length, 0);
-      game.layMelds(playerIds[0], meldIds);
-
-      expect(getHandSize(game, playerIds[0])).toBe(
-        beforeHandSize - meldCardCount,
-      );
+      expect(result.success).toBe(false);
+      expect(result.error?.code).toBe(ErrorCode.JOKER_LAST_CARD);
+      expect(getHandSize(game, playerIds[0])).toBe(4);
     });
   });
 
   describe("addToMeld", () => {
-    it("should add card to existing meld", () => {
+    it("adds a matching card to an existing meld", () => {
       const game = new ServerGameState(playerIds, playerNames);
       completeFirstCycle(game);
       game.drawCard(playerIds[0]);
 
-      // First lay melds (find melds meeting opening requirement)
-      const hand = getPlayerHand(game, playerIds[0]);
-      const meldIds = findOpeningMelds(hand);
-      if (!meldIds) return;
+      // Open with a 10-set + K-set, holding a CLUB 10 to complete the 10-set.
+      const tens = [card("HEART", 10), card("DIAMOND", 10), card("SPADE", 10)];
+      const kings = [card("HEART", 13), card("DIAMOND", 13), card("SPADE", 13)];
+      setHand(game, playerIds[0], [
+        ...tens,
+        ...kings,
+        card("CLUB", 10),
+        card("CLUB", 2),
+      ]);
 
-      game.layMelds(playerIds[0], meldIds);
+      const laid = game.layMelds(playerIds[0], [
+        tens.map((c) => c.id),
+        kings.map((c) => c.id),
+      ]);
+      expect(laid.success).toBe(true);
 
-      // The meld is at index 0 — find an extension card in remaining hand
-      const meld = game
-        .getState(playerIds[0])
-        .players.find((p: any) => p.id === playerIds[0])?.melds?.[0];
-      if (!meld || meld.length === 0) return;
-
-      const newHand = getPlayerHand(game, playerIds[0]);
-      const meldValues = meld.map((c: any) => c.value);
-      const meldSuits = meld.map((c: any) => c.suit);
-      const isRun = new Set(meldSuits).size === 1;
-      const minVal = Math.min(...meldValues);
-      const maxVal = Math.max(...meldValues);
-
-      // Find a card that extends the meld (run: adjacent value, set: same value)
-      const extensionCard = newHand.find((c: any) => {
-        if (isRun && c.suit === meldSuits[0]) {
-          return c.value === minVal - 1 || c.value === maxVal + 1;
-        }
-        if (!isRun && c.value === meldValues[0]) {
-          return !meld.some((mc: any) => mc.id === c.id);
-        }
-        return false;
-      });
-
-      if (!extensionCard) return;
-
-      const result = game.addToMeld(
-        playerIds[0],
-        extensionCard.id,
-        playerIds[0],
-        0,
-      );
+      const result = game.addToMeld(playerIds[0], "CLUB-10", playerIds[0], 0);
 
       expect(result.success).toBe(true);
+    });
+
+    it("rejects adding the last regular card to a meld", () => {
+      const game = new ServerGameState(playerIds, playerNames);
+      completeFirstCycle(game);
+      game.drawCard(playerIds[0]);
+
+      const tens = [card("HEART", 10), card("DIAMOND", 10), card("SPADE", 10)];
+      const spare = card("CLUB", 10);
+      setHand(game, playerIds[0], [...tens, spare, card("JOKER_RED", 14)]);
+      (game as any).playersOpened.add(playerIds[0]);
+
+      const laid = game.layMelds(playerIds[0], [tens.map((c) => c.id)]);
+      expect(laid.success).toBe(true);
+
+      // Hand is now [CLUB 10, joker]; adding CLUB 10 would leave only the joker.
+      const result = game.addToMeld(playerIds[0], spare.id, playerIds[0], 0);
+
+      expect(result.success).toBe(false);
+      expect(result.error?.code).toBe(ErrorCode.JOKER_LAST_CARD);
+      expect(getHandSize(game, playerIds[0])).toBe(2);
     });
 
     it("should fail if card not in hand", () => {
@@ -838,15 +1084,6 @@ describe("ServerGameState", () => {
     });
   });
 
-  describe("Win Condition", () => {
-    it("should detect win when player empties hand with melds", () => {
-      //const game = new ServerGameState(playerIds, playerNames);
-      // This test would require manipulating the game state
-      // In real scenario, player lays melds then discards last card
-      // The result object should have roundOver: true and winner set
-    });
-  });
-
   describe("Round Management", () => {
     it("should start new round when current round ends", () => {
       const game = new ServerGameState(playerIds, playerNames);
@@ -900,12 +1137,62 @@ describe("ServerGameState", () => {
       expect(state.discardPileTop).toBeDefined();
     });
 
-    it("should only include correct player's hand in myHand", () => {
+    it("only exposes the requesting player's own hand in myHand", () => {
       const game = new ServerGameState(playerIds, playerNames);
+      const p0Hand = getPlayerHand(game, playerIds[0]);
+      const p1CardIds = new Set(
+        getPlayerHand(game, playerIds[1]).map((c: any) => c.id),
+      );
 
-      // Each player should only see their own hand
-      expect(getHandSize(game, playerIds[0])).toBeGreaterThan(0);
-      expect(getHandSize(game, playerIds[1])).toBeGreaterThan(0);
+      const state0 = game.getState(playerIds[0]);
+
+      expect(state0.myHand).toBeDefined();
+      const myHand = state0.myHand ?? [];
+      expect(myHand.map((c: any) => c.id)).toEqual(
+        p0Hand.map((c: any) => c.id),
+      );
+      // No card from the opponent's hand leaks into player 0's view
+      expect(myHand.some((c: any) => p1CardIds.has(c.id))).toBe(false);
+    });
+  });
+
+  describe("public payload size", () => {
+    it("grows as melds are laid and added to, within a sane per-broadcast ceiling", () => {
+      const game = new ServerGameState(playerIds, playerNames);
+      completeFirstCycle(game);
+      game.drawCard(playerIds[0]);
+
+      const emptySize = JSON.stringify(game.getPublicState()).length;
+
+      // Deterministic hand: a 10-set + K-set (60 opening points) plus a spare
+      // CLUB 10 to extend the first meld afterwards.
+      const tens = [card("HEART", 10), card("DIAMOND", 10), card("SPADE", 10)];
+      const kings = [card("HEART", 13), card("DIAMOND", 13), card("SPADE", 13)];
+      setHand(game, playerIds[0], [
+        ...tens,
+        ...kings,
+        card("CLUB", 10),
+        card("CLUB", 2),
+      ]);
+
+      const laid = game.layMelds(playerIds[0], [
+        tens.map((c) => c.id),
+        kings.map((c) => c.id),
+      ]);
+      expect(laid.success).toBe(true);
+
+      const withMelds = JSON.stringify(game.getPublicState()).length;
+
+      const added = game.addToMeld(playerIds[0], "CLUB-10", playerIds[0], 0);
+      expect(added.success).toBe(true);
+
+      const withAddedCard = JSON.stringify(game.getPublicState()).length;
+
+      // Every meld is serialized into the public update today (T2-2 target),
+      // so payload size tracks meld size. This guards against unnoticed bloat.
+      expect(withMelds).toBeGreaterThan(emptySize);
+      expect(withAddedCard).toBeGreaterThan(withMelds);
+      expect(withAddedCard).toBeLessThan(4000);
     });
   });
 

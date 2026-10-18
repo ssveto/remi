@@ -3,15 +3,9 @@ import Phaser from "phaser";
 import { NetworkManager } from "./network-manager";
 import { DEPTHS } from "../scenes/common";
 import { FONT_FAMILIES } from "./fonts";
+import { getActivePalette } from "./palette";
 
-const WHEEL_OPTIONS = [
-  "Djes",
-  "Ide li?",
-  "LOL",
-  "Mrs",
-  "Botina",
-  "GG",
-];
+const WHEEL_OPTIONS = ["Djes", "Ide li?", "LOL", "Mrs", "Botina", "GG"];
 
 const RADIUS = 180;
 const PILL_RADIUS = 18;
@@ -19,12 +13,11 @@ const TRIGGER_RADIUS = 45;
 const PILL_W = 150;
 const PILL_H = 46;
 
-const COLUMN_X = -165;       // shifts the whole column left, away from the thumb
-const COLUMN_Y_STEP = 55;   // vertical gap between stacked pills
+const COLUMN_X = -165; // shifts the whole column left, away from the thumb
+const COLUMN_Y_STEP = 55; // vertical gap between stacked pills
 const COLUMN_BOTTOM_Y = 100; // y of the pill closest to the trigger (index 0)
 const PTT_PILL_H = PILL_H + 20;
 const PTT_Y = -(TRIGGER_RADIUS + PTT_PILL_H / 2 + 20);
-
 
 function getOffsetForIndex(i: number, total: number): { x: number; y: number } {
   // Single column, stacked upward — closest option to the trigger at the
@@ -35,13 +28,19 @@ function getOffsetForIndex(i: number, total: number): { x: number; y: number } {
   };
 }
 
-// Palette — tweak to match your game's theme
-const COLOR_PILL = 0x16161f;
-const COLOR_PILL_HOVER = 0x2ecc71;
+// Palette — follows the active theme
 const COLOR_PILL_STROKE = 0xffffff;
 const COLOR_TRIGGER = 0xffffff;
 
 export class ChatWheel {
+  /** Pill surface + hover accent, read live from the active palette. */
+  private get pill(): number {
+    return getActivePalette().surface;
+  }
+  private get pillHover(): number {
+    return getActivePalette().primary;
+  }
+
   private scene: Phaser.Scene;
   private networkManager: NetworkManager;
   private container: Phaser.GameObjects.Container;
@@ -93,7 +92,7 @@ export class ChatWheel {
     this.wheelOptions = options ?? WHEEL_OPTIONS;
 
     this.onStartTalking = onStartTalking;
-    this.onStopTalking = onStopTalking
+    this.onStopTalking = onStopTalking;
     this.onWheelOpen = onWheelOpen;
     this.onWheelClose = onWheelClose;
 
@@ -115,13 +114,15 @@ export class ChatWheel {
     this.container.add(this.trigger);
 
     this.chatIcon = scene.add
-      .text(0, 0, "💬", { fontSize: "34px", padding: { top: 6, bottom: 2, left: 2, right: 2 } })
+      .text(0, 0, "💬", {
+        fontSize: "34px",
+        padding: { top: 6, bottom: 2, left: 2, right: 2 },
+      })
       .setOrigin(0.5)
       .setAlpha(0.7);
     this.container.add(this.chatIcon);
 
     this.startBreathing();
-
 
     this.wheelOptions.forEach((label, i) => {
       const { x: ox, y: oy } = getOffsetForIndex(i, this.wheelOptions.length);
@@ -167,7 +168,7 @@ export class ChatWheel {
         hovered: false,
       });
 
-      this.drawPill(bg, COLOR_PILL, 0.92, false);
+      this.drawPill(bg, this.pill, 0.92, false);
     });
 
     this.onPointerUp = () => this.handlePointerUp();
@@ -178,37 +179,55 @@ export class ChatWheel {
       const pttContainer = scene.add.container(0, PTT_Y).setVisible(false);
 
       const shadow = scene.add.graphics();
-            shadow.fillStyle(0x000000, 0.35);
-            shadow.fillRoundedRect(-PILL_W / 2 + 2, -PTT_PILL_H / 2 + 4, PILL_W, PTT_PILL_H, PILL_RADIUS);
-            pttContainer.add(shadow);
+      shadow.fillStyle(0x000000, 0.35);
+      shadow.fillRoundedRect(
+        -PILL_W / 2 + 2,
+        -PTT_PILL_H / 2 + 4,
+        PILL_W,
+        PTT_PILL_H,
+        PILL_RADIUS,
+      );
+      pttContainer.add(shadow);
 
-            const bg = scene.add.graphics();
-            pttContainer.add(bg);
+      const bg = scene.add.graphics();
+      pttContainer.add(bg);
 
-            const text = scene.add
-              .text(0, 0, "🎤 Drzi da \n   govoris", {
-                fontSize: "19px",
-                fontFamily: FONT_FAMILIES.data,
-                color: "#ffffff",
-                align: "center",
-              })
-              .setOrigin(0.5)
-              .setShadow(0, 1, "#000000", 2, false, true);
-            pttContainer.add(text);
-            const hit = scene.add
-              .rectangle(0, 0, PILL_W, PTT_PILL_H, 0x000000, 0)
-              .setInteractive();
-            pttContainer.add(hit);
+      const text = scene.add
+        .text(0, 0, "🎤 Drzi da \n   govoris", {
+          fontSize: "19px",
+          fontFamily: FONT_FAMILIES.data,
+          color: "#ffffff",
+          align: "center",
+        })
+        .setOrigin(0.5)
+        .setShadow(0, 1, "#000000", 2, false, true);
+      pttContainer.add(text);
+      const hit = scene.add
+        .rectangle(0, 0, PILL_W, PTT_PILL_H, 0x000000, 0)
+        .setInteractive();
+      pttContainer.add(hit);
 
-            this.container.add(pttContainer);
-            this.pttPill = { container: pttContainer, bg, text, hovered: false, active: false };
-            hit.on("pointerdown", () => {
-              if (!this.isOpen || !this.pttPill || this.pttPill.active) return;
-              this.pttPill.active = true;
-              this.onStartTalking?.();
-            });
-            bg.fillStyle(COLOR_PILL, 0.92);
-            bg.fillRoundedRect(-PILL_W / 2, -PTT_PILL_H / 2, PILL_W, PTT_PILL_H, PILL_RADIUS);
+      this.container.add(pttContainer);
+      this.pttPill = {
+        container: pttContainer,
+        bg,
+        text,
+        hovered: false,
+        active: false,
+      };
+      hit.on("pointerdown", () => {
+        if (!this.isOpen || !this.pttPill || this.pttPill.active) return;
+        this.pttPill.active = true;
+        this.onStartTalking?.();
+      });
+      bg.fillStyle(this.pill, 0.92);
+      bg.fillRoundedRect(
+        -PILL_W / 2,
+        -PTT_PILL_H / 2,
+        PILL_W,
+        PTT_PILL_H,
+        PILL_RADIUS,
+      );
     }
 
     this.setupInput();
@@ -233,7 +252,6 @@ export class ChatWheel {
     // Global listeners so you can drag outside the dot and still select/release
     this.scene.input.on("pointerup", this.onPointerUp);
     this.scene.input.on("pointermove", this.onPointerMove);
-
   }
 
   private open(): void {
@@ -246,7 +264,7 @@ export class ChatWheel {
 
     this.options.forEach((opt, i) => {
       opt.hovered = false;
-      this.drawPill(opt.bg, COLOR_PILL, 0.92, false);
+      this.drawPill(opt.bg, this.pill, 0.92, false);
       opt.container.setScale(0).setVisible(true).setAlpha(0);
       this.scene.tweens.add({
         targets: opt.container,
@@ -262,9 +280,15 @@ export class ChatWheel {
       this.pttPill.hovered = false;
       this.pttPill.active = false;
       this.pttPill.bg.clear();
-      this.pttPill.bg.fillStyle(COLOR_PILL, 0.92);
-      this.pttPill.bg.fillRoundedRect(-PILL_W / 2, -PTT_PILL_H / 2, PILL_W, PTT_PILL_H, PILL_RADIUS);
-      this.pttPill.container.setScale(0).setVisible(true).setAlpha(0)
+      this.pttPill.bg.fillStyle(this.pill, 0.92);
+      this.pttPill.bg.fillRoundedRect(
+        -PILL_W / 2,
+        -PTT_PILL_H / 2,
+        PILL_W,
+        PTT_PILL_H,
+        PILL_RADIUS,
+      );
+      this.pttPill.container.setScale(0).setVisible(true).setAlpha(0);
       this.scene.tweens.add({
         targets: this.pttPill.container,
         scaleX: 1,
@@ -311,7 +335,6 @@ export class ChatWheel {
           this.pttPill!.container.setVisible(false);
         },
       });
-
     }
     this.onWheelClose?.();
   }
@@ -324,15 +347,15 @@ export class ChatWheel {
     const localY = pointer.y - this.container.y;
 
     // Check left-column options first
-        for (const opt of this.options) {
-          const dx = localX - opt.centerX;
-          const dy = localY - opt.centerY;
-          if (Math.abs(dx) < PILL_W / 2 && Math.abs(dy) < PILL_H / 2) {
-            this.selectOption(opt);
-            this.close();
-            return;
-          }
-        }
+    for (const opt of this.options) {
+      const dx = localX - opt.centerX;
+      const dy = localY - opt.centerY;
+      if (Math.abs(dx) < PILL_W / 2 && Math.abs(dy) < PILL_H / 2) {
+        this.selectOption(opt);
+        this.close();
+        return;
+      }
+    }
 
     this.close();
   }
@@ -364,7 +387,12 @@ export class ChatWheel {
 
       if (hovered !== opt.hovered) {
         opt.hovered = hovered;
-        this.drawPill(opt.bg, hovered ? COLOR_PILL_HOVER : COLOR_PILL, 0.95, hovered);
+        this.drawPill(
+          opt.bg,
+          hovered ? this.pillHover : this.pill,
+          0.95,
+          hovered,
+        );
         this.scene.tweens.add({
           targets: opt.container,
           scaleX: hovered ? 1.08 : 1,
@@ -377,7 +405,8 @@ export class ChatWheel {
     if (this.pttPill) {
       const dx = localX;
       const dy = localY - PTT_Y;
-      const hovering = Math.abs(dx) < PILL_W / 2 && Math.abs(dy) < PTT_PILL_H / 2;
+      const hovering =
+        Math.abs(dx) < PILL_W / 2 && Math.abs(dy) < PTT_PILL_H / 2;
 
       if (hovering && pointer.isDown && !this.pttPill.active) {
         this.pttPill.active = true;
@@ -387,11 +416,26 @@ export class ChatWheel {
       if (hovering !== this.pttPill.hovered) {
         this.pttPill.hovered = hovering;
         this.pttPill.bg.clear();
-        this.pttPill.bg.fillStyle(hovering ? COLOR_PILL_HOVER : COLOR_PILL, hovering ? 0.95 : 0.92);
-        this.pttPill.bg.fillRoundedRect(-PILL_W / 2, -PTT_PILL_H / 2, PILL_W, PTT_PILL_H, PILL_RADIUS);
+        this.pttPill.bg.fillStyle(
+          hovering ? this.pillHover : this.pill,
+          hovering ? 0.95 : 0.92,
+        );
+        this.pttPill.bg.fillRoundedRect(
+          -PILL_W / 2,
+          -PTT_PILL_H / 2,
+          PILL_W,
+          PTT_PILL_H,
+          PILL_RADIUS,
+        );
         if (hovering) {
           this.pttPill.bg.lineStyle(2, COLOR_PILL_STROKE, 0.8);
-          this.pttPill.bg.strokeRoundedRect(-PILL_W / 2, -PTT_PILL_H / 2, PILL_W, PTT_PILL_H, PILL_RADIUS);
+          this.pttPill.bg.strokeRoundedRect(
+            -PILL_W / 2,
+            -PTT_PILL_H / 2,
+            PILL_W,
+            PTT_PILL_H,
+            PILL_RADIUS,
+          );
         }
         this.scene.tweens.add({
           targets: this.pttPill.container,
@@ -415,7 +459,13 @@ export class ChatWheel {
     g.fillRoundedRect(-PILL_W / 2, -PILL_H / 2, PILL_W, PILL_H, PILL_RADIUS);
     if (withStroke) {
       g.lineStyle(2, COLOR_PILL_STROKE, 0.8);
-      g.strokeRoundedRect(-PILL_W / 2, -PILL_H / 2, PILL_W, PILL_H, PILL_RADIUS);
+      g.strokeRoundedRect(
+        -PILL_W / 2,
+        -PILL_H / 2,
+        PILL_W,
+        PILL_H,
+        PILL_RADIUS,
+      );
     }
   }
 
@@ -429,9 +479,9 @@ export class ChatWheel {
     this.scene.input.off("pointermove", this.onPointerMove);
     this.breatheTween?.stop();
     if (this.pttPill) {
-          this.onStopTalking?.();
-          this.scene.tweens.killTweensOf(this.pttPill.container);
-        }
+      this.onStopTalking?.();
+      this.scene.tweens.killTweensOf(this.pttPill.container);
+    }
     this.scene.tweens.killTweensOf(this.options.map((o) => o.container));
     this.container.destroy();
   }

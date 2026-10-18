@@ -1,16 +1,19 @@
 // server/src/db/elo.ts
-import { ELO, QUALIFIED_MATCH_MIN_HUMANS } from "../../../shared/constants/game-config";
+import {
+  ELO,
+  QUALIFIED_MATCH_MIN_HUMANS,
+} from "../../../shared/constants/game-config";
 
 export interface ParticipantForElo {
-  playerId: string | null;   // authed human's players.id; null = guest or bot
-  position: number;          // 1 = winner (lowest finalScore); may be non-distinct if upstream ties
+  playerId: string | null; // authed human's players.id; null = guest or bot
+  position: number; // 1 = winner (lowest finalScore); may be non-distinct if upstream ties
   isBot: boolean;
 }
 
 export interface EloUpdate {
-  playerId: string;          // authed humans only
-  delta: number;             // INTEGER, derived from newRating - oldRating (no float drift)
-  newRating: number;         // integer, clamped ≥ 100
+  playerId: string; // authed humans only
+  delta: number; // INTEGER, derived from newRating - oldRating (no float drift)
+  newRating: number; // integer, clamped ≥ 100
 }
 
 const clamp = (v: number, min: number, max: number) =>
@@ -50,7 +53,9 @@ export function computeEloUpdates(
 
   // Authed-humans-only count — used for qualification AND weight.
   // (playerId !== null implies authed human; bots and guests both have null.)
-  const humanCountAuthed = participants.filter((p) => p.playerId !== null).length;
+  const humanCountAuthed = participants.filter(
+    (p) => p.playerId !== null,
+  ).length;
   if (humanCountAuthed < QUALIFIED_MATCH_MIN_HUMANS) return [];
 
   // Fractional ranking for any shared positions (defensive; no-op today).
@@ -86,7 +91,7 @@ export function computeEloUpdates(
   const rated = participants.map((p) => {
     const r =
       p.playerId != null
-        ? ratingsByPlayerId.get(p.playerId) ?? ELO.STARTING
+        ? (ratingsByPlayerId.get(p.playerId) ?? ELO.STARTING)
         : p.isBot
           ? ELO.BOT_RATING
           : ELO.UNRATED_RATING;

@@ -5,6 +5,12 @@ import { GAME_CONFIG } from "@shared/index";
 import { FONT_FAMILIES } from "../lib/fonts";
 import { GameScene } from "./game-scene";
 import { UIHelpers } from "../lib/ui-helpers";
+import type { UIButtonContainer } from "../lib/ui-helpers";
+import {
+  createThemeBackground,
+  type ThemeBackground,
+} from "../lib/theme-background";
+import { getActivePalette, hex } from "../lib/palette";
 
 /**
  * Single Player Setup Scene - Configure AI players and game rounds
@@ -25,17 +31,27 @@ export class SinglePlayerSetupScene extends Phaser.Scene {
   private roundsLeftArrow!: Phaser.GameObjects.Container;
   private roundsRightArrow!: Phaser.GameObjects.Container;
 
+  private predictionLabel!: Phaser.GameObjects.Text;
+  private predictionText!: Phaser.GameObjects.Text;
+  private predictionLeftArrow!: UIButtonContainer;
+  private predictionRightArrow!: UIButtonContainer;
+
   private startBtn!: Phaser.GameObjects.Container;
   private backBtn!: Phaser.GameObjects.Container;
 
+  /** Shared themed backdrop. */
+  private themeBg!: ThemeBackground;
+
   private readonly CONFIG = {
-    colors: {
-      background: 0x2e8b57,
-      text: "#ffffff",
-      accent: "#FFD700",
-      disabled: "#666666",
-      primary: "#4CAF50",
-      secondary: "#2196F3",
+    get colors() {
+      const p = getActivePalette();
+      return {
+        text: hex(p.text),
+        accent: hex(p.gold),
+        disabled: "#666666",
+        primary: hex(p.primary),
+        secondary: hex(p.secondary),
+      };
     },
     animation: {
       hoverScale: 100,
@@ -44,6 +60,7 @@ export class SinglePlayerSetupScene extends Phaser.Scene {
 
   private selectedAICount: number = 2;
   private selectedRounds: number = 3;
+  private selectedPrediction: boolean = true;
 
   constructor() {
     super({ key: SCENE_KEYS.SINGLE_PLAYER_SETUP });
@@ -58,6 +75,7 @@ export class SinglePlayerSetupScene extends Phaser.Scene {
     this.createTitle();
     this.createAISelection();
     this.createRoundsSelection();
+    this.createPredictionSelection();
     this.createActionButtons();
 
     this.refreshLayout();
@@ -95,9 +113,10 @@ export class SinglePlayerSetupScene extends Phaser.Scene {
     const fontSize = metrics.fontSize;
     const uiScale = metrics.uiScale;
 
+    this.themeBg.resize(metrics.visibleArea);
+
     const x = safe.centerX;
     const y = safe.centerY;
-
 
     // Helper to update text
     const updText = (
@@ -131,8 +150,9 @@ export class SinglePlayerSetupScene extends Phaser.Scene {
     };
 
     const titleY = safe.top + safe.height * 0.2;
-    const sectionY1 = safe.top + safe.height * 0.4;
-    const sectionY2 = safe.top + safe.height * 0.6;
+    const sectionY1 = safe.top + safe.height * 0.34;
+    const sectionY2 = safe.top + safe.height * 0.5;
+    const sectionY3 = safe.top + safe.height * 0.66;
     const buttonY = safe.bottom - safe.height * 0.2;
     const arrowOffset = safe.width * 0.08;
     const labelOffset = safe.height * 0.04;
@@ -173,7 +193,31 @@ export class SinglePlayerSetupScene extends Phaser.Scene {
     updArrow(this.roundsLeftArrow, safe.centerX - arrowOffset, sectionY2 + 20);
     updArrow(this.roundsRightArrow, safe.centerX + arrowOffset, sectionY2 + 20);
 
-    // 4. Buttons (Re-use logic from MenuScene or do manually)
+    // 4. Prediction Section
+    updText(
+      this.predictionLabel,
+      safe.centerX,
+      sectionY3 - labelOffset,
+      fontSize.normal,
+    );
+    updText(
+      this.predictionText,
+      safe.centerX,
+      sectionY3 + valueOffset,
+      fontSize.normal,
+    );
+    updArrow(
+      this.predictionLeftArrow,
+      safe.centerX - arrowOffset,
+      sectionY3 + 20,
+    );
+    updArrow(
+      this.predictionRightArrow,
+      safe.centerX + arrowOffset,
+      sectionY3 + 20,
+    );
+
+    // 5. Buttons (Re-use logic from MenuScene or do manually)
 
     updBtn(this.startBtn, safe.centerX, buttonY, true);
     updBtn(
@@ -185,13 +229,7 @@ export class SinglePlayerSetupScene extends Phaser.Scene {
   }
 
   private createBackground(): void {
-    this.add.rectangle(
-      this.scale.width / 2,
-      this.scale.height / 2,
-      this.scale.width,
-      this.scale.height,
-      this.CONFIG.colors.background,
-    );
+    this.themeBg = createThemeBackground(this);
   }
 
   private createTitle(): void {
@@ -220,21 +258,29 @@ export class SinglePlayerSetupScene extends Phaser.Scene {
       .setOrigin(0.5);
 
     const radius = this.layoutManager.getMetrics().gap * 0.8;
-      this.aiRightArrow = UIHelpers.createButton(
-        this, 0, 0, "→",
-        "#4CAF50",
-        radius * 2, radius * 2,
-        { circle: true, disabled: this.selectedAICount >= 5 },
-      );
-      this.aiRightArrow.on("pointerup", () => this.increaseAICount());
+    this.aiRightArrow = UIHelpers.createButton(
+      this,
+      0,
+      0,
+      "→",
+      this.CONFIG.colors.primary,
+      radius * 2,
+      radius * 2,
+      { circle: true, disabled: this.selectedAICount >= 5 },
+    );
+    this.aiRightArrow.on("pointerup", () => this.increaseAICount());
 
-      this.aiLeftArrow = UIHelpers.createButton(
-        this, 0, 0, "←",
-        "#4CAF50",
-        radius * 2, radius * 2,
-        { circle: true, disabled: this.selectedAICount <= 1 },
-      );
-      this.aiLeftArrow.on("pointerup", () => this.decreaseAICount());
+    this.aiLeftArrow = UIHelpers.createButton(
+      this,
+      0,
+      0,
+      "←",
+      this.CONFIG.colors.primary,
+      radius * 2,
+      radius * 2,
+      { circle: true, disabled: this.selectedAICount <= 1 },
+    );
+    this.aiLeftArrow.on("pointerup", () => this.decreaseAICount());
   }
 
   private createRoundsSelection(): void {
@@ -253,42 +299,103 @@ export class SinglePlayerSetupScene extends Phaser.Scene {
 
     const radius = this.layoutManager.getMetrics().gap * 0.8;
     this.roundsLeftArrow = UIHelpers.createButton(
-      this, 0, 0, "←",
-      "#4CAF50",
-      radius * 2, radius * 2,
+      this,
+      0,
+      0,
+      "←",
+      this.CONFIG.colors.primary,
+      radius * 2,
+      radius * 2,
       { circle: true, disabled: false },
     );
     this.roundsLeftArrow.on("pointerup", () => this.decreaseRounds());
 
     this.roundsRightArrow = UIHelpers.createButton(
-      this, 0, 0,"→",
-      "#4CAF50",
-      radius * 2, radius * 2,
+      this,
+      0,
+      0,
+      "→",
+      this.CONFIG.colors.primary,
+      radius * 2,
+      radius * 2,
       { circle: true, disabled: false },
     );
     this.roundsRightArrow.on("pointerup", () => this.increaseRounds());
+  }
+
+  private createPredictionSelection(): void {
+    this.predictionLabel = this.add.text(0, 0, "POGODI RUNDU:", {
+      fontFamily: FONT_FAMILIES.data,
+      color: this.CONFIG.colors.text,
+    });
+    this.predictionLabel.setOrigin(0.5);
+
+    this.predictionText = this.add.text(0, 0, this.predictionValueLabel(), {
+      fontFamily: FONT_FAMILIES.data,
+      color: this.CONFIG.colors.accent,
+      fontStyle: "bold",
+    });
+    this.predictionText.setOrigin(0.5);
+
+    const radius = this.layoutManager.getMetrics().gap * 0.8;
+    this.predictionLeftArrow = UIHelpers.createButton(
+      this,
+      0,
+      0,
+      "←",
+      this.CONFIG.colors.primary,
+      radius * 2,
+      radius * 2,
+      { circle: true, disabled: !this.selectedPrediction },
+    );
+    this.predictionLeftArrow.on("pointerup", () => this.setPrediction(false));
+
+    this.predictionRightArrow = UIHelpers.createButton(
+      this,
+      0,
+      0,
+      "→",
+      this.CONFIG.colors.primary,
+      radius * 2,
+      radius * 2,
+      { circle: true, disabled: this.selectedPrediction },
+    );
+    this.predictionRightArrow.on("pointerup", () => this.setPrediction(true));
+  }
+
+  private predictionValueLabel(): string {
+    return this.selectedPrediction ? "DA" : "NE";
+  }
+
+  private setPrediction(value: boolean): void {
+    this.selectedPrediction = value;
+    this.predictionText.setText(this.predictionValueLabel());
+    this.predictionLeftArrow.setDisabled(value);
+    this.predictionRightArrow.setDisabled(!value);
   }
 
   private createActionButtons(): void {
     const m = this.layoutManager.getMetrics();
     this.startBtn = UIHelpers.createButton(
       this,
-      0, 0,
+      0,
+      0,
       "🎮 Start Game",
       this.CONFIG.colors.primary,
       m.button.width,
       m.button.height,
     );
-    this.startBtn.on("pointerup", () => this.startGame())
+    this.startBtn.on("pointerup", () => this.startGame());
     this.backBtn = UIHelpers.createButton(
       this,
-      0, 0,
+      0,
+      0,
       "← Back",
       this.CONFIG.colors.disabled,
       Math.round(m.button.width * 0.6),
       Math.round(m.button.height * 0.6),
     );
-    this.backBtn.on("pointerup", () => this.goBack())
+    this.backBtn.on("pointerup", () => this.goBack());
   }
 
   private increaseAICount(): void {
@@ -326,20 +433,21 @@ export class SinglePlayerSetupScene extends Phaser.Scene {
   }
 
   private startGame(): void {
-      const existing = this.scene.get(SCENE_KEYS.GAME);
-      if (existing) {
-          this.scene.stop(SCENE_KEYS.GAME);
-          this.scene.remove(SCENE_KEYS.GAME);
-      }
-      this.scene.add(SCENE_KEYS.GAME, GameScene);
-      this.scene.start(SCENE_KEYS.GAME, {
-          isMultiplayer: false,
-          gameConfig: {
-              maxPlayers: this.selectedAICount + 1,
-              rounds: this.selectedRounds,
-              aiCount: this.selectedAICount,
-          },
-      });
+    const existing = this.scene.get(SCENE_KEYS.GAME);
+    if (existing) {
+      this.scene.stop(SCENE_KEYS.GAME);
+      this.scene.remove(SCENE_KEYS.GAME);
+    }
+    this.scene.add(SCENE_KEYS.GAME, GameScene);
+    this.scene.start(SCENE_KEYS.GAME, {
+      isMultiplayer: false,
+      gameConfig: {
+        maxPlayers: this.selectedAICount + 1,
+        rounds: this.selectedRounds,
+        aiCount: this.selectedAICount,
+        predictionEnabled: this.selectedPrediction,
+      },
+    });
   }
 
   private goBack(): void {

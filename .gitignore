@@ -2,6 +2,7 @@
 server/logs/
 *.log
 logs
+logs-check/
 
 node_modules
 server/node_modules
@@ -14,6 +15,23 @@ client/.env
 server/dist/
 client/dist/
 dist/
+coverage/
 *.tsbuildinfo
 oc_fix
 AGENTS.md
+
+# Nested lockfiles — npm workspaces use the root lockfile only
+client/package-lock.json
+server/package-lock.json
+
+# SQLite / Miniflare local state
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+
+# OS / editor / patch cruft
+.DS_Store
+Thumbs.db
+.idea/
+*.orig
+*.rej

@@ -24,7 +24,11 @@ export class PreloadScene extends Phaser.Scene {
 
   public create(): void {
     const texture = this.textures.get(ASSET_KEYS.CARDS);
-    texture.setFilter(Phaser.Textures.FilterMode.NEAREST);
+    // Linear filtering averages neighbouring texels when the high-res atlas
+    // (219x312 frames) is scaled down to hand/card size (~0.45x). NEAREST threw
+    // pixels away outright, which aliased and shimmered on pips and numbers
+    // while dragging. Costs nothing per frame — sampling only.
+    texture.setFilter(Phaser.Textures.FilterMode.LINEAR);
 
     // capture the access token handed back by the OAuth callback redirect
     const hash = window.location.hash.slice(1);
@@ -53,7 +57,7 @@ export class PreloadScene extends Phaser.Scene {
         // Fonts failed to load — fall back to Arial. Game still runs.
       })
       .finally(() => {
-        const onLoaded = (window as any).onGameAssetsLoaded;
+        const onLoaded = window.onGameAssetsLoaded;
         if (typeof onLoaded === "function") {
           onLoaded();
         }

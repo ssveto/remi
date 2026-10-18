@@ -9,11 +9,17 @@ import {
   GAME_CONSTANTS,
 } from "./common";
 import { UIHelpers } from "../lib/ui-helpers";
+import { hex } from "../lib/palette";
 import { AIDifficulty } from "../lib/ai-player";
 import { ChatWheel } from "../lib/chat-wheel";
 import { fetchChatWheel } from "../lib/auth";
 import { ChatMessageDisplay } from "../lib/chat-message-display";
-import { CardData, GamePhase } from "../../shared/types/socket-events";
+import {
+  CardData,
+  GamePhase,
+  FinalResults,
+} from "../../shared/types/socket-events";
+import { predictionPointsForStreak } from "../../shared/scoring/round-scoring";
 import { FONT_FAMILIES } from "../lib/fonts";
 // Import managers
 import {
@@ -32,7 +38,10 @@ import { SinglePlayerHandler, MultiplayerHandler } from "./handlers";
 import { LayoutManager, LayoutMetrics } from "../lib/layout-manager";
 import { BASE_CARD_HEIGHT, BASE_CARD_WIDTH } from "../lib/utils";
 import { VoiceClipManager } from "../lib/voice-manager";
-
+import {
+  createThemeBackground,
+  type ThemeBackground,
+} from "../lib/theme-background";
 
 // =============================================================================
 // CONSTANTS
@@ -42,6 +51,31 @@ const LAYOUT = {
   DRAW_PILE: { x: 0.4, y: 0.5 },
   FINISHING_CARD: { x: 0.5, y: 0.48 },
 } as const;
+
+/**
+ * Launch payload for the game scene. Multiplayer carries a live NetworkManager;
+ * single-player carries either a resolved `gameConfig` or loose overrides used
+ * when the scene is started directly.
+ */
+export type GameSceneLaunchData =
+  | {
+      isMultiplayer: true;
+      networkManager: NetworkManager;
+      roomId: string | null;
+    }
+  | {
+      isMultiplayer?: false;
+      gameConfig?: {
+        maxPlayers?: number;
+        rounds?: number;
+        aiCount?: number;
+        predictionEnabled?: boolean;
+      };
+      numPlayers?: number;
+      numRounds?: number;
+      aiDifficulty?: AIDifficulty;
+      predictionEnabled?: boolean;
+    };
 
 // =============================================================================
 // GAME SCENE - LEAN COORDINATOR
@@ -63,6 +97,7 @@ export class GameScene extends Phaser.Scene {
   private currentRound: number = 1; // Add this
   private totalScores: Map<number | string, number> = new Map(); // Track scores across rounds
   private aiDifficulty: AIDifficulty = AIDifficulty.EXPERT; // Default value
+  private predictionEnabled: boolean = true; // Single-player "guess the round" bet
 
   // -------------------------------------------------------------------------
   // Managers
@@ -95,15 +130,21 @@ export class GameScene extends Phaser.Scene {
   private turnIndicator: Phaser.GameObjects.Text | null = null;
   private meldScoreText: Phaser.GameObjects.Text | null = null;
   private meldButton: Phaser.GameObjects.Container | null = null;
+  private backBtn: Phaser.GameObjects.Container | null = null;
   private undoDialog: Phaser.GameObjects.Container | null = null;
   private scoreDisplay: Phaser.GameObjects.Container | null = null;
   private roundTitleText: Phaser.GameObjects.Text | null = null;
   private standingsTitleText: Phaser.GameObjects.Text | null = null;
   private scoreDisplayShown: boolean = false;
   private standingsListContainer: Phaser.GameObjects.Container | null = null;
+  // Reused standings rows. Rebuilt only when the roster size changes; otherwise
+  // updated in place (setText/setColor/setFontStyle) to avoid per-broadcast
+  // destroy+recreate churn.
+  private standingsRows: Phaser.GameObjects.Text[] = [];
   private finishingCardFlashTween: Phaser.Tweens.Tween | null = null;
   private finishingCardFlashTimer: Phaser.Time.TimerEvent | null = null;
   private connectionOverlay: Phaser.GameObjects.Container | null = null;
+  private floatingMessage: Phaser.GameObjects.Container | null = null;
   private chatWheel: ChatWheel | null = null;
   private voiceManager: VoiceClipManager | null = null;
   private chatMessageDisplay: ChatMessageDisplay | null = null;
@@ -111,6 +152,9 @@ export class GameScene extends Phaser.Scene {
   private predictWinContainer: Phaser.GameObjects.Container | null = null;
   private predictionUIClosed: boolean = false;
   private predictionRevealed: boolean = false;
+
+  /** Shared themed backdrop. */
+  private themeBg!: ThemeBackground;
 
   // -------------------------------------------------------------------------
   // State (public for handlers)
@@ -127,10 +171,10 @@ export class GameScene extends Phaser.Scene {
   // PHASER LIFECYCLE
   // ==========================================================================
 
-  init(data: any): void {
+  init(data: GameSceneLaunchData): void {
     this.isMultiplayer = data.isMultiplayer || false;
 
-    if (this.isMultiplayer) {
+    if (data.isMultiplayer) {
       this.networkManager = data.networkManager;
       this.myPlayerId = this.networkManager?.getPlayerId() || null;
     } else {
@@ -138,11 +182,13 @@ export class GameScene extends Phaser.Scene {
         this.numPlayers = data.gameConfig.maxPlayers || 4;
         this.numRounds = data.gameConfig.rounds || 3;
         this.aiDifficulty = AIDifficulty.EXPERT; // Or get from data if available
+        this.predictionEnabled = data.gameConfig.predictionEnabled ?? true;
       } else {
         // Fallback for direct scene start
         this.numPlayers = data.numPlayers || 4;
         this.numRounds = data.numRounds || 3;
         this.aiDifficulty = data.aiDifficulty || AIDifficulty.EXPERT;
+        this.predictionEnabled = data.predictionEnabled ?? true;
       }
 
       this.currentRound = 1;
@@ -157,6 +203,9 @@ export class GameScene extends Phaser.Scene {
   create(): void {
     this.layoutManager = new LayoutManager(this.scale.width, this.scale.height);
     this.currentMetrics = this.layoutManager.getMetrics();
+
+    // Themed backdrop (kept behind everything at a negative depth).
+    this.themeBg = createThemeBackground(this, { stars: 30 });
 
     this.initializeManagers();
     this.input.dragDistanceThreshold = 10;
@@ -195,8 +244,12 @@ export class GameScene extends Phaser.Scene {
     this.turnIndicator?.destroy();
     this.meldScoreText?.destroy();
     this.meldButton?.destroy();
+    this.backBtn?.destroy();
     this.undoDialog?.destroy();
     this.scoreDisplay?.destroy();
+    this.standingsRows = [];
+    this.standingsListContainer = null;
+    this.standingsTitleText = null;
 
     this.chatWheel?.destroy();
     this.voiceManager?.destroy();
@@ -204,6 +257,8 @@ export class GameScene extends Phaser.Scene {
     this.chatWheel = null;
     this.chatMessageDisplay?.destroy();
     this.chatMessageDisplay = null;
+    this.floatingMessage?.destroy();
+    this.floatingMessage = null;
     this.predictWinContainer?.destroy();
 
     this.singlePlayerHandler?.destroy();
@@ -254,13 +309,13 @@ export class GameScene extends Phaser.Scene {
     this.updateMeldUI();
   }
   setTurnNumber(value: number): void {
-      this.turnNumber = value;
+    this.turnNumber = value;
   }
   getTurnNumber(): number {
-      return this.turnNumber;
+    return this.turnNumber;
   }
   setNumPlayers(value: number): void {
-      this.numPlayers = value;
+    this.numPlayers = value;
   }
 
   // ==========================================================================
@@ -271,7 +326,7 @@ export class GameScene extends Phaser.Scene {
     this.handManager = new HandManager(this, {
       isMultiplayer: () => this.isMultiplayer,
       getCardId: (card) =>
-        this.isMultiplayer ? (card as any).serverId || card.id : card.id,
+        this.isMultiplayer ? card.serverId || card.id : card.id,
       hasPlayerOpened: () => this.getHandler()?.hasPlayerOpened(0) ?? false,
       onSelectionChanged: () => {
         this.updateMeldUI();
@@ -342,6 +397,7 @@ export class GameScene extends Phaser.Scene {
       numPlayers: this.numPlayers,
       numRounds: this.numRounds, // Add this
       aiDifficulty: this.aiDifficulty, // Add this
+      predictionEnabled: this.predictionEnabled,
       layout: LAYOUT,
     });
     this.singlePlayerHandler.setup();
@@ -354,31 +410,39 @@ export class GameScene extends Phaser.Scene {
     }
 
     const safeZone = this.currentMetrics.safeZone;
-    const networkManager = this.networkManager;   // ← capture narrowed value
+    const networkManager = this.networkManager; // ← capture narrowed value
     this.chatMessageDisplay = new ChatMessageDisplay(
       this,
       safeZone.centerX,
       safeZone.centerY + safeZone.height * 0.1,
     );
     const roomId = networkManager.getRoomId();
-      const playerId = networkManager.getPlayerId();
-      this.voiceManager = roomId && playerId ? new VoiceClipManager(networkManager, roomId, playerId) : null;
-      this.playerIconManager.setVoiceManager(this.voiceManager);
+    const playerId = networkManager.getPlayerId();
+    this.voiceManager =
+      roomId && playerId
+        ? new VoiceClipManager(networkManager, roomId, playerId)
+        : null;
+    this.playerIconManager.setVoiceManager(this.voiceManager);
     fetchChatWheel().then((messages) => {
-        if (!this.scene.isActive()) return;
-        this.chatWheel = new ChatWheel(
-          this,
-          safeZone.right - safeZone.width * 0.1,
-          safeZone.bottom - safeZone.height * 0.3,
-          networkManager,
-          messages.length === 6 && messages.every((m) => m.trim().length > 0) ? messages : undefined,
-          () => this.voiceManager?.startTalking(),
-          () => this.voiceManager?.stopTalking(),
-          () => { this.voiceManager?.prepare(); },
-          () => { this.voiceManager?.release(); },
-        );
-      });
-
+      if (!this.scene.isActive()) return;
+      this.chatWheel = new ChatWheel(
+        this,
+        safeZone.right - safeZone.width * 0.1,
+        safeZone.bottom - safeZone.height * 0.3,
+        networkManager,
+        messages.length === 6 && messages.every((m) => m.trim().length > 0)
+          ? messages
+          : undefined,
+        () => this.voiceManager?.startTalking(),
+        () => this.voiceManager?.stopTalking(),
+        () => {
+          this.voiceManager?.prepare();
+        },
+        () => {
+          this.voiceManager?.release();
+        },
+      );
+    });
 
     this.multiplayerHandler = new MultiplayerHandler(this, {
       networkManager: this.networkManager,
@@ -405,6 +469,8 @@ export class GameScene extends Phaser.Scene {
       this.scale.height,
     );
     const safeZone = this.currentMetrics.safeZone;
+
+    this.themeBg.resize(this.currentMetrics.visibleArea);
 
     // A. Update Draw Pile & Draw Zone
     if (this.drawPileSprites) {
@@ -491,10 +557,6 @@ export class GameScene extends Phaser.Scene {
         .setFontSize(this.currentMetrics.fontSize.small);
     }
 
-    if (this.meldScoreText !== null) {
-      this.meldScoreText.setFontSize(this.currentMetrics.fontSize.normal);
-    }
-
     // 4. Update Player Hand (HandManager handles internal logic)
     this.handManager.handleResize(this.currentMetrics);
     this.meldManager.updateLayout();
@@ -511,14 +573,9 @@ export class GameScene extends Phaser.Scene {
           this.currentMetrics.button.width,
           this.currentMetrics.button.height,
         );
-    if (this.scoreDisplay)
-      this.scoreDisplay.setPosition(
-        safeZone.left,
-        safeZone.top + safeZone.height * 0.2,
-      );
     if (this.predictWinContainer) {
       this.predictWinContainer.setPosition(
-        safeZone.centerX - safeZone.width * 0.2,
+        safeZone.centerX,
         safeZone.bottom - safeZone.height * 0.3,
       );
     }
@@ -615,16 +672,24 @@ export class GameScene extends Phaser.Scene {
       return;
     }
 
-    UIHelpers.createModal(this, "Remi karta", "Jesi li siguran da želiš uzeti remi kartu? \n Imaj na umu da onda moraš i završiti igru u ovom potezu.", [
-      { text: "Da", callback: () => {
-        if (this.isMultiplayer) {
-          this.multiplayerHandler?.handleFinishingCardClick();
-        } else {
-          this.singlePlayerHandler?.handleFinishingCardClick();
-        }
-      }},
-      { text: "Ne, greška", callback: () => {} },
-    ]);
+    UIHelpers.createModal(
+      this,
+      "Remi karta",
+      "Jesi li siguran da želiš uzeti remi kartu? \n Imaj na umu da onda moraš i završiti igru u ovom potezu.",
+      [
+        {
+          text: "Da",
+          callback: () => {
+            if (this.isMultiplayer) {
+              this.multiplayerHandler?.handleFinishingCardClick();
+            } else {
+              this.singlePlayerHandler?.handleFinishingCardClick();
+            }
+          },
+        },
+        { text: "Ne, greška", callback: () => {} },
+      ],
+    );
   }
 
   private handleLayMelds(): void {
@@ -643,40 +708,59 @@ export class GameScene extends Phaser.Scene {
   }
 
   private handlePredictWinClick(): void {
-      if (!this.isMultiplayer || !this.multiplayerHandler) return;
+    if (this.isMultiplayer) {
+      if (!this.multiplayerHandler) return;
       this.multiplayerHandler.predictWin();
-      this.hidePredictionUI();
+    } else {
+      this.singlePlayerHandler?.predictWin();
     }
+    this.hidePredictionUI();
+  }
 
-    private handleSkipPrediction(): void {
+  private handleSkipPrediction(): void {
+    if (this.isMultiplayer) {
       this.multiplayerHandler?.skipPrediction();
-      this.hidePredictionUI();
+    } else {
+      this.singlePlayerHandler?.skipPrediction();
     }
+    this.hidePredictionUI();
+  }
 
-    private showPredictionUI(): void {
-        if (!this.predictWinContainer) return;
+  private showPredictionUI(): void {
+    if (!this.predictWinContainer) return;
 
-        const shouldShow = !this.predictionUIClosed
-          && !this.predictionRevealed
-          && this.isMyTurn
-          && this.turnNumber < this.numPlayers
-          && !this.multiplayerHandler?.hasPredicted();
+    const predictionEnabled = this.isMultiplayer
+      ? true
+      : (this.singlePlayerHandler?.isPredictionEnabled() ?? false);
+    const hasPredicted = this.isMultiplayer
+      ? (this.multiplayerHandler?.hasPredicted() ?? false)
+      : (this.singlePlayerHandler?.hasPredicted() ?? false);
 
-        this.predictWinContainer.setVisible(shouldShow);
-        if (!shouldShow) return;
+    const shouldShow =
+      predictionEnabled &&
+      !this.predictionUIClosed &&
+      !this.predictionRevealed &&
+      this.isMyTurn &&
+      this.turnNumber < this.numPlayers &&
+      !hasPredicted;
 
-        const players = this.getPlayersDisplayInfo();
-        const myInfo = players.find(p => p.isMe);
-        const streak = myInfo?.predictionStreak ?? 0;
-        const points = streak >= 3 ? 10 : [5, 7, 9][streak];
-        const stakesText = this.predictWinContainer.getAt(1) as Phaser.GameObjects.Text;
-        stakesText.setText(`Ako pogodiš +${points}, ako izgubiš -${points}`);
-      }
+    this.predictWinContainer.setVisible(shouldShow);
+    if (!shouldShow) return;
 
-    private hidePredictionUI(): void {
-      this.predictionUIClosed = true;
-      this.predictWinContainer?.setVisible(false);
-    }
+    const players = this.getPlayersDisplayInfo();
+    const myInfo = players.find((p) => p.isMe);
+    const streak = myInfo?.predictionStreak ?? 0;
+    const points = predictionPointsForStreak(streak);
+    const stakesText = this.predictWinContainer.getAt(
+      1,
+    ) as Phaser.GameObjects.Text;
+    stakesText.setText(`Ako pogodiš +${points}, ako izgubiš -${points}`);
+  }
+
+  private hidePredictionUI(): void {
+    this.predictionUIClosed = true;
+    this.predictWinContainer?.setVisible(false);
+  }
 
   private viewPlayerMelds(playerIndex: number): void {
     const hasMelds = this.isMultiplayer
@@ -716,14 +800,14 @@ export class GameScene extends Phaser.Scene {
       .text(safeZone.centerX, safeZone.centerY - safeZone.height * 0.21, "", {
         fontSize: this.currentMetrics.fontSize.small,
         fontFamily: FONT_FAMILIES.data,
-        color: "#4CAF50",
+        color: hex(COLORS.SUCCESS),
         fontStyle: "bold",
       })
       .setOrigin(0.5)
       .setDepth(DEPTHS.UI);
 
     this.meldScoreText = this.add
-      .text(safeZone.left, safeZone.top + safeZone.height * 0.04, "0", {
+      .text(0, 0, "0", {
         fontSize: this.currentMetrics.fontSize.normal,
         fontFamily: FONT_FAMILIES.data,
         color: "#ffffff",
@@ -751,41 +835,63 @@ export class GameScene extends Phaser.Scene {
     this.meldButton.on("pointerup", () => this.handleLayMelds());
     this.meldButton.setVisible(false);
 
-    const backBtn = UIHelpers.createButton(
+    this.backBtn = UIHelpers.createButton(
       this,
-      safeZone.left + safeZone.width * 0.01,
-      safeZone.top + safeZone.height * 0.12,
+      0,
+      0,
       "← Meni",
       COLORS.PRIMARY,
       140,
       70,
-      { fillColor: 0x2e8b57 },
+      { fillColor: COLORS.SURFACE_ALT },
     );
-    backBtn.setDepth(DEPTHS.UI);
-    backBtn.on("pointerup", () => this.handleBackToMenu());
+    this.backBtn.setDepth(DEPTHS.UI);
+    this.backBtn.on("pointerup", () => this.handleBackToMenu());
 
-    const questionText = this.add.text(0, -55,
-      "Šta misliš, hoćeš li uzeti ovu rundu?",
-      { fontSize: "27px", fontFamily: FONT_FAMILIES.data, color: "#FFC107", fontStyle: "bold", align: "center" }
-    ).setOrigin(0.5);
+    const questionText = this.add
+      .text(0, -55, "Šta misliš, hoćeš li uzeti ovu rundu?", {
+        fontSize: this.currentMetrics.fontSize.small,
+        fontFamily: FONT_FAMILIES.data,
+        color: hex(COLORS.WARNING),
+        fontStyle: "bold",
+        align: "center",
+      })
+      .setOrigin(0.5);
 
-    const stakesText = this.add.text(0, -28,
-      "Ako pogodiš +X, ako izgubiš -X",
-      { fontSize: "24px", fontFamily: FONT_FAMILIES.data, color: "#cccccc" }
-    ).setOrigin(0.5);
+    const stakesText = this.add
+      .text(0, -28, "Ako pogodiš +X, ako izgubiš -X", {
+        fontSize: this.currentMetrics.fontSize.tiny,
+        fontFamily: FONT_FAMILIES.data,
+        color: "#c7ccd6",
+      })
+      .setOrigin(0.5);
 
-    const yesBtn = UIHelpers.createButton(this, -65, +20, "👑 Da", COLORS.WARNING, 120, 50,
-      { fillColor: 0x8b6914, textStyle: { fontSize: "20px" }, noScale: true }
+    const yesBtn = UIHelpers.createButton(
+      this,
+      -65,
+      +20,
+      "👑 Da",
+      COLORS.WARNING,
+      120,
+      50,
+      { fillColor: 0x8b6914, textStyle: { fontSize: "20px" }, noScale: true },
     );
     yesBtn.on("pointerup", () => this.handlePredictWinClick());
 
-    const skipBtn = UIHelpers.createButton(this, 65, +20, "Preskoči", COLORS.SECONDARY, 120, 50,
-      { fillColor: 0x444444, textStyle: { fontSize: "20px" }, noScale: true }
+    const skipBtn = UIHelpers.createButton(
+      this,
+      65,
+      +20,
+      "Preskoči",
+      COLORS.SECONDARY,
+      120,
+      50,
+      { fillColor: 0x444444, textStyle: { fontSize: "20px" }, noScale: true },
     );
     skipBtn.on("pointerup", () => this.handleSkipPrediction());
 
     this.predictWinContainer = this.add.container(
-      safeZone.centerX - safeZone.width * 0.3,
+      safeZone.centerX,
       safeZone.bottom - safeZone.height * 0.5,
       [questionText, stakesText, yesBtn, skipBtn],
     );
@@ -793,33 +899,29 @@ export class GameScene extends Phaser.Scene {
     this.predictWinContainer.setVisible(false);
   }
 
-
   private createScoreDisplay(): void {
-    const safeZone = this.currentMetrics.safeZone;
-    this.scoreDisplay = this.add.container(
-      safeZone.left,
-      safeZone.top + safeZone.height * 0.1,
-    );
+    // Position is set by layoutTopLeftHud().
+    this.scoreDisplay = this.add.container(0, 0);
 
     // Title
     this.roundTitleText = this.add
       .text(0, 0, `Runda ${this.currentRound}/${this.numRounds}`, {
         fontSize: this.currentMetrics.fontSize.small,
         fontFamily: FONT_FAMILIES.data,
-        color: "#FFC107",
+        color: hex(COLORS.WARNING),
         fontStyle: "bold",
       })
-      .setOrigin(0, 0)
+      .setOrigin(0.5)
       .setShadow(0, 2, "rgba(0,0,0,0.6)", 4, false, true);
 
     this.standingsTitleText = this.add
-      .text(0, 32, "Rezultat  ▾", {
+      .text(0, 36, "Rezultat  ▾", {
         fontSize: this.currentMetrics.fontSize.small,
         fontFamily: FONT_FAMILIES.data,
-        color: "#4CAF50",
+        color: hex(COLORS.SUCCESS),
         fontStyle: "bold",
       })
-      .setOrigin(0, 0)
+      .setOrigin(0.5)
       .setShadow(0, 2, "rgba(0,0,0,0.6)", 4, false, true)
       .setInteractive({ useHandCursor: true });
 
@@ -830,7 +932,7 @@ export class GameScene extends Phaser.Scene {
       this.standingsTitleText?.setAlpha(1);
     });
 
-    this.standingsListContainer = this.add.container(12, 68);
+    this.standingsListContainer = this.add.container(0, 68);
     this.standingsListContainer.setVisible(false);
 
     this.scoreDisplay.add([
@@ -852,11 +954,44 @@ export class GameScene extends Phaser.Scene {
     });
   }
 
+  /**
+   * Centre the top-left HUD column on a single vertical axis. The round/score
+   * block is the anchor: its horizontal centre defines the axis, and the meld
+   * score and the menu button stack above it, in that order.
+   */
+  private layoutTopLeftHud(): void {
+    const m = this.currentMetrics;
+    const sz = m.safeZone;
+
+    // Follow the round text: centring it keeps its left edge at safeZone.left
+    // while meld score and menu button share its middle.
+    const titleWidth = this.roundTitleText?.width || m.fontSize.small * 4;
+    const axisX = sz.left + titleWidth / 2;
+    const anchorY = sz.top + sz.height * 0.2;
+
+    const gap = 20;
+    const buttonHeight = 70;
+    const titleHeight = this.roundTitleText?.height ?? m.fontSize.small;
+    const meldHeight = this.meldScoreText?.height ?? m.fontSize.normal;
+
+    // Stack (top -> bottom): meld score, menu button, round/score block.
+    let buttonY = anchorY - titleHeight / 2 - gap - buttonHeight / 2;
+    let meldY = buttonY - buttonHeight / 2 - gap - meldHeight / 2;
+
+    // Keep the whole column on-screen on short viewports.
+    const overflow = sz.top - (meldY - meldHeight / 2);
+    const shift = overflow > 0 ? overflow : 0;
+    buttonY += shift;
+    meldY += shift;
+
+    this.scoreDisplay?.setPosition(axisX, anchorY + shift);
+    this.meldScoreText?.setPosition(axisX, meldY);
+    this.backBtn?.setPosition(axisX, buttonY);
+  }
+
   public updateScoreDisplay(): void {
     const m = this.currentMetrics;
     if (!this.scoreDisplay || !this.standingsListContainer) return;
-
-    this.standingsListContainer.removeAll(true);
 
     if (this.standingsTitleText != null) {
       this.standingsTitleText.setFontSize(m.fontSize.small);
@@ -868,40 +1003,56 @@ export class GameScene extends Phaser.Scene {
       this.meldScoreText.setFontSize(m.fontSize.normal);
     }
 
+    this.layoutTopLeftHud();
+
     if (!this.scoreDisplayShown) return;
 
     const standings = this.getCurrentStandings();
     const rowHeight = 32;
 
+    // Rebuild the row pool only when the player count changes.
+    if (this.standingsRows.length !== standings.length) {
+      this.standingsRows.forEach((row) => row.destroy());
+      this.standingsRows = [];
+      for (let i = 0; i < standings.length; i++) {
+        const row = this.add
+          .text(0, 0, "", {
+            fontSize: m.fontSize.small,
+            fontFamily: FONT_FAMILIES.data,
+            color: "#E6E6E6",
+          })
+          .setOrigin(0.5, 0)
+          .setShadow(0, 2, "rgba(0,0,0,0.6)", 4, false, true);
+        this.standingsListContainer.add(row);
+        this.standingsRows.push(row);
+      }
+    }
+
     standings.forEach((player, index) => {
+      const row = this.standingsRows[index];
+      if (!row) return;
       const yPos = index * rowHeight;
       const place = index + 1;
 
       const rankLabel =
-        place === 1 ? "🥇" : place === 2 ? "🥈" : place === 3 ? "🥉" : `${place}.`;
+        place === 1
+          ? "🥇"
+          : place === 2
+            ? "🥈"
+            : place === 3
+              ? "🥉"
+              : `${place}.`;
 
       const color = player.isMe
-        ? "#4CAF50"
+        ? hex(COLORS.SUCCESS)
         : player.isCurrentPlayer
-          ? "#FFC107"
+          ? hex(COLORS.WARNING)
           : "#E6E6E6";
 
-      const scoreText = this.add
-        .text(
-          0,
-          yPos,
-          `${rankLabel}  ${player.name} · ${player.totalScore} pts`,
-          {
-            fontSize: m.fontSize.small,
-            fontFamily: FONT_FAMILIES.data,
-            color,
-            fontStyle: player.isMe ? "bold" : "normal",
-          },
-        )
-        .setOrigin(0, 0)
-        .setShadow(0, 2, "rgba(0,0,0,0.6)", 4, false, true);
-
-      this.standingsListContainer!.add(scoreText);
+      row.setText(`${rankLabel}  ${player.name} · ${player.totalScore} pts`);
+      row.setPosition(0, yPos);
+      row.setColor(color);
+      row.setFontStyle(player.isMe ? "bold" : "normal");
     });
   }
 
@@ -1115,7 +1266,9 @@ export class GameScene extends Phaser.Scene {
 
     this.phaseText?.setText(this.isMyTurn ? phaseNames[this.currentPhase] : "");
     this.turnIndicator?.setText(this.isMyTurn ? "TI SI NA REDU" : "SACEKAJ...");
-    this.turnIndicator?.setColor(this.isMyTurn ? "#4CAF50" : "#FFC107");
+    this.turnIndicator?.setColor(
+      this.isMyTurn ? hex(COLORS.SUCCESS) : hex(COLORS.WARNING),
+    );
     this.showPredictionUI();
   }
 
@@ -1137,8 +1290,8 @@ export class GameScene extends Phaser.Scene {
         validation.score === 0
           ? "#ffffff"
           : validation.meetsOpenRequirement
-            ? "#00ff00"
-            : "#ff0000",
+            ? hex(COLORS.SUCCESS)
+            : hex(COLORS.ERROR),
       );
     }
     const firstCycleComplete = this.turnNumber >= this.numPlayers;
@@ -1209,7 +1362,7 @@ export class GameScene extends Phaser.Scene {
   private notifyTurnStart(): void {
     // Sound
     if (this.sound && this.cache.audio.exists(ASSET_KEYS.TURN_NOTIFICATION)) {
-    const manager = this.sound as unknown as {
+      const manager = this.sound as unknown as {
         context?: AudioContext;
         unlock: () => void;
       };
@@ -1264,36 +1417,56 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
-  public showConnectionOverlay(message: string): void {
-    if (this.connectionOverlay) {
-      // Update text if overlay already exists
-      const textObj = this.connectionOverlay.list[1] as Phaser.GameObjects.Text;
-      textObj.setText(message);
-      return;
-    }
+  /**
+   * Non-blocking connection banner pinned to the top of the screen.
+   *
+   * The previous implementation dropped a full-screen black curtain that
+   * swallowed every click, so a brief network blip froze the board. The banner
+   * leaves the table interactive and, when `onRetry` is provided, offers a
+   * Retry button instead of ejecting the player to the menu.
+   */
+  public showConnectionOverlay(message: string, onRetry?: () => void): void {
+    this.hideConnectionOverlay();
 
-    const { width, height } = this.scale;
+    const { width } = this.scale;
+    const bannerWidth = Math.max(280, Math.min(width - 24, 720));
+    const bannerHeight = onRetry ? 100 : 52;
+    const centerX = width / 2;
+    const top = 12;
+    const centerY = top + bannerHeight / 2;
 
-    // Black curtain that catches all clicks
     const bg = this.add
-      .rectangle(width / 2, height / 2, width, height, 0x000000, 0.85)
-      .setDepth(2000)
-      .setInteractive(); // <-- blocks all clicks to cards underneath
+      .rectangle(centerX, centerY, bannerWidth, bannerHeight, 0x14161c, 0.94)
+      .setStrokeStyle(2, COLORS.WARNING, 1);
 
     const text = this.add
-      .text(width / 2, height / 2, message, {
-        fontSize: "28px",
+      .text(centerX, onRetry ? centerY - 18 : centerY, message, {
+        fontSize: "20px",
         fontFamily: FONT_FAMILIES.data,
         color: "#ffffff",
         align: "center",
-        wordWrap: { width: width * 0.8 },
+        wordWrap: { width: bannerWidth - 32 },
       })
-      .setOrigin(0.5)
-      .setDepth(2001);
+      .setOrigin(0.5);
 
-    this.connectionOverlay = this.add
-      .container(0, 0, [bg, text])
-      .setDepth(2000);
+    const children: Phaser.GameObjects.GameObject[] = [bg, text];
+
+    if (onRetry) {
+      const retryBtn = UIHelpers.createButton(
+        this,
+        centerX,
+        centerY + 24,
+        "Retry",
+        COLORS.PRIMARY,
+        160,
+        38,
+        { fillColor: COLORS.PRIMARY, noScale: true },
+      );
+      retryBtn.on("pointerup", () => onRetry());
+      children.push(retryBtn);
+    }
+
+    this.connectionOverlay = this.add.container(0, 0, children).setDepth(2000);
   }
 
   public hideConnectionOverlay(): void {
@@ -1303,25 +1476,31 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
-  showMessage(text: string, duration: number = 4000): void {
-    const msg = this.add
-      .text(this.scale.width / 2, this.scale.height / 2 + 100, text, {
-        fontSize: "24px",
-        fontFamily: FONT_FAMILIES.data,
-        color: "#ffffff",
-        backgroundColor: "#000000",
-        padding: { x: 20, y: 10 },
-      })
-      .setOrigin(0.5)
-      .setDepth(1000);
+  showMessage(text: string, duration: number = 5000): void {
+    // One message at a time: a new message replaces the previous one instead
+    // of stacking two floating labels on top of each other.
+    if (this.floatingMessage) {
+      this.tweens.killTweensOf(this.floatingMessage);
+      this.floatingMessage.destroy();
+      this.floatingMessage = null;
+    }
 
-    this.tweens.add({
-      targets: msg,
-      alpha: 0,
-      y: msg.y - 30,
-      duration,
-      ease: "Power2",
-      onComplete: () => msg.destroy(),
+    const message = UIHelpers.showFloatingMessage(
+      this,
+      text,
+      this.scale.width / 2,
+      this.scale.height / 2 + 100,
+      {
+        accent: COLORS.SUCCESS,
+        fontSize: "34px",
+        maxWidth: 900,
+        duration,
+      },
+    );
+
+    this.floatingMessage = message;
+    message.once(Phaser.GameObjects.Events.DESTROY, () => {
+      if (this.floatingMessage === message) this.floatingMessage = null;
     });
   }
 
@@ -1380,10 +1559,10 @@ export class GameScene extends Phaser.Scene {
         hasOpened: p.hasOpened,
         isCurrentPlayer: p.id === state.currentPlayerId,
         isMe: p.id === this.myPlayerId,
-        isBot: (p as any).id?.startsWith("bot_") || false,
+        isBot: p.id?.startsWith("bot_") || false,
         score: this.totalScores.get(p.id) || 0, // Get cumulative score
-        predictionStreak: (p as any).predictionStreak || 0,
-        avatarUrl: (p as any).avatarUrl,
+        predictionStreak: p.predictionStreak || 0,
+        avatarUrl: p.avatarUrl,
       }));
     } else if (this.singlePlayerHandler) {
       const logic = this.singlePlayerHandler.getLogic();
@@ -1411,6 +1590,7 @@ export class GameScene extends Phaser.Scene {
           isMe: i === 0,
           isBot: i != 0,
           score: cumulativeScore, // Use cumulative score, not hand penalty
+          predictionStreak: this.singlePlayerHandler.getPredictionStreak(i),
         });
       }
       return players;
@@ -1466,6 +1646,7 @@ export class GameScene extends Phaser.Scene {
         `Runda ${this.currentRound}/${this.numRounds}`,
       );
     }
+    this.layoutTopLeftHud();
   }
 
   setNumRounds(rounds: number): void {
@@ -1475,9 +1656,10 @@ export class GameScene extends Phaser.Scene {
         `Runda ${this.currentRound}/${this.numRounds}`,
       );
     }
+    this.layoutTopLeftHud();
   }
 
-  public showFinalResults(results: any): void {
+  public showFinalResults(results: FinalResults): void {
     const { totalScores } = results;
 
     // Normalize scores to a uniform array: { id, name, score }[]
@@ -1485,7 +1667,7 @@ export class GameScene extends Phaser.Scene {
 
     if (Array.isArray(totalScores)) {
       // Multiplayer: array of { playerId, playerName, finalScore, deadwood }
-      scores = totalScores.map((s: any) => ({
+      scores = totalScores.map((s) => ({
         id: s.playerId,
         name: s.playerName,
         score: s.finalScore,

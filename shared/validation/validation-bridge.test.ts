@@ -48,11 +48,13 @@ test("sortRunCards preserves original card objects", () => {
   expect(sorted[2]).toBe(cards[0]);
 });
 
-test("splitIntoMeldGroups throws when card not found", () => {
-  // This is tricky because you'd need to mock MeldValidator to return a fake CardData
-  // Alternatively, trust that it won't happen – but you can test the error path
-  // by calling the private mapCardDataToCards directly if you expose it for testing.
-  // For simplicity, you may skip this unless you see bugs.
+test("sortRunCards moves a surplus joker in front of a high-Ace run (Q-K-A)", () => {
+  const joker = createCard("jok", "JOKER_RED", 14);
+  const king = createCard("k", "HEART", 13);
+  const ace = createCard("a", "HEART", 1);
+  const sorted = ValidationBridge.sortRunCards([king, ace, joker]);
+  expect(sorted.map((c) => c.id)).toEqual(["jok", "k", "a"]);
+  expect(ValidationBridge.isValidRun(sorted)).toBe(true);
 });
 
 test("splitIntoMeldGroups with empty array returns empty", () => {

@@ -3,7 +3,7 @@ import {
   GameEventEmitter,
   GameEventType,
   GameStateSnapshot,
-  type AnyGameEvent,
+  type GameEventMap,
 } from "./game-event";
 
 import { ValidationBridge } from "../validation/validation-bridge";
@@ -15,8 +15,12 @@ import {
 import { Card } from "./card";
 
 import { cardsToCardData, getCardPoints } from "../types/card-data.types"; // For conversion
-import { getNumDecks } from "../constants/game-config";
+import { GAME_CONFIG, getNumDecks } from "../constants/game-config";
 import { GamePhase } from "../types/game-state.types";
+import {
+  applyPredictionScoring as applyPredictionBonuses,
+  nextPredictionStreak,
+} from "../scoring/round-scoring";
 
 export interface MeldValidationResult {
   // Input
@@ -34,6 +38,11 @@ export interface MeldValidationResult {
   meetsOpenRequirement: boolean; // Can player lay these melds?
   minimumNeeded: number; // How many more points needed to open
   hasOpened: boolean;
+}
+
+export interface NewGameOptions {
+  /** Enable the "guess the round" prediction bet for this game. */
+  predictionEnabled?: boolean;
 }
 
 /**
@@ -66,16 +75,27 @@ export class Remi {
   #addedToMeldThisTurn = false;
   #jokerDiscardPending: boolean = false;
 
+  // Prediction ("guess the round") state. Stakes persist across rounds on the
+  // same instance; the per-round bet map is reset by newGame().
+  #predictionEnabled = true;
+  #roundPredictions: Map<number, boolean> = new Map();
+  #predictionStreaks: Map<number, number> = new Map();
+  #predictionRevealed = false;
+
   constructor() {}
 
-  public on(
-    eventType: GameEventType,
-    callback: (event: AnyGameEvent) => void,
+  public on<T extends GameEventType>(
+    eventType: T,
+    callback: (event: GameEventMap[T]) => void,
   ): () => void {
     return this.#events.on(eventType, callback);
   }
 
-  public newGame(numPlayers: number = 2, startingPlayer: number = 0): void {
+  public newGame(
+    numPlayers: number = 2,
+    startingPlayer: number = 0,
+    options: NewGameOptions = {},
+  ): void {
     this.#numPlayers = numPlayers;
     this.#currentPlayer = startingPlayer;
     this.#phase = GamePhase.MELD;
@@ -86,6 +106,18 @@ export class Remi {
     this.#finishingCardDrawn = false;
     this.#openedThisTurn = false;
     this.#addedToMeldThisTurn = false;
+
+    // Reset the per-round prediction bet; streaks persist across rounds.
+    if (options.predictionEnabled !== undefined) {
+      this.#predictionEnabled = options.predictionEnabled;
+    }
+    this.#roundPredictions = new Map();
+    this.#predictionRevealed = false;
+    if (this.#predictionStreaks.size !== numPlayers) {
+      this.#predictionStreaks = new Map(
+        Array.from({ length: numPlayers }, (_, i) => [i, 0]),
+      );
+    }
 
     this.#deck = new Deck(getNumDecks(numPlayers));
     this.#playerHands = [];
@@ -159,7 +191,7 @@ export class Remi {
       type: GameEventType.GAME_STARTED,
       timestamp: Date.now(),
       numPlayers,
-      startingPlayer: 0,
+      startingPlayer,
     });
 
     this.#events.emit({
@@ -179,9 +211,9 @@ export class Remi {
   }
 
   public peekDeckCard(): Card | null {
-      if (this.#deck.drawPile.length === 0) return null;
-      return this.#deck.drawPile[this.#deck.drawPile.length - 1];
-    }
+    if (this.#deck.drawPile.length === 0) return null;
+    return this.#deck.drawPile[this.#deck.drawPile.length - 1];
+  }
 
   #createValidatableState(): ValidatableGameState {
     const state = this.getState();
@@ -279,6 +311,7 @@ export class Remi {
     phase: GamePhase;
     finishingCard: Card | null;
     discardCard: Card | null;
+    playersHaveOpened?: boolean[];
   }): void {
     // Deep restore hand with new instances
     this.#playerHands[0] = snapshot.hand.map((card) => {
@@ -318,6 +351,11 @@ export class Remi {
     this.#discardCardDrawnId = null;
     this.#phase = snapshot.phase;
     this.#finishingCardDrawn = false;
+    // Restore opened status too (server's undoSpecialDraw does this) so that
+    // opening and then undoing does not leave the player flagged as opened.
+    if (snapshot.playersHaveOpened) {
+      this.#playersHaveOpened = [...snapshot.playersHaveOpened];
+    }
   }
 
   public drawFromDiscard(playerIndex: number): boolean {
@@ -349,12 +387,13 @@ export class Remi {
   }
 
   public undoLastDrawFromDiscard(playerIndex: number): boolean {
-    if (!this.#drewFromDiscard || this.#discardCardDrawnId === null) return false;
+    if (!this.#drewFromDiscard || this.#discardCardDrawnId === null)
+      return false;
     const hand = this.#playerHands[playerIndex];
     const idx = hand.findIndex((c) => c.id === this.#discardCardDrawnId);
     if (idx !== -1) {
       const card = hand[idx];
-      card.flip();                                  // restore face-up state for discard pile
+      card.flip(); // restore face-up state for discard pile
       hand.splice(idx, 1);
       this.#deck.discardPile.push(card);
     }
@@ -394,9 +433,12 @@ export class Remi {
   }
 
   public checkGameOver(): boolean {
-    // Check if current player has no cards left
+    // A player only goes out once they have opened (mirrors server isRoundOver).
     const currentHand = this.#playerHands[this.#currentPlayer];
-    if (currentHand.length === 0) {
+    if (
+      currentHand.length === 0 &&
+      this.#playersHaveOpened[this.#currentPlayer]
+    ) {
       this.endGame(this.#currentPlayer);
       return true;
     }
@@ -425,32 +467,25 @@ export class Remi {
   }
 
   public layDownMelds(playerIndex: number, melds: Card[][]): boolean {
-    if (this.#phase !== GamePhase.MELD) {
-      return false;
-    }
-    if (playerIndex !== this.#currentPlayer) return false;
-
-    if (this.#turnNumber < this.#numPlayers) return false;
-
-    // Validate all cards are in hand
     const hand = this.#playerHands[playerIndex];
-    const allCardsInHand = melds.flat().every((card) => hand.includes(card));
-    if (!allCardsInHand) return false;
-
-    // Validate melds
-    const allValid = melds.every(
-      (meld) => this.#isValidSet(meld) || this.#isValidRun(meld),
-    );
-    if (!allValid) return false;
-
-    // Check opening requirement
+    const playerId = `player_${playerIndex}`;
     const hasOpened = this.#playersHaveOpened[playerIndex];
-    const totalScore = this.#calculateTotalMeldScore(melds);
-    if (!hasOpened && totalScore < 51) return false;
 
-    // Execute: Remove from hand, add to table
+    // Use the same authoritative validator as the server so rules cannot drift.
+    const meldData = melds.map((meld) => cardsToCardData(meld));
+    const validation = MoveValidator.canLayMelds(
+      playerId,
+      meldData,
+      this.#createValidatableState(),
+      GAME_CONFIG.OPENING_REQUIREMENT,
+    );
+    if (!validation.valid) return false;
+
+    const totalScore = this.#calculateTotalMeldScore(melds);
+
+    // Execute: Remove from hand, add to table (id-based, like the server)
     melds.flat().forEach((card) => {
-      const idx = hand.indexOf(card);
+      const idx = hand.findIndex((c) => c.id === card.id);
       if (idx > -1) hand.splice(idx, 1);
     });
     this.#playerMelds[playerIndex].push(...melds);
@@ -492,25 +527,15 @@ export class Remi {
     const meld = this.#playerMelds[meldOwner]?.[meldIndex];
     if (!meld) return false;
 
-    // Check 1: Phase
-    if (this.#phase !== GamePhase.MELD) {
-      return false;
-    }
-
-    // Check 2: Current player
-    if (playerIndex !== this.#currentPlayer) {
-      return false;
-    }
-
-    // Check 3: Both players opened
-    if (
-      !this.#playersHaveOpened[playerIndex] ||
-      !this.#playersHaveOpened[meldOwner]
-    ) {
-      return false;
-    }
-
-    if (!hand.includes(card)) return false;
+    // Use the same authoritative validator as the server so rules cannot drift.
+    const validation = MoveValidator.canAddToMeld(
+      playerIndex,
+      card.id,
+      meldOwner,
+      meldIndex,
+      this.#createValidatableState(),
+    );
+    if (!validation.valid) return false;
 
     // Iterate ALL jokers; the one whose represented value matches the
     // played card is the one to replace (not just the first joker found).
@@ -523,7 +548,8 @@ export class Remi {
       if (!ValidationBridge.canCardReplaceJoker(card, joker, meld)) continue;
 
       // Execute replacement
-      const idx = hand.indexOf(card);
+      const idx = hand.findIndex((c) => c.id === card.id);
+      if (idx === -1) return false;
       hand.splice(idx, 1);
       meld[jokerIndex] = card;
 
@@ -549,15 +575,20 @@ export class Remi {
       return true;
     }
 
-    const position = ValidationBridge.canAddToMeld(card, meld, hand);
+    // No joker replacement - add the card normally. Remove it from hand first
+    // (matching the server's ordering) so the position heuristic sees the
+    // remaining hand.
+    const idx = hand.findIndex((c) => c.id === card.id);
+    if (idx === -1) return false;
+    hand.splice(idx, 1);
 
-    // Check 6: ValidationBridge check
+    const position = ValidationBridge.canAddToMeld(card, meld, hand);
     if (!position) {
+      // Validator guaranteed this is addable; restore the card defensively.
+      hand.push(card);
       return false;
     }
-    // No joker replacement - just add the card normally
-    const idx = hand.indexOf(card);
-    hand.splice(idx, 1);
+
     if (meldOwner !== playerIndex) this.#addedToMeldThisTurn = true;
     if (position === "start") meld.unshift(card);
     else meld.push(card);
@@ -600,8 +631,20 @@ export class Remi {
     if (!validation.valid) {
       return false;
     }
-    const idx = hand.indexOf(card);
+    const idx = hand.findIndex((c) => c.id === card.id);
     if (idx === -1) return false;
+
+    // A Joker discard only grants the forced bonus discard when the player has
+    // already opened and has at least one card left afterwards. Otherwise the
+    // Joker is an ordinary discard.
+    const jokerBonusEligible =
+      card.isJoker &&
+      !this.#jokerDiscardPending &&
+      this.#playersHaveOpened[playerIndex];
+    if (jokerBonusEligible && hand.length < 2) {
+      // No card left to discard after the Joker — reject the move.
+      return false;
+    }
 
     // Execute
     hand.splice(idx, 1);
@@ -616,27 +659,33 @@ export class Remi {
       handSize: hand.length,
     });
 
-    // Joker bonus discard logic
+    // Joker bonus discard logic — the second (bonus) discard always ends the turn.
     if (this.#jokerDiscardPending) {
-        this.#jokerDiscardPending = false;
+      this.#jokerDiscardPending = false;
 
-        if (hand.length === 0) {
-            this.endGame(playerIndex);
-            return true;
-        }
-
-        this.endTurn();
+      if (hand.length === 0 && this.#playersHaveOpened[playerIndex]) {
+        this.endGame(playerIndex);
         return true;
+      }
+
+      this.endTurn();
+      return true;
     }
 
-    if (card.isJoker && hand.length < 14) {
-        if (hand.length < 1) return false;
+    // First discard of a Joker by an opened player → force another discard, but
+    // only on a normal-sized hand (3–14 cards before the discard). With exactly
+    // two cards the Joker is an ordinary discard: the other card is the last
+    // regular card, which the lone-joker rule keeps in hand.
+    if (card.isJoker && this.#playersHaveOpened[playerIndex]) {
+      const handSizeBeforeDiscard = hand.length + 1; // hand is post-splice here
+      if (handSizeBeforeDiscard >= 3 && handSizeBeforeDiscard < 15) {
         this.#jokerDiscardPending = true;
         return true;
+      }
     }
 
     // Check win condition
-    if (hand.length === 0) {
+    if (hand.length === 0 && this.#playersHaveOpened[playerIndex]) {
       this.endGame(playerIndex);
       return true;
     }
@@ -694,6 +743,101 @@ export class Remi {
     return this.#playersHaveOpened[playerIndex] || false;
   }
 
+  // ===========================================================================
+  // PREDICTION ("guess the round")
+  // ===========================================================================
+
+  public isPredictionEnabled(): boolean {
+    return this.#predictionEnabled;
+  }
+
+  public setPredictionEnabled(enabled: boolean): void {
+    this.#predictionEnabled = enabled;
+  }
+
+  /**
+   * The bet window is open while every player is still on their first turn and
+   * the bets haven't been revealed yet.
+   */
+  public isPredictionWindowOpen(): boolean {
+    return (
+      this.#predictionEnabled &&
+      this.#turnNumber < this.#numPlayers &&
+      !this.#predictionRevealed
+    );
+  }
+
+  public isPredictionRevealed(): boolean {
+    return this.#predictionRevealed;
+  }
+
+  public hasPredicted(playerIndex: number): boolean {
+    return this.#roundPredictions.has(playerIndex);
+  }
+
+  /** Register a "I will win this round" bet. Returns false if not allowed. */
+  public registerPrediction(playerIndex: number): boolean {
+    if (!this.isPredictionWindowOpen()) return false;
+    if (this.#roundPredictions.has(playerIndex)) return false;
+    this.#roundPredictions.set(playerIndex, true);
+    return true;
+  }
+
+  /** Explicitly decline to bet (mirrors the server's skip). */
+  public skipPrediction(playerIndex: number): void {
+    if (!this.isPredictionWindowOpen()) return;
+    if (!this.#roundPredictions.has(playerIndex)) {
+      this.#roundPredictions.set(playerIndex, false);
+    }
+  }
+
+  /** Current streak for a player (0 when they have no active streak). */
+  public getPredictionStreak(playerIndex: number): number {
+    return this.#predictionStreaks.get(playerIndex) ?? 0;
+  }
+
+  /** Indices of the players who bet on winning this round. */
+  public getPredictionRevealData(): { predictors: number[] } {
+    const predictors: number[] = [];
+    for (const [playerIndex, predicted] of this.#roundPredictions) {
+      if (predicted) predictors.push(playerIndex);
+    }
+    return { predictors };
+  }
+
+  /**
+   * Apply prediction bonuses/penalties to a round's scores and advance the
+   * streaks. Called by the caller after it has built the base round scores.
+   */
+  public applyPredictionScoring(winner: number, roundScores: number[]): void {
+    if (!this.#predictionEnabled) return;
+
+    const players = Array.from({ length: this.#numPlayers }, (_, i) => i);
+    const scores = new Map<number, number>(
+      players.map((p) => [p, roundScores[p] ?? 0]),
+    );
+
+    applyPredictionBonuses(
+      players,
+      winner,
+      scores,
+      this.#roundPredictions,
+      this.#predictionStreaks,
+    );
+
+    for (const p of players) {
+      if (!this.#roundPredictions.get(p)) continue;
+      this.#predictionStreaks.set(
+        p,
+        nextPredictionStreak(this.#predictionStreaks.get(p) ?? 0, p === winner),
+      );
+    }
+
+    for (const p of players) {
+      roundScores[p] = scores.get(p) ?? roundScores[p] ?? 0;
+    }
+  }
+
   public setPhase(newPhase: GamePhase): void {
     this.#phase = newPhase;
     this.#events.emit({
@@ -706,6 +850,15 @@ export class Remi {
 
   public endTurn(): void {
     const previousPlayer = this.#currentPlayer;
+
+    // Auto-pass prediction if the player never bet during their first turn.
+    if (
+      this.isPredictionWindowOpen() &&
+      !this.#roundPredictions.has(previousPlayer)
+    ) {
+      this.#roundPredictions.set(previousPlayer, false);
+    }
+
     this.#currentPlayer = (this.#currentPlayer + 1) % this.#numPlayers;
     this.#turnNumber++;
     this.#openedThisTurn = false;
@@ -715,6 +868,20 @@ export class Remi {
 
     this.#drewFromDiscard = false;
     this.#discardCardDrawnId = null;
+
+    // Once every player has taken their first turn, reveal the bets.
+    if (
+      this.#predictionEnabled &&
+      !this.#predictionRevealed &&
+      this.#turnNumber >= this.#numPlayers
+    ) {
+      this.#predictionRevealed = true;
+      this.#events.emit({
+        type: GameEventType.PREDICTION_REVEAL,
+        timestamp: Date.now(),
+        predictors: this.getPredictionRevealData().predictors,
+      });
+    }
 
     this.#events.emit({
       type: GameEventType.TURN_ENDED,
@@ -737,7 +904,8 @@ export class Remi {
     this.setPhase(GamePhase.GAME_OVER);
 
     const usedFinishingCard = this.#finishingCardDrawn;
-    const openedAndFinished = this.#openedThisTurn && !this.#addedToMeldThisTurn;
+    const openedAndFinished =
+      this.#openedThisTurn && !this.#addedToMeldThisTurn;
 
     // Calculate final scores (simplified)
     const scores = this.#playerHands.map((hand) =>
@@ -752,14 +920,6 @@ export class Remi {
       usedFinishingCard,
       openedAndFinished,
     });
-  }
-
-  #isValidSet(cards: Card[]): boolean {
-    return ValidationBridge.isValidSet(cards); // Use Remi-specific version
-  }
-
-  #isValidRun(cards: Card[]): boolean {
-    return ValidationBridge.isValidRun(cards);
   }
 
   #calculateTotalMeldScore(melds: Card[][]): number {
@@ -793,6 +953,8 @@ export class Remi {
   #shouldReshuffleHand(hand: Card[]): boolean {
     const counts = new Map<string, number>();
     for (const c of hand) {
+      // Jokers are ignored for hand-quality checks (matches the server).
+      if (this.#isJoker(c)) continue;
       const key = `${c.suit}-${c.value}`;
       counts.set(key, (counts.get(key) || 0) + 1);
     }
@@ -809,7 +971,7 @@ export class Remi {
   }
 
   public get jokerDiscardPending(): boolean {
-      return this.#jokerDiscardPending;
+    return this.#jokerDiscardPending;
   }
 
   public getPhase(): GamePhase {

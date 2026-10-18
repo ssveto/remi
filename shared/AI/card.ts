@@ -1,4 +1,4 @@
-import type { Suit } from "../types/card-data.types";
+import { pointsForValue, type Suit } from "../types/card-data.types";
 
 export class Card {
   public id: string;
@@ -45,7 +45,10 @@ export class Card {
   }
 
   // In card.ts, add this static method to the Card class
-  static getScoreValueFromData(cardData: any): number {
+  static getScoreValueFromData(cardData: {
+    suit: Suit;
+    value: number | string;
+  }): number {
     // Extract suit and value from CardData
     const suit = cardData.suit;
     const value = cardData.value;
@@ -68,8 +71,7 @@ export class Card {
     }
 
     if (typeof value === "number") {
-      if (value >= 11 && value <= 14) return 10;
-      return value;
+      return pointsForValue(value);
     }
 
     return 5;

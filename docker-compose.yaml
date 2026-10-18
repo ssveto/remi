@@ -21,5 +21,31 @@ services:
       timeout: 5s
       retries: 5
 
+  # Opt-in: `docker compose --profile app up -d --build`
+  # Kept behind a profile so the default `docker compose up -d` still starts
+  # only Postgres for local development.
+  app:
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+    container_name: remi-app
+    restart: unless-stopped
+    profiles: ["app"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      HOST: 0.0.0.0
+      # sslmode= is required by the server's production env validation; the
+      # connection is in-network so TLS is disabled.
+      DATABASE_URL: postgresql://remi:remi@postgres:5432/remi_dev?sslmode=disable
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:3000}
+      # Required — generate with `openssl rand -hex 32`.
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET (32+ characters) before starting the app}
+    ports:
+      - "3000:3000"
+
 volumes:
   remi_pgdata:

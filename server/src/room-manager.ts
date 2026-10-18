@@ -6,12 +6,11 @@ import { ENV } from "./config/env";
 import { sanitizeForLog } from "./utils/sanitize";
 import { randomBytes } from "crypto";
 
-
 /**
  * Manages all active game rooms
  */
 export class RoomManager {
-  private static readonly DEFAULT_MAX_PLAYERS = ENV.MAX_PLAYERS_PER_ROOM;;
+  private static readonly DEFAULT_MAX_PLAYERS = ENV.MAX_PLAYERS_PER_ROOM;
   private static readonly CLEANUP_INTERVAL_MS = ENV.ROOM_CLEANUP_INTERVAL;
   private rooms: Map<string, Room> = new Map();
   private playerToRoom: Map<string, string> = new Map(); // playerId -> roomId
@@ -53,7 +52,10 @@ export class RoomManager {
       const { hashPassword } = await import("./utils/password-hash");
       password = await hashPassword(password);
     }
-    if (maxPlayers < GAME_CONFIG.MIN_PLAYERS || maxPlayers > ENV.MAX_PLAYERS_PER_ROOM) {
+    if (
+      maxPlayers < GAME_CONFIG.MIN_PLAYERS ||
+      maxPlayers > ENV.MAX_PLAYERS_PER_ROOM
+    ) {
       maxPlayers = RoomManager.DEFAULT_MAX_PLAYERS;
       logger.warn({ maxPlayers }, "Invalid maxPlayers, using default");
     }
@@ -61,7 +63,10 @@ export class RoomManager {
     let attempts = 0;
     while (this.rooms.has(room.id)) {
       if (++attempts > 10) {
-        throw createError(ErrorCode.INTERNAL_SERVER_ERROR, "Could not generate unique room ID");
+        throw createError(
+          ErrorCode.INTERNAL_SERVER_ERROR,
+          "Could not generate unique room ID",
+        );
       }
       room.regenerateId();
     }
@@ -121,15 +126,13 @@ export class RoomManager {
       return { success: true, room };
     }
 
-    if (password) {
-      if (password.length > 200) {
-        password = password.slice(0, 200);
-      }
-      const { hashPassword } = await import("./utils/password-hash");
-      password = await hashPassword(password);
+    // Cap the raw input before verification (scrypt is expensive on huge input).
+    if (password && password.length > 200) {
+      password = password.slice(0, 200);
     }
 
-    // Check password for private rooms
+    // Check password for private rooms. The stored value is a hash and
+    // checkPassword() re-derives it, so the raw password must be passed here.
     if (!(await room.checkPassword(password || ""))) {
       return { success: false, error: "Incorrect password" };
     }
@@ -228,53 +231,57 @@ export class RoomManager {
   /**
    * Remove a player from their room
    */
-   leaveRoom(playerId: string): { success: boolean; roomId?: string; wasHost?: boolean } {
-     const roomId = this.playerToRoom.get(playerId);
-     if (!roomId) return { success: false };
+  leaveRoom(playerId: string): {
+    success: boolean;
+    roomId?: string;
+    wasHost?: boolean;
+  } {
+    const roomId = this.playerToRoom.get(playerId);
+    if (!roomId) return { success: false };
 
-     const room = this.rooms.get(roomId);
-     if (!room) {
-       this.playerToRoom.delete(playerId);
-       return { success: false };
-     }
+    const room = this.rooms.get(roomId);
+    if (!room) {
+      this.playerToRoom.delete(playerId);
+      return { success: false };
+    }
 
-     const wasHost = room.isHost(playerId);
+    const wasHost = room.isHost(playerId);
 
-     // 1. Clear connection/reconnect timeouts immediately
-     const existingTimeout = this.disconnectTimeouts.get(playerId);
-     if (existingTimeout) {
-       clearTimeout(existingTimeout);
-       this.disconnectTimeouts.delete(playerId);
-     }
+    // 1. Clear connection/reconnect timeouts immediately
+    const existingTimeout = this.disconnectTimeouts.get(playerId);
+    if (existingTimeout) {
+      clearTimeout(existingTimeout);
+      this.disconnectTimeouts.delete(playerId);
+    }
 
-     // 2. Handle mid-game AI/Slot preservation BEFORE room clean-up checks
-     if (room.hasStarted) {
-       room.setPlayerLeftVoluntarily(playerId);
-     }
+    // 2. Handle mid-game AI/Slot preservation BEFORE room clean-up checks
+    if (room.hasStarted) {
+      room.setPlayerLeftVoluntarily(playerId);
+    }
 
-     // 3. Drop the leaver. (For started rooms this only marks them disconnected;
-     //    the slot stays so AI can play it for the remaining humans.)
-     room.removePlayer(playerId);
-     this.playerToRoom.delete(playerId);
+    // 3. Drop the leaver. (For started rooms this only marks them disconnected;
+    //    the slot stays so AI can play it for the remaining humans.)
+    room.removePlayer(playerId);
+    this.playerToRoom.delete(playerId);
 
-     logger.info({ roomId, playerId, wasHost }, "Player left room");
+    logger.info({ roomId, playerId, wasHost }, "Player left room");
 
-     // 4. Check for Room Deletion (Now that the player is definitively disconnected/removed)
-     const activeHumansRemaining = room.getActiveHumanCount();
-     if (activeHumansRemaining === 0) {
-       logger.info({ roomId }, "Last human left; deleting room");
-       this.deleteRoom(roomId);
-       return { success: true, roomId, wasHost };
-     }
+    // 4. Check for Room Deletion (Now that the player is definitively disconnected/removed)
+    const activeHumansRemaining = room.getActiveHumanCount();
+    if (activeHumansRemaining === 0) {
+      logger.info({ roomId }, "Last human left; deleting room");
+      this.deleteRoom(roomId);
+      return { success: true, roomId, wasHost };
+    }
 
-     // 5. Host transfer if needed (Guaranteed to not re-pick the leaver if room.transferHost handles it right)
-     if (wasHost && !room.isEmpty()) {
-       room.transferHost();
-       logger.info({ roomId, newHostId: room.hostId }, "Host transferred");
-     }
+    // 5. Host transfer if needed (Guaranteed to not re-pick the leaver if room.transferHost handles it right)
+    if (wasHost && !room.isEmpty()) {
+      room.transferHost();
+      logger.info({ roomId, newHostId: room.hostId }, "Host transferred");
+    }
 
-     return { success: true, roomId, wasHost };
-   }
+    return { success: true, roomId, wasHost };
+  }
 
   disconnectPlayer(playerId: string): void {
     const roomId = this.playerToRoom.get(playerId);
@@ -338,7 +345,7 @@ export class RoomManager {
     hostPlayerId: string,
     botName?: string,
     botDifficulty?: string,
-  ): { success: boolean; error?: string; bot?: any } {
+  ): { success: boolean; error?: string; bot?: Player } {
     const room = this.rooms.get(roomId);
     if (!room) return { success: false, error: "Room not found" };
 
@@ -467,9 +474,16 @@ export class RoomManager {
     const room = this.rooms.get(roomId);
     if (!room) return false;
 
-    // Remove all players from playerToRoom map
+    // Remove all players from playerToRoom map and clear any pending
+    // reconnection grace timers. Without this, a deleted room can leave up to
+    // RECONNECTION_GRACE_MS worth of timers alive per former player.
     for (const player of room.players) {
       this.playerToRoom.delete(player.id);
+      const timeout = this.disconnectTimeouts.get(player.id);
+      if (timeout) {
+        clearTimeout(timeout);
+        this.disconnectTimeouts.delete(player.id);
+      }
     }
 
     this.onRoomDeleted?.(roomId, room);

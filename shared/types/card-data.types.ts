@@ -1,11 +1,6 @@
 // shared/types/card-data.types.ts
 export type Suit =
-  | "HEART"
-  | "DIAMOND"
-  | "SPADE"
-  | "CLUB"
-  | "JOKER_RED"
-  | "JOKER_BLACK";
+  "HEART" | "DIAMOND" | "SPADE" | "CLUB" | "JOKER_RED" | "JOKER_BLACK";
 
 /**
  * Serializable card data - used for validation and network transmission
@@ -25,25 +20,37 @@ export function isJoker(card: CardData): boolean {
 }
 
 /**
- * Get point value of a card
+ * Point value for a card face value (1-14). Jokers are handled by
+ * getCardPoints, which checks the suit first.
+ */
+export function pointsForValue(value: number): number {
+  if (value === 1) return 10; // Ace = 10 points
+  if (value >= 2 && value <= 10) return value;
+  if (value >= 11 && value <= 14) return 10; // J, Q, K, high ace = 10
+  return 0;
+}
+
+/**
+ * Get point value of a card. Single source of truth for scoring — the AI and
+ * the worker fallback delegate here so they cannot drift apart.
  */
 export function getCardPoints(card: CardData): number {
   if (isJoker(card)) {
-    return 25; // Jokers have no inherent point value
+    return 25;
   }
 
-  if (card.value === 1) return 10; // Ace = 10 points
-  if (card.value >= 2 && card.value <= 10) return card.value;
-  if (card.value >= 11 && card.value <= 13) return 10; // J, Q, K = 10
-  if (card.value === 14) return 10; // High ace
-
-  return 0;
+  return pointsForValue(card.value);
 }
 
 /**
  * Convert Card class instance to CardData
  */
-export function cardToCardData(card: { id: string; suit: Suit; value: number; isFaceUp: boolean }): CardData {
+export function cardToCardData(card: {
+  id: string;
+  suit: Suit;
+  value: number;
+  isFaceUp: boolean;
+}): CardData {
   return {
     id: card.id,
     suit: card.suit,
@@ -55,6 +62,8 @@ export function cardToCardData(card: { id: string; suit: Suit; value: number; is
 /**
  * Convert array of Card class instances to CardData array
  */
-export function cardsToCardData(cards: Array<{ id: string; suit: Suit; value: number; isFaceUp: boolean }>): CardData[] {
+export function cardsToCardData(
+  cards: Array<{ id: string; suit: Suit; value: number; isFaceUp: boolean }>,
+): CardData[] {
   return cards.map(cardToCardData);
 }

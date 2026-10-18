@@ -1,9 +1,13 @@
 import { NetworkManager } from "./network-manager";
 import { SocketEvent } from "../../shared/types/socket-events";
 import type { VoiceClipBroadcastData } from "../../shared/types/socket-events";
+import { isWithinVoiceClipLimit } from "../../shared/";
 
 const CLIP_MAX_MS = 5000;
-const OPUS_BITRATE = 48000;
+// Opus voice is transparent well below 48 kbps; 24 kbps leaves generous
+// headroom under the server's byte cap (5 s * 6 KB/s = 30 KB) so a clip is
+// never rejected for size. See shared/voice-clip.ts.
+const OPUS_BITRATE = 24000;
 
 export class VoiceClipManager {
   private networkManager: NetworkManager;
@@ -14,11 +18,16 @@ export class VoiceClipManager {
   private recordingStartTime = 0;
   private destroyed = false;
   private heldStream: MediaStream | null = null;
-  private clipQueue: { url: string; audio: HTMLAudioElement; playerId: string }[] = [];
+  private clipQueue: {
+    url: string;
+    audio: HTMLAudioElement;
+    playerId: string;
+  }[] = [];
   private mutedPlayers: Set<string> = new Set();
   private activeSpeakerId: string | null = null;
   private currentAudio: HTMLAudioElement | null = null;
-  private onSpeakingChangeListeners: Set<(playerId: string | null) => void> = new Set();
+  private onSpeakingChangeListeners: Set<(playerId: string | null) => void> =
+    new Set();
   constructor(
     networkManager: NetworkManager,
     roomId: string,
@@ -81,6 +90,17 @@ export class VoiceClipManager {
 
       blob.arrayBuffer().then((buffer) => {
         if (this.destroyed) return;
+
+        // Never emit a clip the server will drop. With the bitrate headroom
+        // above this is a safety net for browsers that ignore the bitrate hint.
+        if (!isWithinVoiceClipLimit(buffer.byteLength)) {
+          console.warn(
+            `[VOICE] Clip of ${buffer.byteLength} bytes exceeds the server limit — not sent`,
+          );
+          this.mediaRecorder = null;
+          return;
+        }
+
         const clipId = crypto.randomUUID();
         this.networkManager.emitBinaryToServer(
           SocketEvent.VOICE_CLIP,
@@ -148,7 +168,9 @@ export class VoiceClipManager {
       this.currentAudio.pause();
       this.currentAudio.onended = null;
       this.currentAudio.onerror = null;
-      const idx = this.clipQueue.findIndex((e) => e.audio === this.currentAudio);
+      const idx = this.clipQueue.findIndex(
+        (e) => e.audio === this.currentAudio,
+      );
       if (idx !== -1) {
         const entry = this.clipQueue.splice(idx, 1)[0];
         URL.revokeObjectURL(entry.url);

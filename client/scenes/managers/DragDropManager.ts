@@ -89,6 +89,12 @@ export class DragDropManager {
   private isDragEnabled: boolean = true;
   public isDragging: boolean = false;
 
+  // Stable handler so teardown can actually remove it (an inline arrow in
+  // setup() would leak one listener per scene lifecycle).
+  private readonly onPointerUp = (): void => {
+    this.isDragging = false;
+  };
+
   constructor(scene: Phaser.Scene, callbacks: DragDropCallbacks) {
     this.scene = scene;
     this.callbacks = callbacks;
@@ -108,7 +114,7 @@ export class DragDropManager {
 
     this.scene.input.on(Phaser.Input.Events.DRAG_END, this.onDragEnd, this);
 
-    this.scene.input.on('pointerup', () => { this.isDragging = false; });
+    this.scene.input.on("pointerup", this.onPointerUp);
 
     this.scene.input.on(Phaser.Input.Events.DROP, this.onDrop, this);
   }
@@ -125,6 +131,7 @@ export class DragDropManager {
     this.scene.input.off(Phaser.Input.Events.DRAG, this.onDrag, this);
     this.scene.input.off(Phaser.Input.Events.DRAG_END, this.onDragEnd, this);
     this.scene.input.off(Phaser.Input.Events.DROP, this.onDrop, this);
+    this.scene.input.off("pointerup", this.onPointerUp);
   }
 
   // ===========================================================================
@@ -354,6 +361,15 @@ export class DragDropManager {
     dropZone: Phaser.GameObjects.Zone,
   ): void {
     gameObject.setData("wasDropped", true);
+
+    // The drop handlers below mutate the hand (discard, meld, reorder) and then
+    // call updateHandDisplay(), which bails out while `isDragging` is true. The
+    // DRAG_END that would normally clear that flag is suppressed whenever the
+    // handler destroys or disables the sprite mid-drop (Phaser skips emitting
+    // DRAG_END once `gameObject.input.enabled` is false) — which is exactly what
+    // a successful discard does. So clear the flag here, at the real end of the
+    // drag, to let those reflow calls run and close the gap immediately.
+    this.isDragging = false;
 
     const zoneType = dropZone.getData("zoneType") as ZoneType;
 

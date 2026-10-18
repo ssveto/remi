@@ -29,32 +29,75 @@ export interface AvatarStyleOptions {
   sticker?: boolean;
 }
 
-const PRESETS: Record<CartoonPreset, Required<Omit<AvatarStyleOptions, "preset">>> = {
+const PRESETS: Record<
+  CartoonPreset,
+  Required<Omit<AvatarStyleOptions, "preset">>
+> = {
   // Bright, saturated, thin contour lines traced from the photo — the "colorful cartoon" default.
   vivid: {
-    levels: 8, contrast: 1.05, brightness: 25, saturation: 2.1,
-    edgeThreshold: 85, edgeSoftness: 12, inkColor: null, inkFactor: 0.55,
-    edgeMaxBlend: 0.55, brightnessFloor: 35, sticker: false,
+    levels: 8,
+    contrast: 1.05,
+    brightness: 25,
+    saturation: 2.1,
+    edgeThreshold: 85,
+    edgeSoftness: 12,
+    inkColor: null,
+    inkFactor: 0.55,
+    edgeMaxBlend: 0.55,
+    brightnessFloor: 35,
+    sticker: false,
   },
   comic: {
-    levels: 6, contrast: 1.15, brightness: 18, saturation: 1.6,
-    edgeThreshold: 60, edgeSoftness: 16, inkColor: [35, 30, 50], inkFactor: 0.7,
-    edgeMaxBlend: 0.8, brightnessFloor: 20, sticker: false,
+    levels: 6,
+    contrast: 1.15,
+    brightness: 18,
+    saturation: 1.6,
+    edgeThreshold: 60,
+    edgeSoftness: 16,
+    inkColor: [35, 30, 50],
+    inkFactor: 0.7,
+    edgeMaxBlend: 0.8,
+    brightnessFloor: 20,
+    sticker: false,
   },
   anime: {
-    levels: 6, contrast: 1.05, brightness: 28, saturation: 1.9,
-    edgeThreshold: 75, edgeSoftness: 10, inkColor: null, inkFactor: 0.5,
-    edgeMaxBlend: 0.5, brightnessFloor: 35, sticker: false,
+    levels: 6,
+    contrast: 1.05,
+    brightness: 28,
+    saturation: 1.9,
+    edgeThreshold: 75,
+    edgeSoftness: 10,
+    inkColor: null,
+    inkFactor: 0.5,
+    edgeMaxBlend: 0.5,
+    brightnessFloor: 35,
+    sticker: false,
   },
   sticker: {
-    levels: 8, contrast: 1.1, brightness: 22, saturation: 1.8,
-    edgeThreshold: 70, edgeSoftness: 12, inkColor: null, inkFactor: 0.55,
-    edgeMaxBlend: 0.55, brightnessFloor: 30, sticker: true,
+    levels: 8,
+    contrast: 1.1,
+    brightness: 22,
+    saturation: 1.8,
+    edgeThreshold: 70,
+    edgeSoftness: 12,
+    inkColor: null,
+    inkFactor: 0.55,
+    edgeMaxBlend: 0.55,
+    brightnessFloor: 30,
+    sticker: true,
   },
   popArt: {
-    levels: 4, contrast: 1.3, brightness: 12, saturation: 2.2,
-    edgeThreshold: 50, edgeSoftness: 8, inkColor: [15, 15, 20], inkFactor: 0.85,
-    edgeMaxBlend: 0.9, brightnessFloor: 15, sticker: false,
+    levels: 4,
+    contrast: 1.3,
+    brightness: 12,
+    saturation: 2.2,
+    edgeThreshold: 50,
+    edgeSoftness: 8,
+    inkColor: [15, 15, 20],
+    inkFactor: 0.85,
+    edgeMaxBlend: 0.9,
+    brightnessFloor: 15,
+    sticker: false,
   },
 };
 
@@ -155,8 +198,12 @@ function drawStickerFinish(
   ctx.arc(center, center, drawRadius - strokeWidth * 0.2, 0, Math.PI * 2);
   ctx.clip();
   const gloss = ctx.createRadialGradient(
-    center - drawRadius * 0.5, center - drawRadius * 0.6, drawRadius * 0.1,
-    center - drawRadius * 0.5, center - drawRadius * 0.6, drawRadius * 0.9,
+    center - drawRadius * 0.5,
+    center - drawRadius * 0.6,
+    drawRadius * 0.1,
+    center - drawRadius * 0.5,
+    center - drawRadius * 0.6,
+    drawRadius * 0.9,
   );
   gloss.addColorStop(0, "rgba(255,255,255,0.35)");
   gloss.addColorStop(1, "rgba(255,255,255,0)");
@@ -179,8 +226,16 @@ function stylize(
   opts: Required<Omit<AvatarStyleOptions, "preset">>,
 ) {
   const {
-    levels, contrast, brightness, saturation,
-    edgeThreshold, edgeSoftness, inkColor, inkFactor, edgeMaxBlend, brightnessFloor,
+    levels,
+    contrast,
+    brightness,
+    saturation,
+    edgeThreshold,
+    edgeSoftness,
+    inkColor,
+    inkFactor,
+    edgeMaxBlend,
+    brightnessFloor,
   } = opts;
 
   const imgData = ctx.getImageData(0, 0, width, height);
@@ -225,14 +280,20 @@ function stylize(
       const idx = (y * width + x) * 4;
       if (smoothed[idx + 3] === 0) continue;
 
-      let gx = 0, gy = 0;
+      let gx = 0,
+        gy = 0;
       for (let dy = -1; dy <= 1; dy++) {
         for (let dx = -1; dx <= 1; dx++) {
           const nIdx = ((y + dy) * width + (x + dx)) * 4;
-          const lum = 0.299 * smoothed[nIdx] + 0.587 * smoothed[nIdx + 1] + 0.114 * smoothed[nIdx + 2];
+          const lum =
+            0.299 * smoothed[nIdx] +
+            0.587 * smoothed[nIdx + 1] +
+            0.114 * smoothed[nIdx + 2];
 
-          const weightX = (dx === 0 ? 0 : (dx === -1 ? -1 : 1)) * (dy === 0 ? 2 : 1);
-          const weightY = (dy === 0 ? 0 : (dy === -1 ? -1 : 1)) * (dx === 0 ? 2 : 1);
+          const weightX =
+            (dx === 0 ? 0 : dx === -1 ? -1 : 1) * (dy === 0 ? 2 : 1);
+          const weightY =
+            (dy === 0 ? 0 : dy === -1 ? -1 : 1) * (dx === 0 ? 2 : 1);
 
           gx += lum * weightX;
           gy += lum * weightY;
@@ -262,7 +323,10 @@ function stylize(
       b = quantize(b, levels, brightnessFloor);
 
       // Contour line: soft ramp, capped at edgeMaxBlend so it tints rather than blacks out
-      const ramp = Math.min(1, Math.max(0, (edge - edgeThreshold) / edgeSoftness));
+      const ramp = Math.min(
+        1,
+        Math.max(0, (edge - edgeThreshold) / edgeSoftness),
+      );
       const t = ramp * edgeMaxBlend;
       if (t > 0) {
         const inkR = inkColor ? inkColor[0] : r * (1 - inkFactor);

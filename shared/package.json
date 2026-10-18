@@ -8,8 +8,9 @@
   "scripts": {
     "build": "tsc",
     "test": "jest",
+    "test:coverage": "jest --coverage",
     "test:watch": "jest --watch",
-    "lint": "eslint . --ext .ts",
+    "lint": "eslint .",
     "type-check": "tsc --noEmit"
   },
   "keywords": [
@@ -22,14 +23,13 @@
   "author": "",
   "license": "MIT",
   "devDependencies": {
-    "@types/jest": "^29.5.11",
+    "@types/jest": "^30.0.0",
     "@types/node": "^20.19.25",
-    "@typescript-eslint/eslint-plugin": "^8.0.0",
-    "@typescript-eslint/parser": "^8.0.0",
+    "typescript-eslint": "^8.0.0",
     "eslint": "^10.0.0",
     "jest": "^30.0.0",
     "ts-jest": "^29.1.1",
-    "typescript": "^5.3.3"
+    "typescript": "^5.9.3"
   },
   "jest": {
     "preset": "ts-jest",
@@ -38,12 +38,26 @@
       "**/__tests__/**/*.test.ts",
       "**/*.test.ts"
     ],
+    "coverageProvider": "v8",
     "collectCoverageFrom": [
-      "**/*.ts",
+      "AI/**/*.ts",
+      "constants/**/*.ts",
+      "types/**/*.ts",
+      "validation/**/*.ts",
+      "voice-clip.ts",
       "!**/*.d.ts",
       "!**/node_modules/**",
-      "!**/__tests__/**"
-    ]
+      "!**/__tests__/**",
+      "!**/*.test.ts"
+    ],
+    "coverageThreshold": {
+      "global": {
+        "statements": 70,
+        "branches": 75,
+        "functions": 80,
+        "lines": 70
+      }
+    }
   },
   "dependencies": {
     "events": "^3.3.0"

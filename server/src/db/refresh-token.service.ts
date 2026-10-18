@@ -3,7 +3,7 @@ import { ENV } from "../config/env";
 import * as refreshTokenRepo from "../db/refresh-tokens.repository";
 
 interface RefreshTokenResult {
-  token: string;    // raw opaque token (given to client)
+  token: string; // raw opaque token (given to client)
   expiresAt: Date;
 }
 
@@ -11,15 +11,21 @@ function hashToken(raw: string): string {
   return crypto.createHash("sha256").update(raw).digest("hex");
 }
 
-export async function createRefreshToken(playerId: string): Promise<RefreshTokenResult> {
+export async function createRefreshToken(
+  playerId: string,
+): Promise<RefreshTokenResult> {
   const raw = crypto.randomBytes(40).toString("hex");
   const hash = hashToken(raw);
-  const expiresAt = new Date(Date.now() + ENV.REFRESH_TOKEN_EXPIRY_DAYS * 24 * 60 * 60 * 1000);
+  const expiresAt = new Date(
+    Date.now() + ENV.REFRESH_TOKEN_EXPIRY_DAYS * 24 * 60 * 60 * 1000,
+  );
   await refreshTokenRepo.insert(playerId, hash, expiresAt);
   return { token: raw, expiresAt };
 }
 
-export async function validateRefreshToken(rawToken: string): Promise<{ playerId: string; tokenId: string } | null> {
+export async function validateRefreshToken(
+  rawToken: string,
+): Promise<{ playerId: string; tokenId: string } | null> {
   const hash = hashToken(rawToken);
   const record = await refreshTokenRepo.findByHash(hash);
   if (!record) return null;
@@ -39,7 +45,7 @@ export async function revokeAllPlayerTokens(playerId: string): Promise<void> {
 }
 
 export async function rotateRefreshToken(
-  rawToken: string
+  rawToken: string,
 ): Promise<{ token: string; expiresAt: Date; playerId: string } | null> {
   const result = await validateRefreshToken(rawToken);
   if (!result) return null;

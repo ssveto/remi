@@ -1,7 +1,12 @@
-import type { MatchHistoryEntry, LeaderboardEntry } from "../../shared/types/player.types";
+import type {
+  MatchHistoryEntry,
+  LeaderboardEntry,
+} from "../../shared/types/player.types";
 
 const serverUrl = (): string =>
-  import.meta.env.VITE_SERVER_URL || window.location.origin;
+  import.meta.env?.VITE_SERVER_URL ||
+  (globalThis as { window?: Window }).window?.location?.origin ||
+  "";
 
 function getAccessToken(): string | null {
   return localStorage.getItem("accessToken");
@@ -126,43 +131,59 @@ export async function fetchMyMatches(): Promise<MatchHistoryEntry[]> {
 
 export async function signOut(): Promise<void> {
   try {
-      await authFetch("/api/auth/logout", { method: "POST" });
-    } finally {
-      localStorage.removeItem("accessToken");
-      localStorage.removeItem("remi.avatarUrl");
-      activeRefreshPromise = null;
-    }
+    await authFetch("/api/auth/logout", { method: "POST" });
+  } finally {
+    localStorage.removeItem("accessToken");
+    localStorage.removeItem("remi.avatarUrl");
+    activeRefreshPromise = null;
+  }
 }
 
 export async function updateDisplayName(name: string): Promise<{
-  playerId: string; accountId: string; displayName: string;
+  playerId: string;
+  accountId: string;
+  displayName: string;
 } | null> {
   const res = await authFetch("/api/players/me/display-name", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ displayName: name }),
-    });
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ displayName: name }),
+  });
   if (!res.ok) return null;
-  return await res.json();
+  const data = await res.json();
+  // The server re-signs the access token with the new displayName claim.
+  // Persist it, otherwise /auth/me and the socket handshake keep the stale
+  // name until the token is refreshed (i.e. after a full re-login).
+  if (data.accessToken) setAccessToken(data.accessToken);
+  return data;
 }
 
-export async function uploadAvatar(blob: Blob): Promise<{ avatarUrl: string } | null> {
+export async function uploadAvatar(
+  blob: Blob,
+): Promise<{ avatarUrl: string } | null> {
   const formData = new FormData();
   formData.append("avatar", blob, "avatar.webp");
 
   const res = await authFetch("/api/players/me/avatar", {
-      method: "POST",
-      body: formData,
-    });
+    method: "POST",
+    body: formData,
+  });
   if (!res.ok) return null;
-  return await res.json();
+  const data = await res.json();
+  // Server re-signs the token with the new avatarUrl claim; persist it so a
+  // later socket handshake doesn't fall back to the stale avatar on reconnect.
+  if (data.accessToken) setAccessToken(data.accessToken);
+  return data;
 }
 
 export async function deleteAvatar(): Promise<boolean> {
   const res = await authFetch("/api/players/me/avatar", {
-      method: "DELETE",
-    });
-  return res.ok;
+    method: "DELETE",
+  });
+  if (!res.ok) return false;
+  const data = await res.json().catch(() => null);
+  if (data?.accessToken) setAccessToken(data.accessToken);
+  return true;
 }
 
 export async function fetchChatWheel(): Promise<string[]> {
@@ -178,16 +199,18 @@ export async function fetchChatWheel(): Promise<string[]> {
 
 export async function saveChatWheel(messages: string[]): Promise<string[]> {
   const res = await authFetch("/api/players/me/chat-wheel", {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ messages }),
-    });
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ messages }),
+  });
   if (!res.ok) return [];
   const data = await res.json();
   return data.messages ?? [];
 }
 
-export async function fetchLeaderboard(metric: "wins" | "elo" = "wins"): Promise<LeaderboardEntry[]> {
+export async function fetchLeaderboard(
+  metric: "wins" | "elo" = "wins",
+): Promise<LeaderboardEntry[]> {
   try {
     const res = await authFetch(`/api/leaderboard?metric=${metric}&limit=50`);
     if (!res.ok) return [];
@@ -199,7 +222,11 @@ export async function fetchLeaderboard(metric: "wins" | "elo" = "wins"): Promise
 }
 
 export async function fetchMyStats(): Promise<{
-  displayName: string; wins: number; games: number; winRate: number; elo: number;
+  displayName: string;
+  wins: number;
+  games: number;
+  winRate: number;
+  elo: number;
 } | null> {
   try {
     const res = await authFetch("/api/players/me/stats");

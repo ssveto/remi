@@ -71,15 +71,20 @@ export async function setChatWheel(playerId: string, messages: string[]) {
     .where(eq(players.id, playerId));
 }
 
-export async function getStatsByPlayerId(
-  playerId: string,
-): Promise<{ displayName: string; wins: number; games: number; winRate: number; elo: number }> {
+export async function getStatsByPlayerId(playerId: string): Promise<{
+  displayName: string;
+  wins: number;
+  games: number;
+  winRate: number;
+  elo: number;
+}> {
   const [player] = await db
     .select({ displayName: players.displayName, elo: players.elo })
     .from(players)
     .where(eq(players.id, playerId))
     .limit(1);
-  if (!player) return { displayName: "", wins: 0, games: 0, winRate: 0, elo: 1000 };
+  if (!player)
+    return { displayName: "", wins: 0, games: 0, winRate: 0, elo: 1000 };
 
   const [w] = await db
     .select({ wins: count() })
@@ -113,5 +118,11 @@ export async function getStatsByPlayerId(
   const wins = Number(w?.wins ?? 0);
   const games = Number(g?.games ?? 0);
   const winRate = games === 0 ? 0 : Math.round((wins / games) * 100);
-  return { displayName: player.displayName, wins, games, winRate, elo: player.elo };
+  return {
+    displayName: player.displayName,
+    wins,
+    games,
+    winRate,
+    elo: player.elo,
+  };
 }

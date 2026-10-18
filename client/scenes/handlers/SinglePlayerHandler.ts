@@ -4,6 +4,19 @@ import * as Phaser from "phaser";
 import { Card } from "../../lib/card";
 import { Remi } from "../../lib/remi";
 import { GameEventType } from "../../lib/game-event";
+import type {
+  CardAddedToMeldEvent,
+  CardDiscardedEvent,
+  CardDrawnEvent,
+  GameEventMap,
+  GameOverEvent,
+  GameStartedEvent,
+  MeldsLaidDownEvent,
+  PhaseChangedEvent,
+  PlayerTurnStartedEvent,
+  PredictionRevealEvent,
+  TurnEndedEvent,
+} from "../../lib/game-event";
 import { UIHelpers } from "../../lib/ui-helpers";
 
 // Import managers
@@ -13,12 +26,21 @@ import {
   PlayerIconManager,
   DragDropManager,
   AIManager,
+  AI_TIMING,
   CardGameObject,
   HAND_LAYOUT,
   PlayerMeld,
 } from "../managers";
 import { AIDifficulty } from "lib/ai-player";
-import { GamePhase } from "@shared/index";
+import {
+  GamePhase,
+  MoveValidator,
+  ErrorCode,
+  ERROR_MESSAGES,
+  calculateRoundScores as scoreRound,
+  cardsToCardData,
+  calculateHandPenalty as calculateHandPenaltyShared,
+} from "@shared/index";
 import { SinglePlayerUndo } from "../../lib/single-player-undo";
 
 // =============================================================================
@@ -34,7 +56,7 @@ interface RoundResults {
 
 interface FinalResults {
   winner: number;
-  totalScores: Map<number, number>;
+  totalScores: Map<number | string, number>;
 }
 
 export interface GameSceneInterface {
@@ -70,6 +92,10 @@ export interface GameSceneInterface {
   updateScoreDisplay?: () => void;
   getTotalScores: () => Map<number | string, number>; // ADD THIS LINE
 
+  // Prediction ("guess the round") UI hooks
+  setPredictionRevealed?: (value: boolean) => void;
+  resetPredictionUI?: () => void;
+
   showUndoOption: (
     cardGO: CardGameObject,
     onUndo: () => void,
@@ -102,6 +128,8 @@ export interface SinglePlayerConfig {
   numPlayers?: number;
   numRounds?: number; // ADD
   aiDifficulty?: AIDifficulty; // ADD (import AIDifficulty if needed)
+  /** Enable the "guess the round" prediction bet (defaults to on). */
+  predictionEnabled?: boolean;
   layout: {
     DRAW_PILE: { x: number; y: number };
     DISCARD_PILE: { x: number; y: number };
@@ -129,6 +157,9 @@ export class SinglePlayerHandler {
 
   // Game logic
   private logic: Remi | null = null;
+  // Unsubscribe callbacks returned by logic.on(...). Kept so destroy() can
+  // detach every handler instead of leaking them for the life of the scene.
+  private logicUnsubscribers: Array<() => void> = [];
 
   // Undo state
   private undoEnabled: boolean = false;
@@ -136,7 +167,6 @@ export class SinglePlayerHandler {
   private undo = new SinglePlayerUndo();
   private discardCardDrawn: Card | null = null;
   private jokerBonusPending: boolean = false;
-
 
   constructor(gameScene: GameSceneInterface, config: SinglePlayerConfig) {
     this.gameScene = gameScene;
@@ -170,7 +200,9 @@ export class SinglePlayerHandler {
     // Start game
     const numPlayers = this.config.numPlayers ?? 4; // Change default to 4 to match GameScene
     this.totalRounds = this.config.numRounds ?? 3; // Use from config
-    this.logic.newGame(numPlayers);
+    this.logic.newGame(numPlayers, 0, {
+      predictionEnabled: this.config.predictionEnabled ?? true,
+    });
 
     // Initialize meld storage
     this.gameScene.meldManager.initializeForPlayers(numPlayers);
@@ -208,13 +240,45 @@ export class SinglePlayerHandler {
     return this.logic?.getPlayerMelds(playerIndex) ?? [];
   }
 
+  // ===========================================================================
+  // PREDICTION ("guess the round")
+  // ===========================================================================
+
+  /** Whether the bet feature is enabled for this game. */
+  isPredictionEnabled(): boolean {
+    return this.logic?.isPredictionEnabled() ?? false;
+  }
+
+  /** Whether the human (player 0) has already bet or skipped this round. */
+  hasPredicted(): boolean {
+    return this.logic?.hasPredicted(0) ?? false;
+  }
+
+  /** Register the human's "I will win this round" bet. */
+  predictWin(): boolean {
+    return this.logic?.registerPrediction(0) ?? false;
+  }
+
+  /** Explicitly decline the bet for the human. */
+  skipPrediction(): void {
+    this.logic?.skipPrediction(0);
+  }
+
+  /** Current prediction streak for a player. */
+  getPredictionStreak(playerIndex: number): number {
+    return this.logic?.getPredictionStreak(playerIndex) ?? 0;
+  }
+
   /**
    * Clean up handler
    */
   destroy(): void {
     this.gameScene.aiManager.cancelTurn(); // ensure this stops any scheduled AI actions
+    // Detach every logic listener; the Remi instance may otherwise outlive the
+    // scene and keep calling into destroyed UI.
+    for (const unsubscribe of this.logicUnsubscribers) unsubscribe();
+    this.logicUnsubscribers = [];
     if (this.logic) {
-      // The Remi class doesn't have event listener cleanup, but we should null it
       this.logic = null;
     }
     this.undoEnabled = false;
@@ -310,6 +374,14 @@ export class SinglePlayerHandler {
         return false; // Don't discard yet
       }
     }
+    // Check 3: Never allow a discard that would leave only jokers in hand.
+    if (
+      MoveValidator.wouldLeaveOnlyJokers(this.logic.getPlayerHand(0), card.id)
+    ) {
+      this.gameScene.showMessage(ERROR_MESSAGES[ErrorCode.JOKER_LAST_CARD]);
+      return false;
+    }
+
     const success = this.logic.discardCard(0, card);
 
     if (success) {
@@ -345,9 +417,9 @@ export class SinglePlayerHandler {
       });
 
       if (this.logic.jokerDiscardPending) {
-          this.jokerBonusPending = true;
-          this.gameScene.showMessage("Odloži još jednu kartu (joker bonus)");
-          return true;
+        this.jokerBonusPending = true;
+        this.gameScene.showMessage("Odloži još jednu kartu (joker bonus)");
+        return true;
       }
 
       this.gameScene.playerIconManager.updateAll();
@@ -469,44 +541,43 @@ export class SinglePlayerHandler {
   private setupEventListeners(): void {
     if (!this.logic) return;
 
-    this.logic.on(GameEventType.GAME_STARTED, (e: any) =>
-      this.onGameStarted(e),
-    );
-    this.logic.on(GameEventType.CARD_DRAWN_FROM_DECK, (e: any) =>
-      this.onCardDrawn(e),
-    );
-    this.logic.on(GameEventType.CARD_DRAWN_FROM_DISCARD, (e: any) =>
+    // Reset any previous subscriptions (setup() may be called again).
+    for (const unsubscribe of this.logicUnsubscribers) unsubscribe();
+    this.logicUnsubscribers = [];
+
+    const on = <T extends GameEventType>(
+      event: T,
+      handler: (e: GameEventMap[T]) => void,
+    ): void => {
+      this.logicUnsubscribers.push(this.logic!.on(event, handler));
+    };
+
+    on(GameEventType.GAME_STARTED, (e) => this.onGameStarted(e));
+    on(GameEventType.CARD_DRAWN_FROM_DECK, (e) => this.onCardDrawn(e));
+    on(GameEventType.CARD_DRAWN_FROM_DISCARD, (e) =>
       this.onCardDrawnFromDiscard(e),
     );
-    this.logic.on(GameEventType.FINISHING_CARD, (e: any) =>
-      this.onFinishingCardDrawn(e),
-    );
-    this.logic.on(GameEventType.CARD_DISCARDED, (e: any) =>
-      this.onCardDiscarded(e),
-    );
-    this.logic.on(GameEventType.MELDS_LAID_DOWN, (e: any) =>
-      this.onMeldsLaidDown(e),
-    );
-    this.logic.on(GameEventType.CARD_ADDED_TO_MELD, (e: any) =>
-      this.onCardAddedToMeld(e),
-    );
-    this.logic.on(GameEventType.PHASE_CHANGED, (e: any) =>
-      this.onPhaseChanged(e),
-    );
-    this.logic.on(GameEventType.TURN_ENDED, (e: any) => this.onTurnEnded(e));
-    this.logic.on(GameEventType.PLAYER_TURN_STARTED, (e: any) =>
-      this.onPlayerTurnStarted(e),
-    );
-    this.logic.on(GameEventType.GAME_OVER, (e: any) => this.onGameOver(e));
+    on(GameEventType.FINISHING_CARD, (e) => this.onFinishingCardDrawn(e));
+    on(GameEventType.CARD_DISCARDED, (e) => this.onCardDiscarded(e));
+    on(GameEventType.MELDS_LAID_DOWN, (e) => this.onMeldsLaidDown(e));
+    on(GameEventType.CARD_ADDED_TO_MELD, (e) => this.onCardAddedToMeld(e));
+    on(GameEventType.PHASE_CHANGED, (e) => this.onPhaseChanged(e));
+    on(GameEventType.TURN_ENDED, (e) => this.onTurnEnded(e));
+    on(GameEventType.PLAYER_TURN_STARTED, (e) => this.onPlayerTurnStarted(e));
+    on(GameEventType.PREDICTION_REVEAL, (e) => this.onPredictionReveal(e));
+    on(GameEventType.GAME_OVER, (e) => this.onGameOver(e));
   }
 
   // ===========================================================================
   // PRIVATE - EVENT HANDLERS
   // ===========================================================================
 
-  private onGameStarted(event: any): void {
+  private onGameStarted(_event: GameStartedEvent): void {
     const { width, height } = this.gameScene.scale;
     console.log("🎲 Game started event received");
+
+    // New round: re-arm the prediction prompt if the bet is enabled.
+    this.gameScene.resetPredictionUI?.();
 
     this.gameScene.destroyDrawPile();
     this.gameScene.destroyDiscardPile();
@@ -529,18 +600,24 @@ export class SinglePlayerHandler {
     const hand = this.logic!.getPlayerHand(0);
     this.gameScene.handManager.setHand(hand);
 
+    // The engine starts every round in MELD phase — the round's starting player
+    // was dealt the extra "first draw" card (15 cards), so there is no draw to
+    // make on their opening turn. Mirror that phase into the UI or the client
+    // stays in DRAW and blocks the starter's discard.
+    this.gameScene.setCurrentPhase(this.logic!.getState().phase);
+
     // Show initial discard pile card (Remi starts with one card on discard pile)
     this.updateDiscardPileVisual();
 
     this.gameScene.updatePhaseUI();
-    (this.gameScene as any).updateScoreDisplay?.();
+    this.gameScene.updateScoreDisplay?.();
   }
 
-  private onCardDrawn(event: any): void {
+  private onCardDrawn(event: CardDrawnEvent): void {
     const { width, height } = this.gameScene.scale;
     if (event.playerIndex !== 0) return;
 
-    const card = event.card as Card;
+    const card = event.card;
     this.gameScene.handManager.addCard(
       card,
       width * this.config.layout.DRAW_PILE.x,
@@ -553,12 +630,12 @@ export class SinglePlayerHandler {
     this.gameScene.updateMeldUI();
   }
 
-  private onCardDrawnFromDiscard(event: any): void {
+  private onCardDrawnFromDiscard(event: CardDrawnEvent): void {
     const { width, height } = this.gameScene.scale;
 
     if (event.playerIndex !== 0) return;
 
-    const card = event.card as Card;
+    const card = event.card;
     this.gameScene.handManager.addCard(
       card,
       width * this.config.layout.DISCARD_PILE.x,
@@ -575,12 +652,12 @@ export class SinglePlayerHandler {
     this.gameScene.updateMeldUI();
   }
 
-  private onFinishingCardDrawn(event: any): void {
+  private onFinishingCardDrawn(event: CardDrawnEvent): void {
     const { width, height } = this.gameScene.scale;
 
     if (event.playerIndex !== 0) return;
 
-    const card = event.card as Card;
+    const card = event.card;
     this.gameScene.handManager.addCard(
       card,
       width * this.config.layout.FINISHING_CARD.x,
@@ -597,7 +674,7 @@ export class SinglePlayerHandler {
     );
   }
 
-  private onCardDiscarded(event: any): void {
+  private onCardDiscarded(event: CardDiscardedEvent): void {
     // For player 0, the visual is handled in handleDiscard's tween onComplete
     // For AI players, we need to update the visual here
     if (event.playerIndex !== 0) {
@@ -610,7 +687,7 @@ export class SinglePlayerHandler {
     }
   }
 
-  private onMeldsLaidDown(event: any): void {
+  private onMeldsLaidDown(event: MeldsLaidDownEvent): void {
     const { playerIndex, melds } = event;
 
     // Get existing meld count to calculate correct index
@@ -624,9 +701,7 @@ export class SinglePlayerHandler {
 
     // If human player, remove cards from hand
     if (playerIndex === 0) {
-      const meldCardIds = new Set<string>(
-        (melds as Card[][]).flat().map((c: Card) => c.id),
-      );
+      const meldCardIds = new Set<string>(melds.flat().map((c) => c.id));
       this.gameScene.handManager.removeCardsByIds(meldCardIds);
     }
 
@@ -639,7 +714,7 @@ export class SinglePlayerHandler {
     }
   }
 
-  private onCardAddedToMeld(event: any): void {
+  private onCardAddedToMeld(event: CardAddedToMeldEvent): void {
     const { playerIndex, card, meldOwner, meldIndex, replacedJoker } = event;
 
     const meld = this.gameScene.meldManager.getMeld(meldOwner, meldIndex);
@@ -653,7 +728,7 @@ export class SinglePlayerHandler {
       this.logic?.getPlayerMelds(meldOwner)?.[meldIndex] ?? [];
 
     // 2. CLONE the data to avoid "frozen" state issues
-    let sortedMeldData = [...rawMeldData];
+    const sortedMeldData = [...rawMeldData];
 
     if (sortedMeldData.length > 0) {
       // Check if all cards have the same suit (indicating a Run)
@@ -807,7 +882,7 @@ export class SinglePlayerHandler {
     );
   }
 
-  private onPhaseChanged(event: any): void {
+  private onPhaseChanged(event: PhaseChangedEvent): void {
     this.gameScene.setCurrentPhase(event.newPhase);
     this.gameScene.setTurnNumber(this.logic?.getState().turnNumber ?? 0);
     this.gameScene.updatePhaseUI();
@@ -820,17 +895,22 @@ export class SinglePlayerHandler {
         event.newPhase === GamePhase.MELD);
   }
 
-  private onTurnEnded(event: any): void {
+  private onTurnEnded(_event: TurnEndedEvent): void {
     // Turn ended - reset undo state
     this.undoEnabled = false;
     this.discardCardDrawn = null;
     this.undo.clear();
     this.jokerBonusPending = false;
-
   }
 
-  private onPlayerTurnStarted(event: any): void {
+  private onPlayerTurnStarted(event: PlayerTurnStartedEvent): void {
     const { playerIndex } = event;
+
+    // Keep the client phase in lockstep with the engine, including the opening
+    // turn of a round where the starting player is already in MELD.
+    if (event.phase) {
+      this.gameScene.setCurrentPhase(event.phase);
+    }
 
     this.gameScene.setIsMyTurn(playerIndex === 0);
     this.gameScene.setTurnNumber(this.logic?.getState().turnNumber ?? 0);
@@ -840,36 +920,46 @@ export class SinglePlayerHandler {
     if (playerIndex !== 0) {
       // AI turn
       this.gameScene.playerIconManager.pulseIcon(playerIndex);
-      this.gameScene.time.delayedCall(500, () => {
+      this.gameScene.time.delayedCall(AI_TIMING.TURN_PAUSE, () => {
         this.gameScene.aiManager.runTurn();
       });
     }
   }
 
-  private onGameOver(event: any): void {
+  private onPredictionReveal(event: PredictionRevealEvent): void {
+    const predictorIds = new Set(event.predictors.map((i) => String(i)));
+    this.gameScene.playerIconManager.updatePredictions(predictorIds, "0");
+    this.gameScene.setPredictionRevealed?.(true);
+  }
+
+  private onGameOver(event: GameOverEvent): void {
     const { winner, usedFinishingCard, openedAndFinished } = event;
-    const numPlayers = this.logic?.getState().numPlayers || 3;
-    const roundScores: number[] = [];
+    if (!this.logic) return;
+    const numPlayers = this.logic.getState().numPlayers || 3;
 
     // Cancel any pending AI turns to prevent updates to destroyed UI
     this.gameScene.aiManager.cancelTurn();
 
-    for (let i = 0; i < numPlayers; i++) {
-      let score: number;
-      if (i === winner) {
-        // WINNER: Reduce total by 40 (negative points)
-        score = (usedFinishingCard || openedAndFinished) ? -140 : -40;
-      } else {
-        // LOSERS: Calculate penalty for cards in hand
-        let penalty = this.calculateHandPenalty(i);
-        // Losers pay double if winner used finishing card or opened-and-finished
-        if (usedFinishingCard || openedAndFinished) penalty *= 2;
-        score = penalty;
-      }
-      roundScores.push(score);
+    // Base round scoring is shared with the server so the two modes cannot
+    // drift; prediction bonuses are layered on top by the engine.
+    const players = Array.from({ length: numPlayers }, (_, i) => i);
+    const hands = new Map(
+      players.map((i) => [i, cardsToCardData(this.logic!.getPlayerHand(i))]),
+    );
+    const scoreMap = scoreRound(
+      players,
+      winner,
+      hands,
+      (i) => this.logic!.hasPlayerOpened(i),
+      { usedFinishingCard, openedAndFinished },
+    );
+    const roundScores = players.map((i) => scoreMap.get(i) ?? 0);
 
+    this.logic.applyPredictionScoring(winner, roundScores);
+
+    for (let i = 0; i < numPlayers; i++) {
       // Update GameScene with round scores
-      this.gameScene.addRoundScore(i, score);
+      this.gameScene.addRoundScore(i, roundScores[i]);
     }
 
     // Update the handler's round tracking
@@ -903,7 +993,7 @@ export class SinglePlayerHandler {
         winner,
         totalScores: this.gameScene.getTotalScores(),
       };
-      (this.gameScene as any).showFinalResults?.(finalResults);
+      this.gameScene.showFinalResults(finalResults);
     }
   }
 
@@ -925,7 +1015,9 @@ export class SinglePlayerHandler {
     // Start new game — onGameStarted handles ALL board/pile/hand/icon recreation.
     // Rotate the starting player each round, mirroring the server.
     const startingPlayer = (this.currentRound - 1) % numPlayers;
-    this.logic.newGame(numPlayers, startingPlayer);
+    this.logic.newGame(numPlayers, startingPlayer, {
+      predictionEnabled: this.config.predictionEnabled ?? true,
+    });
   }
 
   /**
@@ -935,24 +1027,10 @@ export class SinglePlayerHandler {
   public calculateHandPenalty(playerIndex: number): number {
     if (!this.logic) return 0;
 
-    // 1. Get cards left in HAND, not melds
-    const hand = this.logic.getPlayerHand(playerIndex);
-
-    if (!this.logic.hasPlayerOpened(playerIndex)) return 100;
-
-    return hand.reduce((total, card) => {
-      // 2. Jokers (usually 25 pts)
-      if (card.suit === "JOKER_RED" || card.suit === "JOKER_BLACK") {
-        return total + 25;
-      }
-      if (card.value === 1) return total + 10;
-      // 3. High Cards (Aces are usually 15, Face cards are 10)
-      if ([13, 12, 11].includes(card.value)) return total + 10;
-
-      // 4. Number Cards (2-10)
-      // We parse the 'value', not the 'suit'
-      return total + card.value;
-    }, 0);
+    return calculateHandPenaltyShared(
+      this.logic.hasPlayerOpened(playerIndex),
+      cardsToCardData(this.logic.getPlayerHand(playerIndex)),
+    );
   }
 
   // ===========================================================================

@@ -11,12 +11,7 @@ import { PlayerScoreEntry } from "./player.types";
 
 // Re-export for convenience
 export type { CardData, Suit } from "./card-data.types";
-export {
-  GamePhase,
-  type MeldValidationResult,
-} from "./game-state.types";
-
-
+export { GamePhase, type MeldValidationResult } from "./game-state.types";
 
 // =============================================================================
 // SOCKET EVENTS
@@ -71,6 +66,10 @@ export const SocketEvent = {
   // Game Events (server -> clients)
   GAME_STATE_UPDATE: "gameStateUpdate",
   MY_HAND_UPDATE: "myHandUpdate",
+  // Lightweight per-action patch used during AI turns in place of a full
+  // GAME_STATE_UPDATE. Carries only the acting player's public state plus the
+  // shared scalars that can change mid-turn.
+  GAME_STATE_DELTA: "gameStateDelta",
   GET_GAME_STATE: "getGameState",
   MELD_PHASE_SKIPPED: "meldPhaseSkipped",
   CARD_ADDED_TO_MELD: "cardAddedToMeld",
@@ -265,6 +264,23 @@ export interface MyHandUpdatePayload {
 }
 
 /**
+ * Partial public-state patch emitted for intermediate steps of a single player's
+ * turn (currently only AI turns). It is applied on top of the client's last full
+ * GAME_STATE_UPDATE; a full update is always emitted when the turn ends.
+ */
+export interface GameStateDelta {
+  version: number;
+  currentPlayerId: string;
+  phase: GamePhase;
+  drawPileSize: number;
+  discardPileTop: CardData | null;
+  discardCardDrawnId: string | null;
+  jokerDiscardPending: boolean;
+  /** Public state of the player whose action produced this delta. */
+  changedPlayer: PlayerState;
+}
+
+/**
  * Player state as seen by other players (no hand details)
  */
 export interface PlayerState {
@@ -298,6 +314,69 @@ export interface RoomState {
   }>;
 }
 
+/** Broadcast when a player joins an existing room. */
+export interface PlayerJoinedData {
+  playerId: string;
+  playerName: string;
+}
+
+/**
+ * Broadcast when a player leaves a room. `disconnected` distinguishes a
+ * temporary drop (seat held for reconnect) from a permanent departure.
+ */
+export interface PlayerLeftData {
+  playerId: string;
+  playerName?: string;
+  disconnected?: boolean;
+}
+
+/** Broadcast when a disconnected player's seat is reattached. */
+export interface PlayerReconnectedData {
+  playerId: string;
+  playerName?: string;
+}
+
+/** A room as listed by the public-rooms browser (RoomManager.getPublicRooms). */
+export interface RoomListEntry {
+  id: string;
+  hostName: string;
+  playerCount: number;
+  maxPlayers: number;
+  hasStarted: boolean;
+  createdAt: number;
+}
+
+/** Payload of MELD_PHASE_SKIPPED: the player who skipped the meld phase. */
+export interface MeldPhaseSkippedData {
+  playerId: string;
+}
+
+/** Payload of CARD_ADDED_TO_MELD: a single card added to an existing meld. */
+export interface CardAddedToMeldData {
+  playerId: string;
+  cardId: string;
+  meldOwner: string;
+  meldIndex: number;
+  replacedJoker?: CardData;
+}
+
+/** Payload of UNDO_CONFIRMED: which special draw was rolled back. */
+export interface UndoConfirmedData {
+  type: "FINISHING_CARD" | "DRAW_FROM_DISCARD";
+}
+
+/** One completed round's standings, as kept in the server's game stats. */
+export interface RoundResult {
+  round: number;
+  winnerId: string;
+  winnerName: string;
+  scores: Array<{
+    playerId: string;
+    playerName: string;
+    score: number;
+  }>;
+}
+
 export interface GameOverData {
   winner: {
     id: string;
@@ -307,17 +386,36 @@ export interface GameOverData {
   finalScores: Array<{
     playerId: string;
     playerName: string;
-    score: number;
+    /** Cumulative score (lower is better in Remi). */
+    finalScore: number;
     deadwood: number;
   }>;
+  roundResults: RoundResult[];
+  totalRounds: number;
   gameLength: number; // in seconds
   totalTurns: number;
 }
 
+/**
+ * End-of-game payload handed to the game scene's `showFinalResults`. Multiplayer
+ * carries a server-computed score array; single-player carries a local Map.
+ */
+export type FinalResults =
+  | {
+      winner: number;
+      totalScores: Map<number | string, number>;
+      roundResults?: RoundResult[];
+    }
+  | {
+      winner: { id: string; name: string; score: number };
+      totalScores: GameOverData["finalScores"];
+      roundResults?: RoundResult[];
+    };
+
 export interface ErrorResponse {
   code: string;
   message: string;
-  details?: any;
+  details?: unknown;
 }
 
 export interface InfoMessage {
@@ -371,4 +469,38 @@ export interface VoiceClipBroadcastData {
   from: string;
   clipId: string;
   durationMs: number;
+}
+
+// =============================================================================
+// EVENT -> ARGUMENT MAP
+// =============================================================================
+
+/**
+ * Server -> client socket events and the argument tuple each carries. This is
+ * the single contract both the server's emitters and the client's listeners
+ * are typed against; events with no payload map to the empty tuple.
+ */
+export interface ServerToClientEvents {
+  [SocketEvent.ROOM_CREATED]: [data: CreateRoomResponse];
+  [SocketEvent.ROOM_JOINED]: [data: JoinRoomResponse];
+  [SocketEvent.ROOM_UPDATED]: [state: RoomState];
+  [SocketEvent.PLAYER_JOINED]: [data: PlayerJoinedData];
+  [SocketEvent.PLAYER_LEFT]: [data: PlayerLeftData];
+  [SocketEvent.PLAYER_RECONNECTED]: [data: PlayerReconnectedData];
+  [SocketEvent.GAME_STARTED]: [];
+  [SocketEvent.ROOM_LIST]: [rooms: RoomListEntry[]];
+  [SocketEvent.PREDICTION_REVEAL]: [data: PredictionRevealData];
+  [SocketEvent.GAME_STATE_UPDATE]: [state: GameStateUpdate];
+  [SocketEvent.MY_HAND_UPDATE]: [payload: MyHandUpdatePayload];
+  [SocketEvent.GAME_STATE_DELTA]: [delta: GameStateDelta];
+  [SocketEvent.ROUND_STARTED]: [data: RoundStartedData];
+  [SocketEvent.ROUND_ENDED]: [data: RoundEndedData];
+  [SocketEvent.MELD_PHASE_SKIPPED]: [data: MeldPhaseSkippedData];
+  [SocketEvent.CARD_ADDED_TO_MELD]: [data: CardAddedToMeldData];
+  [SocketEvent.UNDO_CONFIRMED]: [data: UndoConfirmedData];
+  [SocketEvent.GAME_OVER]: [data: GameOverData];
+  [SocketEvent.CHAT_MESSAGE]: [message: ChatMessage];
+  [SocketEvent.VOICE_CLIP]: [data: VoiceClipBroadcastData, buffer: ArrayBuffer];
+  [SocketEvent.ERROR]: [error: ErrorResponse];
+  [SocketEvent.INFO]: [info: InfoMessage];
 }

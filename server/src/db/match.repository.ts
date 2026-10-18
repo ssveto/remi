@@ -7,7 +7,6 @@ import type {
 } from "../../../shared/types/player.types";
 import { QUALIFIED_MATCH_MIN_HUMANS } from "../../../shared/constants/game-config";
 import { computeEloUpdates, ParticipantForElo } from "./elo";
-import { buildMetaAccountId } from "./accounts.repository";
 
 interface RecordMatchInput {
   rounds: number;
@@ -23,135 +22,159 @@ export async function recordMatch(input: RecordMatchInput) {
   const positioned = sorted.map((p, i) => ({ ...p, position: i + 1 }));
 
   await db.transaction(async (tx) => {
-      // 1. Upsert players + accounts for authed participants (per-participant; not bulk)
-      const authed = positioned.filter(
-        (p): p is PersistMatchParticipantInput & { accountId: string; position: number } => !!p.accountId,
-      );
-      const playerIdByAccount = new Map<string, string>();
+    // 1. Upsert players + accounts for authed participants (batched: three
+    //    statements total regardless of participant count).
+    const authed = positioned.filter(
+      (
+        p,
+      ): p is PersistMatchParticipantInput & {
+        accountId: string;
+        position: number;
+      } => !!p.accountId,
+    );
+    const playerIdByAccount = new Map<string, string>();
 
-    for (const p of authed) {
-      if (!/^[a-z]+:[A-Za-z0-9_-]+$/.test(p.accountId)) {
-        throw new Error(`Malformed accountId "${p.accountId}" — expected provider:providerAccountId`);
+    if (authed.length > 0) {
+      // Validate + split "provider:providerAccountId" up front.
+      const providerByAccount = new Map<
+        string,
+        { provider: string; providerAccountId: string }
+      >();
+      for (const p of authed) {
+        if (!/^[a-z]+:[A-Za-z0-9_-]+$/.test(p.accountId)) {
+          throw new Error(
+            `Malformed accountId "${p.accountId}" — expected provider:providerAccountId`,
+          );
+        }
+        const colonIdx = p.accountId.indexOf(":");
+        providerByAccount.set(p.accountId, {
+          provider: p.accountId.slice(0, colonIdx),
+          providerAccountId: p.accountId.slice(colonIdx + 1),
+        });
       }
-      const colonIdx = p.accountId.indexOf(":");
-      const provider = p.accountId.slice(0, colonIdx);
-      const providerAccountId = p.accountId.slice(colonIdx + 1);
 
-        const [row] = await tx
-          .insert(players)
-          .values({
-            metaAccountId: buildMetaAccountId(provider, providerAccountId),
+      // 1a. Insert new players in one statement; existing ones are skipped.
+      await tx
+        .insert(players)
+        .values(
+          authed.map((p) => ({
+            metaAccountId: p.accountId,
             displayName: p.displayName,
-          })
-          .onConflictDoNothing({
-            target: players.metaAccountId,
-          })
-          .returning({ id: players.id });
+          })),
+        )
+        .onConflictDoNothing({ target: players.metaAccountId });
 
-        let playerId: string;
-        if (row) {
-          playerId = row.id;
-        } else {
-          // conflict — player already exists, fetch the id
-          const [existing] = await tx
-            .select({ id: players.id })
-            .from(players)
-            .where(eq(players.metaAccountId, p.accountId))
-            .limit(1);
-          playerId = existing!.id;
-        }
+      // 1b. Read back ids for every participant (fresh insert or pre-existing).
+      const rows = await tx
+        .select({ id: players.id, metaAccountId: players.metaAccountId })
+        .from(players)
+        .where(
+          inArray(
+            players.metaAccountId,
+            authed.map((p) => p.accountId),
+          ),
+        );
+      for (const r of rows) playerIdByAccount.set(r.metaAccountId, r.id);
 
-        playerIdByAccount.set(p.accountId, playerId);
+      // 1c. Ensure account links exist in one statement.
+      await tx
+        .insert(accounts)
+        .values(
+          authed.map((p) => {
+            const meta = providerByAccount.get(p.accountId)!;
+            return {
+              playerId: playerIdByAccount.get(p.accountId)!,
+              provider: meta.provider,
+              providerAccountId: meta.providerAccountId,
+            };
+          }),
+        )
+        .onConflictDoNothing({
+          target: [accounts.provider, accounts.providerAccountId],
+        });
+    }
 
-        await tx
-          .insert(accounts)
-          .values({ playerId, provider, providerAccountId })  // ← use playerId, not row.id
-          .onConflictDoNothing({
-            target: [accounts.provider, accounts.providerAccountId],
-          });
-      }
+    // 2. Resolve winnerId
+    const winnerAccountId = positioned[0].accountId;
+    const winnerId = winnerAccountId
+      ? (playerIdByAccount.get(winnerAccountId) ?? null)
+      : null;
 
-      // 2. Resolve winnerId
-      const winnerAccountId = positioned[0].accountId;
-      const winnerId = winnerAccountId
-        ? (playerIdByAccount.get(winnerAccountId) ?? null)
-        : null;
+    // 3. Insert match with correct winnerId
+    const [match] = await tx
+      .insert(matches)
+      .values({
+        rounds: input.rounds,
+        winnerId,
+        winnerDisplayName: positioned[0].displayName,
+        gameLengthSeconds: input.gameLengthSeconds,
+        totalTurns: input.totalTurns,
+      })
+      .returning({ id: matches.id });
 
-      // 3. Insert match with correct winnerId
-      const [match] = await tx
-        .insert(matches)
-        .values({
-          rounds: input.rounds,
-          winnerId,
-          winnerDisplayName: positioned[0].displayName,
-          gameLengthSeconds: input.gameLengthSeconds,
-          totalTurns: input.totalTurns,
-        })
-        .returning({ id: matches.id });
+    // 4. Bulk insert participant rows
+    await tx.insert(matchParticipants).values(
+      positioned.map((p) => ({
+        matchId: match.id,
+        playerId: p.accountId
+          ? (playerIdByAccount.get(p.accountId) ?? null)
+          : null,
+        displayName: p.displayName,
+        externalPlayerId: p.externalPlayerId,
+        finalScore: p.finalScore,
+        position: p.position,
+        isBot: p.isBot ?? false,
+      })),
+    );
+    // 5. Elo — only for qualified matches (≥ QUALIFIED_MATCH_MIN_HUMANS authed players).
+    //    Compute inside the transaction so rating writes are atomic with the insert.
+    const eloInputs: ParticipantForElo[] = positioned.map((p) => ({
+      playerId: p.accountId
+        ? (playerIdByAccount.get(p.accountId) ?? null)
+        : null,
+      position: p.position,
+      isBot: p.isBot ?? false,
+    }));
 
-      // 4. Bulk insert participant rows
-      await tx.insert(matchParticipants).values(
-        positioned.map((p) => ({
-          matchId: match.id,
-          playerId: p.accountId
-            ? (playerIdByAccount.get(p.accountId) ?? null)
-            : null,
-          displayName: p.displayName,
-          externalPlayerId: p.externalPlayerId,
-          finalScore: p.finalScore,
-          position: p.position,
-          isBot: p.isBot ?? false,
-        })),
+    // Load current ratings for authed participants (batch, single query).
+    const authedPlayerIds = eloInputs
+      .map((e) => e.playerId)
+      .filter((id): id is string => id !== null);
+
+    if (authedPlayerIds.length > 0) {
+      const ratingRows = await tx
+        .select({ id: players.id, elo: players.elo })
+        .from(players)
+        .where(inArray(players.id, authedPlayerIds));
+      const ratingsByPlayerId = new Map(ratingRows.map((r) => [r.id, r.elo]));
+
+      const updates = computeEloUpdates(
+        eloInputs,
+        ratingsByPlayerId,
+        input.rounds,
       );
-  // 5. Elo — only for qualified matches (≥ QUALIFIED_MATCH_MIN_HUMANS authed players).
-        //    Compute inside the transaction so rating writes are atomic with the insert.
-        const eloInputs: ParticipantForElo[] = positioned.map((p) => ({
-          playerId: p.accountId ? (playerIdByAccount.get(p.accountId) ?? null) : null,
-          position: p.position,
-          isBot: p.isBot ?? false,
-        }));
 
-        // Load current ratings for authed participants (batch, single query).
-        const authedPlayerIds = eloInputs
-          .map((e) => e.playerId)
-          .filter((id): id is string => id !== null);
+      for (const u of updates) {
+        // Update the player's persisted rating.
+        await tx
+          .update(players)
+          .set({ elo: u.newRating })
+          .where(eq(players.id, u.playerId));
 
-        if (authedPlayerIds.length > 0) {
-          const ratingRows = await tx
-            .select({ id: players.id, elo: players.elo })
-            .from(players)
-            .where(inArray(players.id, authedPlayerIds));
-          const ratingsByPlayerId = new Map(
-            ratingRows.map((r) => [r.id, r.elo]),
+        // Record the per-participant delta (for history badges).
+        // u.delta is already an integer (derived in elo.ts) — no Math.round.
+        await tx
+          .update(matchParticipants)
+          .set({ eloDelta: u.delta })
+          .where(
+            and(
+              eq(matchParticipants.matchId, match.id),
+              eq(matchParticipants.playerId, u.playerId),
+            ),
           );
-
-          const updates = computeEloUpdates(
-            eloInputs,
-            ratingsByPlayerId,
-            input.rounds,
-          );
-
-          for (const u of updates) {
-            // Update the player's persisted rating.
-            await tx
-              .update(players)
-              .set({ elo: u.newRating })
-              .where(eq(players.id, u.playerId));
-
-            // Record the per-participant delta (for history badges).
-            // u.delta is already an integer (derived in elo.ts) — no Math.round.
-            await tx
-              .update(matchParticipants)
-              .set({ eloDelta: u.delta })
-              .where(
-                and(
-                  eq(matchParticipants.matchId, match.id),
-                  eq(matchParticipants.playerId, u.playerId),
-                ),
-              );
-          }
-        }
-    });
+      }
+    }
+  });
 }
 export async function getMatchHistoryByPlayer(
   playerId: string,
@@ -237,6 +260,17 @@ export async function getLeaderboardByElo(limit = 50) {
       playerId: players.id,
       displayName: players.displayName,
       elo: players.elo,
+      // Count only qualified wins (matches with enough human participants),
+      // matching getLeaderboardByWins so the two metrics agree.
+      wins: sql<number>`(
+        SELECT count(*)::int FROM ${matches} m
+        WHERE m."winner_id" = ${players.id}
+          AND (
+            SELECT count(*)::int FROM ${matchParticipants} mp2
+            WHERE mp2."match_id" = m."id"
+              AND mp2."is_bot" = false
+          ) >= ${QUALIFIED_MATCH_MIN_HUMANS}
+      )`,
     })
     .from(players)
     .orderBy(desc(players.elo), asc(players.displayName))
@@ -245,6 +279,6 @@ export async function getLeaderboardByElo(limit = 50) {
     playerId: r.playerId,
     displayName: r.displayName,
     elo: r.elo,
-    wins: 0,
+    wins: Number(r.wins),
   }));
 }

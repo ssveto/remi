@@ -13,24 +13,34 @@
     "dev:client": "npm run dev --workspace=client",
     "build": "npm run build --workspaces",
     "test": "npm test --workspaces",
+    "test:coverage": "npm run test:coverage --workspaces",
+    "lint": "npm run lint --workspaces --if-present",
+    "type-check": "npm run type-check --workspaces --if-present",
+    "format:check": "prettier --check .",
+    "bench:ai": "tsx bench/ai-bench.ts",
+    "bench:state": "LOG_LEVEL=silent tsx bench/state-bench.ts",
     "format": "prettier --write ."
   },
   "devDependencies": {
     "@cloudflare/vite-plugin": "^1.39.0",
     "@types/he": "^1.2.3",
     "@types/jest": "^30.0.0",
+    "eslint": "^10.0.0",
+    "typescript-eslint": "^8.0.0",
     "jest": "^30.3.0",
     "ts-jest": "^29.4.9",
-    "typescript": "~5.8.3",
+    "typescript": "^5.9.3",
     "vite": "^7.1.7",
     "prettier": "^3.9.4"
   },
+  "engines": {
+    "node": ">=20"
+  },
   "allowScripts": {
-    "esbuild@0.27.7": true,
-    "esbuild@0.27.3": true,
-    "sharp@0.34.5": true,
+    "esbuild@0.28.1": true,
+    "sharp@0.35.2": true,
     "unrs-resolver@1.11.1": true,
-    "workerd@1.20260526.1": true
+    "workerd@1.20260722.1": true
   },
   "overrides": {
     "brace-expansion": "^5.0.8",
@@ -38,6 +48,9 @@
     "glob": "^11.0.2",
     "minimatch": "^10.0.3",
     "rimraf": "^5.0.10",
-    "ws": "^8.21.0"
+    "ws": "^8.21.0",
+    "js-yaml": "^4.2.0",
+    "drizzle-orm": "^0.45.2",
+    "drizzle-kit": "^0.31.10"
   }
 }

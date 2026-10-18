@@ -282,10 +282,12 @@ export class MeldValidator {
         return false;
       }
     }
-    const impliedValues = cards.map(c => {
+    const impliedValues = cards
+      .map((c) => {
         if (isJoker(c)) return null;
         return c.value;
-    }).filter((v): v is number => v !== null);
+      })
+      .filter((v): v is number => v !== null);
     const uniqueValues = new Set(impliedValues);
     if (uniqueValues.size !== impliedValues.length) return false;
 
@@ -592,9 +594,26 @@ export class MeldValidator {
       }
     }
 
-    // Add any remaining jokers at the end
-    while (jokerIdx < jokers.length) {
-      result.push(jokers[jokerIdx++].card);
+    // Place any surplus jokers. A run ascends to the high Ace (value 14) and
+    // nothing may follow it, so when there is no room left above the top card
+    // the jokers go in front of the run (e.g. K,A + Joker -> Joker,K,A == Q,K,A)
+    // instead of being appended past the Ace.
+    const remainingJokers = jokers.length - jokerIdx;
+    if (remainingJokers > 0) {
+      const lastRegular = regulars[regulars.length - 1].card;
+      const lastValue =
+        lastRegular.value === 1 && hasHighCards ? 14 : lastRegular.value;
+      if (lastValue + remainingJokers <= 14) {
+        while (jokerIdx < jokers.length) {
+          result.push(jokers[jokerIdx++].card);
+        }
+      } else {
+        const front: CardData[] = [];
+        while (jokerIdx < jokers.length) {
+          front.push(jokers[jokerIdx++].card);
+        }
+        result.unshift(...front);
+      }
     }
 
     return result;
@@ -696,10 +715,12 @@ export class MeldValidator {
     // Both valid. If it's a joker and we have hand context,
     // scan hand to see if the joker should go at start or end
     // to enable a future card addition.
-    if (isJoker(card) &&
+    if (
+      isJoker(card) &&
       hand &&
       hand.length > 0 &&
-      this.getMeldType(meld) === "RUN") {
+      this.getMeldType(meld) === "RUN"
+    ) {
       const regulars = meld.filter((c) => !isJoker(c));
       if (regulars.length > 0) {
         const suit = regulars[0].suit;

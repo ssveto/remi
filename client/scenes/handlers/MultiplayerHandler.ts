@@ -1,20 +1,33 @@
 import * as Phaser from "phaser";
 import { Card } from "../../lib/card";
+import { validateMeldSelection } from "../../lib/meld-selection";
+import { resolveErrorMessage } from "../../lib/error-messages";
+import { classifySpecialDraw } from "../../lib/draw-from-discard";
 import { NetworkManager } from "../../lib/network-manager";
+import type { ConnectionState } from "../../lib/network-manager";
 import { StateSync, StateChangeTracker } from "../../managers/state-sync";
 import { SCENE_KEYS } from "../common";
-import { ErrorCode, MeldValidator, MoveValidator } from "../../../shared";
+import { ErrorCode, MoveValidator } from "../../../shared";
 import {
   SocketEvent,
   GameStateUpdate,
+  GameOverData,
+  ErrorResponse,
   CardData,
   RoundStartedData,
   RoundEndedData,
+  PlayerLeftData,
+  PlayerReconnectedData,
+  CardAddedToMeldData,
+  JoinRoomResponse,
+  FinalResults,
   ChatMessage,
   GamePhase,
   MyHandUpdatePayload,
+  GameStateDelta,
   PredictionRevealData,
 } from "../../../shared/types/socket-events";
+import type { PlayerScoreEntry } from "../../../shared/types/player.types";
 
 import {
   HandManager,
@@ -49,9 +62,9 @@ export interface MultiplayerSceneInterface {
   addRoundScore: (playerId: string, score: number) => void;
   setCurrentRound: (round: number) => void;
   setNumRounds: (round: number) => void;
-  showRoundResults?: (results: any) => void;
+  showRoundResults?: (results: RoundEndedData) => void;
   getTotalScores: () => Map<string | number, number>;
-  showFinalResults?: (results: any) => void;
+  showFinalResults?: (results: FinalResults) => void;
   showRoundEndBanner?(winnerName: string): void;
   hideRoundEndBanner?(): void;
   triggerVictoryCelebration: () => void;
@@ -76,7 +89,7 @@ export interface MultiplayerSceneInterface {
   updateLayout: (
     gameSize: Phaser.Structs.Size | Phaser.Scale.ScaleManager,
   ) => void;
-  showConnectionOverlay: (message: string) => void;
+  showConnectionOverlay: (message: string, onRetry?: () => void) => void;
   hideConnectionOverlay: () => void;
 
   setPredictionRevealed: (value: boolean) => void;
@@ -180,16 +193,16 @@ export class MultiplayerHandler {
   }
 
   predictWin(): void {
-      this.hasPredictedThisRound = true;
-      this.networkManager.predictWin();
+    this.hasPredictedThisRound = true;
+    this.networkManager.predictWin();
   }
   skipPrediction(): void {
-     this.hasPredictedThisRound = true;
-   }
+    this.hasPredictedThisRound = true;
+  }
 
-   hasPredicted(): boolean {
-     return this.hasPredictedThisRound;
-   }
+  hasPredicted(): boolean {
+    return this.hasPredictedThisRound;
+  }
 
   getMyPlayerId(): string {
     return this.myPlayerId;
@@ -210,11 +223,11 @@ export class MultiplayerHandler {
     return this.currentServerState?.players[playerIndex]?.melds ?? [];
   }
 
-
   destroy(): void {
     const events = [
       SocketEvent.GAME_STARTED,
       SocketEvent.GAME_STATE_UPDATE,
+      SocketEvent.GAME_STATE_DELTA,
       SocketEvent.MY_HAND_UPDATE,
       SocketEvent.GAME_OVER,
       SocketEvent.ERROR,
@@ -223,10 +236,13 @@ export class MultiplayerHandler {
       SocketEvent.ROUND_STARTED,
       SocketEvent.ROUND_ENDED,
       SocketEvent.CARD_ADDED_TO_MELD,
+      SocketEvent.PREDICTION_REVEAL,
+      SocketEvent.UNDO_CONFIRMED,
       "disconnected",
       "reconnecting",
       "reconnected",
       "reconnect_failed",
+      "connection_state",
       SocketEvent.ROOM_JOINED,
       SocketEvent.CHAT_MESSAGE,
     ];
@@ -291,7 +307,10 @@ export class MultiplayerHandler {
       return;
     }
 
-    if (this.gameScene.getTurnNumber() < (this.currentServerState?.players.length ?? 0)) {
+    if (
+      this.gameScene.getTurnNumber() <
+      (this.currentServerState?.players.length ?? 0)
+    ) {
       this.gameScene.showMessage("Sacekaj da svi odigraju prvi krug");
       return;
     }
@@ -320,7 +339,10 @@ export class MultiplayerHandler {
       this.gameScene.showMessage("Re‑syncing, molim sacekajte...");
       return;
     }
-    if (this.gameScene.getTurnNumber() < (this.currentServerState?.players.length ?? 0)) {
+    if (
+      this.gameScene.getTurnNumber() <
+      (this.currentServerState?.players.length ?? 0)
+    ) {
       this.gameScene.showMessage("Sacekaj da svi odigraju prvi krug");
       return;
     }
@@ -363,7 +385,7 @@ export class MultiplayerHandler {
       return false;
     }
 
-    const cardId = (card as any).serverId;
+    const cardId = card.serverId;
     const { width, height } = this.gameScene.scale;
 
     if (this.isDiscardInProgress && !this.jokerBonusPending) {
@@ -379,11 +401,11 @@ export class MultiplayerHandler {
     }
 
     if (this.jokerBonusPending) {
-        this.jokerBonusPending = false;
+      this.jokerBonusPending = false;
     } else {
-        this.isActionPending = true;
-        this.pendingActionVersion = (this.currentServerState?.version ?? 0) + 1;
-        this.startActionTimeout();
+      this.isActionPending = true;
+      this.pendingActionVersion = (this.currentServerState?.version ?? 0) + 1;
+      this.startActionTimeout();
     }
 
     // Guard: Wait for server state to be ready (especially after round transitions)
@@ -394,51 +416,53 @@ export class MultiplayerHandler {
       return false;
     }
 
-    if (this.drewFromDiscardId) {
-      const drawnCardStillInHand = this.gameScene.handManager
-        .getHandCards()
-        .some((c) => (c as any).serverId === this.drewFromDiscardId);
+    const handCards = this.gameScene.handManager.getHandCards();
+    const specialDraw = classifySpecialDraw(
+      {
+        drewFromDiscardId: this.drewFromDiscardId,
+        tookFinishingCard: this.tookFinishingCard,
+      },
+      {
+        count: handCards.length,
+        serverIds: handCards.map((c) => c.serverId || c.id),
+      },
+    );
 
-      if (drawnCardStillInHand) {
-        this.gameScene.showUndoOption(
-          cardGO,
-          () => {
-            this.networkManager.undoSpecialDraw();
-            this.specialDrawReset = true;
-            this.resetDrawTracking();
-          },
-          () => {
-            this.isDiscardInProgress = false;
-            this.isActionPending = false;
-            this.clearActionTimeout();
-            this.gameScene.showMessage("Dodaj izvučenu kartu u meld prvo!");
-          },
-        );
-        return false;
-      }
+    if (specialDraw === "use-drawn-from-discard") {
+      this.gameScene.showUndoOption(
+        cardGO,
+        () => {
+          this.networkManager.undoSpecialDraw();
+          this.specialDrawReset = true;
+          this.resetDrawTracking();
+        },
+        () => {
+          this.isDiscardInProgress = false;
+          this.isActionPending = false;
+          this.clearActionTimeout();
+          this.gameScene.showMessage("Dodaj izvučenu kartu u meld prvo!");
+        },
+      );
+      return false;
     }
 
-    // Guard 2: Took finishing card but can't go out
-    if (this.tookFinishingCard) {
-      const handSize = this.gameScene.handManager.getHandCards().length;
-      if (handSize > 1) {
-        this.gameScene.showFinishingCardUndoOption(
-          cardGO,
-          () => {
-            this.networkManager.undoSpecialDraw();
-            this.specialDrawReset = true;
-            this.resetDrawTracking();
-          },
-          () => {
-            this.isDiscardInProgress = false;
-            this.isActionPending = false;
-            this.pendingActionVersion = null;
-            this.clearActionTimeout();
-            this.gameScene.showMessage("Odloži sve karte da završiš igru!");
-          },
-        );
-        return false;
-      }
+    if (specialDraw === "finish-with-drawn-card") {
+      this.gameScene.showFinishingCardUndoOption(
+        cardGO,
+        () => {
+          this.networkManager.undoSpecialDraw();
+          this.specialDrawReset = true;
+          this.resetDrawTracking();
+        },
+        () => {
+          this.isDiscardInProgress = false;
+          this.isActionPending = false;
+          this.pendingActionVersion = null;
+          this.clearActionTimeout();
+          this.gameScene.showMessage("Odloži sve karte da završiš igru!");
+        },
+      );
+      return false;
     }
 
     // Validate locally
@@ -476,7 +500,7 @@ export class MultiplayerHandler {
       targets: cardGO,
       x: width * this.config.layout.DISCARD_PILE.x,
       y: height * this.config.layout.DISCARD_PILE.y,
-      duration: 200,
+      duration: 150,
       ease: "Power2",
       onComplete: () => {
         this.isDiscardInProgress = false;
@@ -486,7 +510,7 @@ export class MultiplayerHandler {
         this.gameScene.handManager.destroyCardSafely(cardGO);
 
         if (this.gameScene.discardPileSprite) {
-          const frame = this.gameScene.handManager.getCardFrame(card as any);
+          const frame = this.gameScene.handManager.getCardFrame(card);
           this.gameScene.discardPileSprite.setFrame(frame).setVisible(true);
         }
       },
@@ -514,7 +538,7 @@ export class MultiplayerHandler {
       return false;
     }
 
-    const cardId = (card as any).serverId;
+    const cardId = card.serverId;
 
     if (!cardId) {
       console.error("Card missing serverId");
@@ -547,8 +571,10 @@ export class MultiplayerHandler {
     this.startActionTimeout();
 
     cardGO.disableInteractive();
+    // removeCard only detaches the sprite now; the meld is rebuilt from server
+    // state, so dispose this hand sprite explicitly.
     this.gameScene.handManager.removeCard(card);
-
+    this.gameScene.handManager.destroyCardSafely(cardGO);
 
     const meldOwnerId = this.currentServerState!.players[meldOwner].id;
     // Send to server
@@ -602,7 +628,7 @@ export class MultiplayerHandler {
     // Track if drawn card is being used
     if (this.drewFromDiscardId) {
       const drawnCardUsed = selectedCards.some(
-        (c) => (c as any).serverId === this.drewFromDiscardId,
+        (c) => c.serverId === this.drewFromDiscardId,
       );
       if (drawnCardUsed) {
         this.drawnCardUsedInMeld = true;
@@ -611,7 +637,7 @@ export class MultiplayerHandler {
 
     // IMPROVED: Convert valid melds to card ID arrays (properly split)
     const meldIds = validation.validMelds.map((meld) =>
-      meld.map((card) => (card as any).serverId || card.id),
+      meld.map((card) => card.serverId || card.id),
     );
 
     this.isActionPending = true;
@@ -678,66 +704,10 @@ export class MultiplayerHandler {
     validMelds: Card[][];
     invalidCards: Card[];
   } {
-    if (selectedCards.length < 3) {
-      return {
-        score: 0,
-        isValid: false,
-        meetsOpenRequirement: false,
-        validMelds: [],
-        invalidCards: selectedCards,
-      };
-    }
-
-    // Convert to CardData format for validator
-    const cardData: CardData[] = selectedCards.map((card) => ({
-      id: (card as any).serverId || card.id,
-      suit: card.suit as any,
-      value: card.value,
-      isFaceUp: card.isFaceUp,
-    }));
-
-    // IMPROVED: Use splitIntoMeldGroups to find ALL valid melds
-    const validMeldGroups = MeldValidator.splitIntoMeldGroups(cardData);
-
-    // Find cards that aren't in any valid meld
-    const cardsInMelds = new Set(validMeldGroups.flat().map((c) => c.id));
-    const invalidCardData = cardData.filter((c) => !cardsInMelds.has(c.id));
-
-    // Map back to original Card objects
-    const validMelds = validMeldGroups
-      .map((meldGroup) =>
-        meldGroup
-          .map((cd) =>
-            selectedCards.find((c) => ((c as any).serverId || c.id) === cd.id)!,
-          )
-          .filter(Boolean),
-      )
-      .filter((meld) => meld.length >= 3);
-
-    const invalidCards = invalidCardData
-      .map((cd) =>
-        selectedCards.find((c) => ((c as any).serverId || c.id) === cd.id)!,
-      )
-      .filter(Boolean);
-
-    // Calculate total score
-    const score = validMeldGroups.reduce(
-      (sum, meld) => sum + MeldValidator.calculateMeldScore(meld),
-      0,
+    return validateMeldSelection(
+      selectedCards,
+      this.hasPlayerOpened(this.getMyPlayerIndex()),
     );
-
-    // Check validity and opening requirement
-    const hasOpened = this.hasPlayerOpened(this.getMyPlayerIndex());
-    const isValid = validMelds.length > 0 && invalidCards.length === 0;
-    const meetsOpenRequirement = hasOpened || score >= 51;
-
-    return {
-      score,
-      isValid,
-      meetsOpenRequirement,
-      validMelds,
-      invalidCards,
-    };
   }
 
   // ===========================================================================
@@ -749,6 +719,13 @@ export class MultiplayerHandler {
       SocketEvent.GAME_STATE_UPDATE,
       (state: GameStateUpdate) => {
         this.handleGameStateUpdate(state);
+      },
+    );
+
+    this.networkManager.on(
+      SocketEvent.GAME_STATE_DELTA,
+      (delta: GameStateDelta) => {
+        this.handleGameStateDelta(delta);
       },
     );
 
@@ -764,7 +741,10 @@ export class MultiplayerHandler {
       this.pendingActionVersion = null;
       this.clearActionTimeout();
       this.resyncPending = false;
-      if (this.resyncTimeoutId) { clearTimeout(this.resyncTimeoutId); this.resyncTimeoutId = null; }
+      if (this.resyncTimeoutId) {
+        clearTimeout(this.resyncTimeoutId);
+        this.resyncTimeoutId = null;
+      }
     });
 
     this.networkManager.on(
@@ -772,27 +752,36 @@ export class MultiplayerHandler {
       (payload: MyHandUpdatePayload) => this.handleMyHandUpdate(payload),
     );
 
-    this.networkManager.on(SocketEvent.GAME_OVER, (result: any) => {
+    this.networkManager.on(SocketEvent.GAME_OVER, (result: GameOverData) => {
       this.handleGameOver(result);
     });
 
-    this.networkManager.on(SocketEvent.ERROR, (error: any) => {
+    this.networkManager.on(SocketEvent.ERROR, (error: ErrorResponse) => {
       this.handleError(error);
     });
 
-    this.networkManager.on(SocketEvent.PLAYER_LEFT, (data: any) => {
+    this.networkManager.on(SocketEvent.PLAYER_LEFT, (data: PlayerLeftData) => {
       this.handlePlayerLeft(data);
     });
 
-    this.networkManager.on(SocketEvent.PLAYER_RECONNECTED, (data: any) => {
-      this.handlePlayerReconnected(data);
-    });
+    this.networkManager.on(
+      SocketEvent.PLAYER_RECONNECTED,
+      (data: PlayerReconnectedData) => {
+        this.handlePlayerReconnected(data);
+      },
+    );
 
-    this.networkManager.on(SocketEvent.PREDICTION_REVEAL, (data: PredictionRevealData) => {
-      this.predictionRevealed = true;
-      this.predictorIds = new Set(data.predictors.map(p => p.playerId));
-      this.gameScene.playerIconManager.updatePredictions(this.predictorIds, this.myPlayerId);
-    });
+    this.networkManager.on(
+      SocketEvent.PREDICTION_REVEAL,
+      (data: PredictionRevealData) => {
+        this.predictionRevealed = true;
+        this.predictorIds = new Set(data.predictors.map((p) => p.playerId));
+        this.gameScene.playerIconManager.updatePredictions(
+          this.predictorIds,
+          this.myPlayerId,
+        );
+      },
+    );
 
     this.networkManager.on(
       SocketEvent.UNDO_CONFIRMED,
@@ -811,9 +800,10 @@ export class MultiplayerHandler {
         if (this.drewFromDiscardId) {
           const cardToRemove = this.gameScene.handManager
             .getHandCards()
-            .find((c: any) => (c.serverId || c.id) === this.drewFromDiscardId);
+            .find((c) => (c.serverId || c.id) === this.drewFromDiscardId);
           if (cardToRemove) {
-            this.gameScene.handManager.removeCard(cardToRemove);
+            const removed = this.gameScene.handManager.removeCard(cardToRemove);
+            if (removed) this.gameScene.handManager.destroyCardSafely(removed);
             this.gameScene.handManager.updateHandDisplay();
             this.gameScene.handManager.updateHandDropZones();
             this.previousHandIds.delete(this.drewFromDiscardId);
@@ -824,11 +814,10 @@ export class MultiplayerHandler {
         if (this.drawnFinishingCardId) {
           const cardToRemove = this.gameScene.handManager
             .getHandCards()
-            .find(
-              (c: any) => (c.serverId || c.id) === this.drawnFinishingCardId,
-            );
+            .find((c) => (c.serverId || c.id) === this.drawnFinishingCardId);
           if (cardToRemove) {
-            this.gameScene.handManager.removeCard(cardToRemove);
+            const removed = this.gameScene.handManager.removeCard(cardToRemove);
+            if (removed) this.gameScene.handManager.destroyCardSafely(removed);
             this.gameScene.handManager.updateHandDisplay();
             this.gameScene.handManager.updateHandDropZones();
           }
@@ -858,28 +847,30 @@ export class MultiplayerHandler {
     });
 
     // IMPROVED: Listen for card added to meld events
-    this.networkManager.on(SocketEvent.CARD_ADDED_TO_MELD, (data: any) => {
-      this.handleCardAddedToMeldEvent(data);
-    });
+    this.networkManager.on(
+      SocketEvent.CARD_ADDED_TO_MELD,
+      (data: CardAddedToMeldData) => {
+        this.handleCardAddedToMeldEvent(data);
+      },
+    );
 
     this.networkManager.on("disconnected", (reason: string) => {
       console.log("🔌 MultiplayerHandler: socket disconnected —", reason);
       this.isActionPending = false;
       this.pendingActionVersion = null;
       this.clearActionTimeout();
-      this.gameScene.showConnectionOverlay("Connection lost. Reconnecting...");
+      // The banner itself is driven by the unified `connection_state` event
+      // below so browser-level offline and socket drops render consistently.
     });
 
     this.networkManager.on("reconnecting", (attemptNumber: number) => {
-      this.gameScene.showConnectionOverlay(
-        `Reconnecting... (attempt ${attemptNumber})`,
-      );
+      console.log(`🔄 MultiplayerHandler: reconnect attempt ${attemptNumber}`);
     });
 
     this.networkManager.on("reconnected", () => {
       console.log("🔄 MultiplayerHandler: socket reconnected");
       this.gameScene.hideConnectionOverlay();
-      this.gameScene.showMessage("Reconnecting...", 2000);
+      this.gameScene.showMessage("Reconnected", 2000);
 
       // Release any in-flight action lock so the user isn't stuck
       this.isActionPending = false;
@@ -904,16 +895,50 @@ export class MultiplayerHandler {
     });
 
     this.networkManager.on("reconnect_failed", () => {
-      console.error("❌ MultiplayerHandler: reconnect failed");
-      this.networkManager.disconnect();
-      (this.gameScene as unknown as Phaser.Scene).scene.start(SCENE_KEYS.MENU);
+      // Do NOT disconnect or eject to the menu. socket.io has exhausted its
+      // automatic attempts; the player keeps their seat and can retry from the
+      // banner without losing local state.
+      console.error("❌ MultiplayerHandler: automatic reconnect failed");
     });
-    this.networkManager.on(SocketEvent.ROOM_JOINED, (data: any) => {
-      if (this.resyncPending) {
-        console.log("📡 Rejoin confirmed — explicitly requesting game state");
-        this.networkManager.getGameState();
+
+    // Single source of truth for the online/offline banner. Replaces the old
+    // behaviour that started the menu scene on `reconnect_failed`.
+    this.networkManager.on("connection_state", (state: ConnectionState) => {
+      switch (state.status) {
+        case "offline":
+          this.gameScene.showConnectionOverlay(
+            "You are offline. Check your connection and retry.",
+            () => this.networkManager.retryConnection(),
+          );
+          break;
+        case "disconnected":
+          this.gameScene.showConnectionOverlay(
+            "Connection lost. Retry to continue.",
+            () => this.networkManager.retryConnection(),
+          );
+          break;
+        case "reconnecting":
+          this.gameScene.showConnectionOverlay(
+            state.attempt
+              ? `Reconnecting… (attempt ${state.attempt})`
+              : "Reconnecting…",
+          );
+          break;
+        case "connected":
+          this.gameScene.hideConnectionOverlay();
+          break;
       }
     });
+
+    this.networkManager.on(
+      SocketEvent.ROOM_JOINED,
+      (_data: JoinRoomResponse) => {
+        if (this.resyncPending) {
+          console.log("📡 Rejoin confirmed — explicitly requesting game state");
+          this.networkManager.getGameState();
+        }
+      },
+    );
 
     this.networkManager.on(SocketEvent.CHAT_MESSAGE, (message: ChatMessage) => {
       const isMe = message.playerId === this.myPlayerId;
@@ -979,10 +1004,12 @@ export class MultiplayerHandler {
 
       if (Array.isArray(state.cumulativeScores)) {
         // Handle array formatting: [{ playerId: 'abc', score: 120 }]
-        state.cumulativeScores.forEach((item: any) => {
-          const pId = item.playerId || item.id;
-          if (pId) totalScoresMap.set(pId, item.score);
-        });
+        state.cumulativeScores.forEach(
+          (item: PlayerScoreEntry & { id?: string }) => {
+            const pId = item.playerId || item.id;
+            if (pId) totalScoresMap.set(pId, item.score);
+          },
+        );
       } else {
         // Handle key-value dictionary formatting: { 'abc': 120 }
         Object.entries(state.cumulativeScores).forEach(([pId, score]) => {
@@ -1007,7 +1034,6 @@ export class MultiplayerHandler {
         );
         return isJoker && !wasInPrev;
       });
-
     }
 
     if (changes.meldsChanged) {
@@ -1054,9 +1080,14 @@ export class MultiplayerHandler {
       this.predictionRevealed = true;
       if (state.playerPredictions) {
         this.predictorIds = new Set(
-          state.playerPredictions.filter(p => p.predictedWin).map(p => p.playerId),
+          state.playerPredictions
+            .filter((p) => p.predictedWin)
+            .map((p) => p.playerId),
         );
-        this.gameScene.playerIconManager.updatePredictions(this.predictorIds, this.myPlayerId);
+        this.gameScene.playerIconManager.updatePredictions(
+          this.predictorIds,
+          this.myPlayerId,
+        );
       }
       this.gameScene.setPredictionRevealed?.(true);
     }
@@ -1136,9 +1167,85 @@ export class MultiplayerHandler {
     }
   }
 
+  /**
+   * Apply a mid-turn patch (AI sub-steps) on top of the last full state and
+   * re-render the visuals it can affect. A full GAME_STATE_UPDATE always follows
+   * at the end of the turn, so this only needs to cover the incremental changes.
+   */
+  private handleGameStateDelta(delta: GameStateDelta): void {
+    const prev = this.currentServerState;
+    if (!prev) return; // no full snapshot yet — wait for one
+
+    if (
+      delta.version !== undefined &&
+      delta.version < this.lastProcessedVersion
+    ) {
+      return;
+    }
+
+    const changed = delta.changedPlayer;
+    const changedIndex = prev.players.findIndex((p) => p.id === changed.id);
+    const prevChanged =
+      changedIndex >= 0 ? prev.players[changedIndex] : undefined;
+    const justOpened = !!changed.hasOpened && !prevChanged?.hasOpened;
+
+    const players = prev.players.map((p, i) => {
+      if (i === changedIndex) return { ...changed };
+      if (p.isCurrentPlayer && p.id !== delta.currentPlayerId) {
+        return { ...p, isCurrentPlayer: false };
+      }
+      if (p.id === delta.currentPlayerId && !p.isCurrentPlayer) {
+        return { ...p, isCurrentPlayer: true };
+      }
+      return p;
+    });
+
+    const next: GameStateUpdate = {
+      ...prev,
+      phase: delta.phase,
+      currentPlayerId: delta.currentPlayerId,
+      drawPileSize: delta.drawPileSize,
+      discardPileTop: delta.discardPileTop,
+      discardCardDrawnId: delta.discardCardDrawnId,
+      jokerDiscardPending: delta.jokerDiscardPending,
+      players,
+      version: delta.version,
+    };
+
+    this.currentServerState = next;
+    if (delta.version !== undefined) this.lastProcessedVersion = delta.version;
+    this.jokerBonusPending = delta.jokerDiscardPending ?? false;
+
+    // Re-render the parts of the board a mid-turn step can change.
+    this.updateMelds(next);
+    this.gameScene.updateScores();
+    this.gameScene.meldManager.refreshMeldViewIfOpen((pi) =>
+      this.getPlayerMelds(pi),
+    );
+
+    if (justOpened && changedIndex >= 0) {
+      this.gameScene.meldManager.showOpponentMelds(changedIndex, changed.melds);
+      this.gameScene.playerIconManager.flashMeldIndicator(changedIndex);
+    }
+
+    const prevTop = prev.discardPileTop;
+    const nextTop = delta.discardPileTop;
+    if (nextTop && nextTop.id !== prevTop?.id) {
+      this.updateDiscardPile(nextTop);
+    }
+
+    this.gameScene.setCurrentPhase(next.phase);
+    this.gameScene.setIsMyTurn(next.currentPlayerId === this.myPlayerId);
+    this.gameScene.updatePhaseUI();
+  }
+
   private handleMyHandUpdate(payload: MyHandUpdatePayload): void {
     if (!this.currentServerState) return;
-    if (payload.version !== undefined && this.lastProcessedVersion > payload.version) return;
+    if (
+      payload.version !== undefined &&
+      this.lastProcessedVersion > payload.version
+    )
+      return;
     this.currentServerState.myHand = payload.myHand;
     this.currentServerState.drewFinishingCard = payload.drewFinishingCard;
     this.updateHand(payload.myHand);
@@ -1264,9 +1371,10 @@ export class MultiplayerHandler {
       for (const removedId of removedIds) {
         const card = this.gameScene.handManager
           .getHandCards()
-          .find((c) => (c as any).serverId === removedId || c.id === removedId);
+          .find((c) => c.serverId === removedId || c.id === removedId);
         if (card) {
-          this.gameScene.handManager.removeCard(card);
+          const removed = this.gameScene.handManager.removeCard(card);
+          if (removed) this.gameScene.handManager.destroyCardSafely(removed);
         }
       }
 
@@ -1312,7 +1420,7 @@ export class MultiplayerHandler {
 
   private updateDiscardPile(topCard: CardData): void {
     if (this.gameScene.discardPileSprite) {
-      const frame = this.gameScene.handManager.getCardFrame(topCard as any);
+      const frame = this.gameScene.handManager.getCardFrame(topCard);
       this.gameScene.discardPileSprite.setFrame(frame).setVisible(true);
     }
   }
@@ -1367,13 +1475,7 @@ export class MultiplayerHandler {
   /**
    * Handle CARD_ADDED_TO_MELD socket event
    */
-  private handleCardAddedToMeldEvent(data: {
-    playerId: string;
-    cardId: string;
-    meldOwner: string;
-    meldIndex: number;
-    replacedJoker?: CardData;
-  }): void {
+  private handleCardAddedToMeldEvent(data: CardAddedToMeldData): void {
     const { playerId, replacedJoker } = data;
 
     // If another player added to a meld, update visuals
@@ -1383,7 +1485,7 @@ export class MultiplayerHandler {
         "Player";
 
       if (replacedJoker) {
-          this.gameScene.showMessage(`${playerName} sada ima dzokera!`);
+        this.gameScene.showMessage(`${playerName} sada ima dzokera!`);
       }
 
       // Refresh meld view if open
@@ -1399,11 +1501,11 @@ export class MultiplayerHandler {
   // PRIVATE - EVENT HANDLERS
   // ===========================================================================
 
-  private handleGameOver(result: any): void {
+  private handleGameOver(result: GameOverData): void {
     const liveId = this.networkManager?.getPlayerId?.();
     const isWinner: boolean = result.winner?.id === (liveId ?? this.myPlayerId);
 
-    const finalResults = {
+    const finalResults: FinalResults = {
       winner: result.winner,
       totalScores: result.finalScores || [],
       roundResults: result.roundResults || [],
@@ -1418,7 +1520,7 @@ export class MultiplayerHandler {
     }
   }
 
-  private handleError(error: any): void {
+  private handleError(error: ErrorResponse): void {
     console.error("❌ Network error:", error);
     this.isActionPending = false;
     this.pendingActionVersion = null;
@@ -1439,24 +1541,10 @@ export class MultiplayerHandler {
     }
 
     this.networkManager.getGameState();
-    const messages: Partial<Record<string, string>> = {
-      FIRST_CYCLE:
-        "Svi moraju odigrati prvi potez da bi mogao uzeti kartu sa stola",
-      EMPTY_DISCARD: "Remi karta nije dostupna",
-      WRONG_PHASE: "Pogrešna faza",
-      NOT_YOUR_TURN: "Nije tvoj red",
-      HAND_FULL: "Ruka je puna",
-      HAND_TOO_SMALL: "Ne mozes uzeti tu kartu ukoliko imas samo jednu u ruci",
-      EMPTY_DECK: "Nema vise karata u spilu",
-    };
-
-    this.gameScene.showMessage(
-      messages[error.code] || error.message || "Network error",
-      7000,
-    );
+    this.gameScene.showMessage(resolveErrorMessage(error), 7000);
   }
 
-  private handlePlayerLeft(data: any): void {
+  private handlePlayerLeft(data: PlayerLeftData): void {
     const playerName = data.playerName || "A player";
     const disconnected = data.disconnected || false;
 
@@ -1481,7 +1569,7 @@ export class MultiplayerHandler {
     this.gameScene.playerIconManager.updateAll();
   }
 
-  private handlePlayerReconnected(data: any): void {
+  private handlePlayerReconnected(data: PlayerReconnectedData): void {
     const playerName = data.playerName || "A player";
     this.gameScene.showMessage(`${playerName} reconnected!`);
 

@@ -35,7 +35,12 @@ export class ValidationBridge {
           console.error(`Card ${cardData.id} not found in original array`);
         }
         // Return a minimal Card so the UI doesn't crash
-        return new Card(cardData.suit, cardData.value, cardData.isFaceUp, cardData.id);
+        return new Card(
+          cardData.suit,
+          cardData.value,
+          cardData.isFaceUp,
+          cardData.id,
+        );
       }
 
       return card;
@@ -157,5 +162,4 @@ export class ValidationBridge {
   static getMeldType(meld: Card[]): "SET" | "RUN" | null {
     return MeldValidator.getMeldType(cardsToCardData(meld));
   }
-
 }

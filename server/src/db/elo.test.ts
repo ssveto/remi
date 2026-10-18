@@ -54,8 +54,9 @@ describe("computeEloUpdates", () => {
       r,
       8,
     );
-    const byPos = [1, 2, 3, 4].map((pos) =>
-      out.find((u) => u.playerId === ["a", "b", "c", "d"][pos - 1])!.delta,
+    const byPos = [1, 2, 3, 4].map(
+      (pos) =>
+        out.find((u) => u.playerId === ["a", "b", "c", "d"][pos - 1])!.delta,
     );
     expect(byPos[0]).toBeGreaterThan(byPos[1]);
     expect(byPos[1]).toBeGreaterThan(byPos[2]);
@@ -89,54 +90,56 @@ describe("computeEloUpdates", () => {
     expect(Math.abs(out4[0].delta)).toBeGreaterThan(Math.abs(out2[0].delta));
   });
   it("guests don't raise humansWeight — 4-auth swing > 2-auth+2-guest swing", () => {
-      // Same 4-player positions [1,2,3,4], same ratings (all = STARTING for field math),
-      // but one has 4 authed playerIds, the other has 2 authed + 2 guests.
-      const r4auth = evenRating(["a", "b", "c", "d"]);
-      const out4auth = computeEloUpdates(
-        [mk("a", 1), mk("b", 2), mk("c", 3), mk("d", 4)],
-        r4auth,
-        8,
-      );
-      const r2auth = evenRating(["a", "b"]);
-      const outMixed = computeEloUpdates(
-        [mk("a", 1), mk("b", 2), mk(null, 3, false), mk(null, 4, false)],
-        r2auth,
-        8,
-      );
-      // 4-auth humansWeight=1.3 vs 2-auth+guests humansWeight=1.0 → bigger K
-      // → bigger swing for the same positional outcome. Compare 1st-place |delta|.
-      expect(Math.abs(out4auth[0].delta)).toBeGreaterThan(Math.abs(outMixed[0].delta));
-    });
+    // Same 4-player positions [1,2,3,4], same ratings (all = STARTING for field math),
+    // but one has 4 authed playerIds, the other has 2 authed + 2 guests.
+    const r4auth = evenRating(["a", "b", "c", "d"]);
+    const out4auth = computeEloUpdates(
+      [mk("a", 1), mk("b", 2), mk("c", 3), mk("d", 4)],
+      r4auth,
+      8,
+    );
+    const r2auth = evenRating(["a", "b"]);
+    const outMixed = computeEloUpdates(
+      [mk("a", 1), mk("b", 2), mk(null, 3, false), mk(null, 4, false)],
+      r2auth,
+      8,
+    );
+    // 4-auth humansWeight=1.3 vs 2-auth+guests humansWeight=1.0 → bigger K
+    // → bigger swing for the same positional outcome. Compare 1st-place |delta|.
+    expect(Math.abs(out4auth[0].delta)).toBeGreaterThan(
+      Math.abs(outMixed[0].delta),
+    );
+  });
   it("self-farm block — 1 authed + 1 guest is NOT qualified (no updates)", () => {
-      const r = new Map([["a", 1000]]);
-      const out = computeEloUpdates(
-        [mk("a", 1), mk(null, 2, false)], // one authed, one guest
-        r,
-        8,
-      );
-      expect(out).toEqual([]);
-    });
+    const r = new Map([["a", 1000]]);
+    const out = computeEloUpdates(
+      [mk("a", 1), mk(null, 2, false)], // one authed, one guest
+      r,
+      8,
+    );
+    expect(out).toEqual([]);
+  });
 
-    it("self-farm block — 1 authed + 3 bots is NOT qualified (no updates)", () => {
-      const r = new Map([["a", 1000]]);
-      const out = computeEloUpdates(
-        [mk("a", 1), mk(null, 2, true), mk(null, 3, true), mk(null, 4, true)],
-        r,
-        8,
-      );
-      expect(out).toEqual([]);
-    });
+  it("self-farm block — 1 authed + 3 bots is NOT qualified (no updates)", () => {
+    const r = new Map([["a", 1000]]);
+    const out = computeEloUpdates(
+      [mk("a", 1), mk(null, 2, true), mk(null, 3, true), mk(null, 4, true)],
+      r,
+      8,
+    );
+    expect(out).toEqual([]);
+  });
 
-    it("2 authed + 1 guest IS qualified — real game with a guest counts", () => {
-      const r = evenRating(["a", "b"]);
-      const out = computeEloUpdates(
-        [mk("a", 1), mk("b", 2), mk(null, 3, false)],
-        r,
-        8,
-      );
-      expect(out).toHaveLength(2);
-      expect(out.every((u) => ["a", "b"].includes(u.playerId))).toBe(true);
-    });
+  it("2 authed + 1 guest IS qualified — real game with a guest counts", () => {
+    const r = evenRating(["a", "b"]);
+    const out = computeEloUpdates(
+      [mk("a", 1), mk("b", 2), mk(null, 3, false)],
+      r,
+      8,
+    );
+    expect(out).toHaveLength(2);
+    expect(out.every((u) => ["a", "b"].includes(u.playerId))).toBe(true);
+  });
 
   // ---------------------------------------------------------- bot rules --
   it("solo-vs-bots — no Elo updates (qualified-match guard)", () => {
@@ -183,33 +186,35 @@ describe("computeEloUpdates", () => {
   });
 
   it("delta is integer and delta + oldRating === newRating (no float drift)", () => {
-     const r = new Map([["a", 1000], ["b", 1400]]); // uneven → non-integer floatDelta
-     const out = computeEloUpdates([mk("b", 1), mk("a", 2)], r, 13); // odd rounds
-     for (const u of out) {
-       expect(Number.isInteger(u.delta)).toBe(true);
-       expect(Number.isInteger(u.newRating)).toBe(true);
-       const oldRating = u.playerId === "a" ? 1000 : 1400;
-       expect(oldRating + u.delta).toBe(u.newRating);
-     }
-   });
+    const r = new Map([
+      ["a", 1000],
+      ["b", 1400],
+    ]); // uneven → non-integer floatDelta
+    const out = computeEloUpdates([mk("b", 1), mk("a", 2)], r, 13); // odd rounds
+    for (const u of out) {
+      expect(Number.isInteger(u.delta)).toBe(true);
+      expect(Number.isInteger(u.newRating)).toBe(true);
+      const oldRating = u.playerId === "a" ? 1000 : 1400;
+      expect(oldRating + u.delta).toBe(u.newRating);
+    }
+  });
 
   it("shared positions are fractional-ranked — no zero-sum inflation", () => {
-      // Simulate a 3-player field with positions [1, 2, 2] (synthetic tie for 2nd/3rd).
-      const r = evenRating(["a", "b", "c"]);
-      const out = computeEloUpdates(
-        [mk("a", 1), mk("b", 2), mk("c", 2)],
-        r,
-        8,
-      );
-      // Even ratings → each expected = 0.5, sum expected = 1.5.
-      // With fractional ranking: a slot=1 → S=1.0; b,c slots=2.5 → S=0.25 each.
-      // Sum actual = 1.0 + 0.25 + 0.25 = 1.5 → matches expected → zero net inflation.
-      const sumDeltas = out.reduce((s, u) => s + u.delta, 0);
-      expect(Math.abs(sumDeltas)).toBeLessThan(1); // ~zero-sum across authed field
-    });
+    // Simulate a 3-player field with positions [1, 2, 2] (synthetic tie for 2nd/3rd).
+    const r = evenRating(["a", "b", "c"]);
+    const out = computeEloUpdates([mk("a", 1), mk("b", 2), mk("c", 2)], r, 8);
+    // Even ratings → each expected = 0.5, sum expected = 1.5.
+    // With fractional ranking: a slot=1 → S=1.0; b,c slots=2.5 → S=0.25 each.
+    // Sum actual = 1.0 + 0.25 + 0.25 = 1.5 → matches expected → zero net inflation.
+    const sumDeltas = out.reduce((s, u) => s + u.delta, 0);
+    expect(Math.abs(sumDeltas)).toBeLessThan(1); // ~zero-sum across authed field
+  });
   // ----------------------------------------------------------- clamp ----
   it("newRating never drops below 100", () => {
-    const r = new Map([["a", 105], ["b", 2000]]);
+    const r = new Map([
+      ["a", 105],
+      ["b", 2000],
+    ]);
     const out = computeEloUpdates([mk("b", 1), mk("a", 2)], r, 15);
     const a = out.find((u) => u.playerId === "a")!;
     expect(a.newRating).toBeGreaterThanOrEqual(100);

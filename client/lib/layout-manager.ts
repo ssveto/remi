@@ -68,6 +68,9 @@ export class LayoutManager {
   public resize(screenWidth: number, screenHeight: number): LayoutMetrics {
     this.gameWidth = screenWidth;
     this.gameHeight = screenHeight;
+    // Insets are read once and cached; a rotation swaps the top/bottom values,
+    // so drop the cache on every resize before recomputing.
+    LayoutManager.safeAreaInsets = null;
     this.metrics = this.calcMetrics();
     return this.metrics;
   }

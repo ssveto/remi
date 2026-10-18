@@ -13,8 +13,8 @@ export async function cleanupOldLogs(): Promise<void> {
     let files: string[];
     try {
       files = await readdir(LOG_DIR);
-    } catch (err: any) {
-      if (err.code === "ENOENT") {
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") {
         await mkdir(LOG_DIR, { recursive: true });
         return; // nothing to clean
       }

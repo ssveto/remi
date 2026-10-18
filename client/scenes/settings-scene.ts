@@ -20,14 +20,17 @@ import { processAvatarImage, ProcessedAvatar } from "../lib/avatar-processor";
 import { generateHumanAvatarTexture } from "../lib/avatar-generator";
 import he from "he";
 import { isValidAvatarUrl } from "../lib/utils";
+import { uiColors } from "../lib/palette";
+import {
+  createThemeBackground,
+  type ThemeBackground,
+} from "../lib/theme-background";
 
 // ============================================================================
 // CONFIGURATION - mirrored from lobby-scene.ts (helpers depend on these)
 // ============================================================================
 
 const CONFIG = {
-
-
   fonts: {
     title: { size: "48px", family: FONT_FAMILIES.heading, style: "bold" },
     heading: { size: "32px", family: FONT_FAMILIES.heading, style: "normal" },
@@ -43,27 +46,14 @@ const CONFIG = {
     },
   },
 
-  colors: {
-    text: {
-      primary: "#ffffff",
-      secondary: "#cccccc",
-      accent: "#FFD700",
-      success: "#4CAF50",
-      error: "#f44336",
-    },
-    buttons: {
-      create: "#4CAF50",
-      join: "#2196F3",
-      browse: "#9C27B0",
-      back: "#757575",
-      start: "#4CAF50",
-    },
-
+  // Colors — read live from the active theme so settings follows it.
+  get colors() {
+    return uiColors();
   },
 
   animation: {
     hoverScale: 100,
-    messageFade: 2000,
+    messageFade: 5000,
     sceneTransition: 1000,
   },
 };
@@ -99,6 +89,10 @@ export class SettingsScene extends Phaser.Scene {
   private chooseAvatarBtn: Phaser.GameObjects.Container | null = null;
   private deleteAvatarBtn: Phaser.GameObjects.Text | null = null;
   private currentProcessed: ProcessedAvatar | null = null;
+  private floatingMessage: Phaser.GameObjects.Container | null = null;
+
+  /** Shared themed backdrop. */
+  private themeBg!: ThemeBackground;
 
   private avatarFileInput: HTMLInputElement | null = null;
 
@@ -116,6 +110,8 @@ export class SettingsScene extends Phaser.Scene {
       return;
     }
     this.metrics = metrics;
+    this.themeBg = createThemeBackground(this);
+    this.themeBg.resize(metrics.visibleArea);
     this.createUIGroups();
     this.setupAvatarFileInput();
     this.createPersistentUI();
@@ -132,6 +128,7 @@ export class SettingsScene extends Phaser.Scene {
       if (!this.scene.isActive()) return;
       if (this.isInputFocused) return; // keyboard is open — never rebuild
       this.metrics = this.layoutManager.resize(gameSize.width, gameSize.height);
+      this.themeBg.resize(this.metrics.visibleArea);
       this.rebuildCurrentState();
     };
 
@@ -158,7 +155,9 @@ export class SettingsScene extends Phaser.Scene {
     this.avatarFileInput.style.display = "none";
     document.body.appendChild(this.avatarFileInput);
 
-    this.avatarFileInput.addEventListener("change", () => this.handleAvatarFileChange());
+    this.avatarFileInput.addEventListener("change", () =>
+      this.handleAvatarFileChange(),
+    );
 
     this.events.once("shutdown", () => this.avatarFileInput?.remove());
     this.events.once("destroy", () => this.avatarFileInput?.remove());
@@ -183,13 +182,16 @@ export class SettingsScene extends Phaser.Scene {
       const avatarRadius = 110 * this.metrics.uiScale;
       const avatarCenterY = safeZone.centerY - 50 * this.metrics.uiScale;
 
-      const avatarDefault = this.children.getByName("avatarDefault") as Phaser.GameObjects.Image;
+      const avatarDefault = this.children.getByName(
+        "avatarDefault",
+      ) as Phaser.GameObjects.Image;
       if (avatarDefault) avatarDefault.setVisible(false);
 
       const oldImg = this.children.getByName("avatarPreviewImg");
       if (oldImg) oldImg.destroy();
 
-      const img = this.add.image(safeZone.centerX, avatarCenterY, key)
+      const img = this.add
+        .image(safeZone.centerX, avatarCenterY, key)
         .setDisplaySize(avatarRadius * 2, avatarRadius * 2)
         .setName("avatarPreviewImg");
       this.addToGroup(SettingsState.MAIN, img);
@@ -212,11 +214,9 @@ export class SettingsScene extends Phaser.Scene {
       } finally {
         loading?.destroy();
       }
-    }
-    catch (e) {
+    } catch (e) {
       this.showMessage("Greška pri obradi slike");
-    }
-    finally {
+    } finally {
       loading1?.destroy();
     }
   }
@@ -347,7 +347,6 @@ export class SettingsScene extends Phaser.Scene {
     };
   }
 
-
   // ==========================================================================
   // MAIN STATE
   // ==========================================================================
@@ -368,7 +367,8 @@ export class SettingsScene extends Phaser.Scene {
     this.addToGroup(group, profileLabel);
 
     const user = await fetchCurrentUser();
-    const avatarUrl = user?.avatarUrl || localStorage.getItem("remi.avatarUrl") || undefined;
+    const avatarUrl =
+      user?.avatarUrl || localStorage.getItem("remi.avatarUrl") || undefined;
     const nameInput = this.createTextInput(
       leftX,
       labelY + 50 * this.metrics.uiScale,
@@ -386,7 +386,7 @@ export class SettingsScene extends Phaser.Scene {
       leftX,
       labelY + 110 * this.metrics.uiScale,
       "💾 Sačuvaj",
-      "#4CAF50",
+      CONFIG.colors.buttons.start,
       Math.round(300 * this.metrics.uiScale),
       Math.round(50 * this.metrics.uiScale),
     );
@@ -416,12 +416,13 @@ export class SettingsScene extends Phaser.Scene {
 
     // 1. Fill circle behind everything
     const avatarBg = this.add
-      .circle(safeZone.centerX, avatarCenterY, avatarRadius, 0x444444)
+      .circle(safeZone.centerX, avatarCenterY, avatarRadius, 0xd7dee3)
       .setName("avatarBg");
     this.addToGroup(group, avatarBg);
 
     generateHumanAvatarTexture(this);
-    const avatarDefault = this.add.image(safeZone.centerX, avatarCenterY, "human_avatar")
+    const avatarDefault = this.add
+      .image(safeZone.centerX, avatarCenterY, "human_avatar")
       .setDisplaySize(avatarRadius * 2, avatarRadius * 2)
       .setName("avatarDefault");
     this.addToGroup(group, avatarDefault);
@@ -429,7 +430,7 @@ export class SettingsScene extends Phaser.Scene {
     // 3. Blue border on top (no fill)
     const avatarBorder = this.add
       .circle(safeZone.centerX, avatarCenterY, avatarRadius)
-      .setStrokeStyle(4, 0x2196F3)
+      .setStrokeStyle(4, 0x2196f3)
       .setName("avatarBorder");
     this.addToGroup(group, avatarBorder);
 
@@ -438,16 +439,18 @@ export class SettingsScene extends Phaser.Scene {
       const key = "avatar_preview";
       // Don't re-download if we already have a non-server-loaded texture
       if (this.textures.exists(key) && !this.currentProcessed) {
-        const defaultImg = this.children.getByName("avatarDefault") as Phaser.GameObjects.Image;
+        const defaultImg = this.children.getByName(
+          "avatarDefault",
+        ) as Phaser.GameObjects.Image;
         if (defaultImg) defaultImg.setVisible(false);
         const oldImg = this.children.getByName("avatarPreviewImg");
         if (oldImg) oldImg.destroy();
-        const img = this.add.image(safeZone.centerX, avatarCenterY, key)
+        const img = this.add
+          .image(safeZone.centerX, avatarCenterY, key)
           .setDisplaySize(avatarRadius * 2, avatarRadius * 2)
           .setName("avatarPreviewImg");
         this.addToGroup(group, img);
         this.addDeleteAvatarBtn(safeZone.centerX, avatarCenterY, avatarRadius);
-
       } else {
         if (this.textures.exists(key)) this.textures.remove(key);
         const safeUrl = isValidAvatarUrl(avatarUrl);
@@ -456,18 +459,25 @@ export class SettingsScene extends Phaser.Scene {
           this.load.once("complete", () => {
             if (!this.scene.isActive()) return;
             if (this.textures.exists(key)) {
-              const defaultImg = this.children.getByName("avatarDefault") as Phaser.GameObjects.Image;
+              const defaultImg = this.children.getByName(
+                "avatarDefault",
+              ) as Phaser.GameObjects.Image;
               if (defaultImg) defaultImg.setVisible(false);
 
               const oldImg = this.children.getByName("avatarPreviewImg");
               if (oldImg) oldImg.destroy();
 
-              const img = this.add.image(safeZone.centerX, avatarCenterY, key)
+              const img = this.add
+                .image(safeZone.centerX, avatarCenterY, key)
                 .setDisplaySize(avatarRadius * 2, avatarRadius * 2)
                 .setName("avatarPreviewImg");
               this.addToGroup(group, img);
 
-              this.addDeleteAvatarBtn(safeZone.centerX, avatarCenterY, avatarRadius);
+              this.addDeleteAvatarBtn(
+                safeZone.centerX,
+                avatarCenterY,
+                avatarRadius,
+              );
             }
           });
         }
@@ -475,11 +485,12 @@ export class SettingsScene extends Phaser.Scene {
       }
     }
 
-
     const chooseAvatarBtn = UIHelpers.createButton(
       this,
-      safeZone.centerX, safeZone.centerY + 100,
-      "📷 Odaberi sliku", "#2196F3",
+      safeZone.centerX,
+      safeZone.centerY + 100,
+      "📷 Odaberi sliku",
+      "#2196F3",
       Math.round(200 * this.metrics.uiScale),
       Math.round(50 * this.metrics.uiScale),
     );
@@ -527,9 +538,8 @@ export class SettingsScene extends Phaser.Scene {
     });
     this.addToGroup(group, logoutBtn);
 
-
     // --- Right panel: navigation buttons ---
-    const rightX = safeZone.left + safeZone.width * 0.70;
+    const rightX = safeZone.left + safeZone.width * 0.7;
     const layout = new VerticalLayout(
       rightX,
       safeZone.top + safeZone.height * 0.3,
@@ -544,9 +554,11 @@ export class SettingsScene extends Phaser.Scene {
       "📜 Istorija \n   mečeva",
       "#9C27B0",
       Math.round(200 * this.metrics.uiScale),
-        Math.round(70 * this.metrics.uiScale),
+      Math.round(70 * this.metrics.uiScale),
     );
-    histBtn.on("pointerup", () => this.transitionTo(SettingsState.MATCH_HISTORY));
+    histBtn.on("pointerup", () =>
+      this.transitionTo(SettingsState.MATCH_HISTORY),
+    );
     this.addToGroup(group, histBtn);
 
     const rankBtn = UIHelpers.createButton(
@@ -556,7 +568,7 @@ export class SettingsScene extends Phaser.Scene {
       "🏆 Rang lista",
       "#FFD700",
       Math.round(200 * this.metrics.uiScale),
-        Math.round(70 * this.metrics.uiScale),
+      Math.round(70 * this.metrics.uiScale),
     );
     rankBtn.on("pointerup", () => this.transitionTo(SettingsState.RANKINGS));
     this.addToGroup(group, rankBtn);
@@ -568,14 +580,16 @@ export class SettingsScene extends Phaser.Scene {
       "💬 Tvoje \n    poruke",
       "#2196F3",
       Math.round(200 * this.metrics.uiScale),
-        Math.round(70 * this.metrics.uiScale),
+      Math.round(70 * this.metrics.uiScale),
     );
     chatBtn.on("pointerup", () => this.transitionTo(SettingsState.CHAT_WHEEL));
     this.addToGroup(group, chatBtn);
   }
 
   private async handleSaveDisplayName(): Promise<void> {
-    const input = document.getElementById("displayNameInput") as HTMLInputElement;
+    const input = document.getElementById(
+      "displayNameInput",
+    ) as HTMLInputElement;
     const newName = input?.value.trim() ?? "";
     const NAME_SANITY_REGEX =
       /[\p{Cc}\p{Cf}\p{Co}\p{Cs}\p{Extended_Pictographic}]/u;
@@ -605,36 +619,36 @@ export class SettingsScene extends Phaser.Scene {
   // ==========================================================================
 
   private async buildMatchHistory(): Promise<void> {
-      const { safeZone } = this.metrics;
-      const group = SettingsState.MATCH_HISTORY;
-      const matches = await fetchMyMatches();
-      const font = this.getScaledFont(CONFIG.fonts.body, this.metrics);
+    const { safeZone } = this.metrics;
+    const group = SettingsState.MATCH_HISTORY;
+    const matches = await fetchMyMatches();
+    const font = this.getScaledFont(CONFIG.fonts.body, this.metrics);
 
-      if (matches.length === 0) {
-        const empty = this.add
-          .text(safeZone.centerX, safeZone.centerY, "Nema odigranih mečeva.", {
-            fontSize: font.fontSize,
-            fontFamily: font.fontFamily,
-            color: CONFIG.colors.text.primary,
-          })
-          .setOrigin(0.5);
-        this.addToGroup(group, empty);
-        return;
-      }
+    if (matches.length === 0) {
+      const empty = this.add
+        .text(safeZone.centerX, safeZone.centerY, "Nema odigranih mečeva.", {
+          fontSize: font.fontSize,
+          fontFamily: font.fontFamily,
+          color: CONFIG.colors.text.primary,
+        })
+        .setOrigin(0.5);
+      this.addToGroup(group, empty);
+      return;
+    }
 
-      // Set layout measurements bound within your safeZone limits
-      const width = Math.round(safeZone.width * 0.75);
-      const height = Math.round(safeZone.height * 0.65);
-      const yCenter = safeZone.top + safeZone.height * 0.55;
+    // Set layout measurements bound within your safeZone limits
+    const width = Math.round(safeZone.width * 0.75);
+    const height = Math.round(safeZone.height * 0.65);
+    const yCenter = safeZone.top + safeZone.height * 0.55;
 
-      // Build modern HTML matching your game styles with pure native scrolling
-      const containerHtml = `
+    // Build modern HTML matching your game styles with pure native scrolling
+    const containerHtml = `
         <div style="
           width: ${width}px;
           height: ${height}px;
           overflow-y: auto;
           touch-action: pan-y;
-          background: #111a24;
+          background: #16161c;
           border: 2px solid #9C27B0;
           border-radius: 12px;
           font-family: ${font.fontFamily};
@@ -643,8 +657,8 @@ export class SettingsScene extends Phaser.Scene {
           box-sizing: border-box;
         ">
           <style>
-            .match-card { background: #162230; border-radius: 8px; padding: 12px; margin-bottom: 12px; border-left: 4px solid #9C27B0; }
-            .match-header { font-weight: bold; font-size: 16px; border-bottom: 1px solid #243447; padding-bottom: 6px; margin-bottom: 8px; color: #b3e5fc; }
+            .match-card { background: #1f1f28; border-radius: 8px; padding: 12px; margin-bottom: 12px; border-left: 4px solid #9C27B0; }
+            .match-header { font-weight: bold; font-size: 16px; border-bottom: 1px solid rgba(255,255,255,0.08); padding-bottom: 6px; margin-bottom: 8px; color: #b9bec9; }
             .participant-row { display: flex; justify-content: space-between; padding: 4px 0; font-size: 15px; color: #ffffff }
             .delta-plus { color: #4CAF50; font-weight: bold; }
             .match-score {
@@ -652,104 +666,115 @@ export class SettingsScene extends Phaser.Scene {
             }
             .delta-minus { color: #f44336; }
           </style>
-          ${matches.map(m => {
-            const date = m.playedAt.slice(0, 10);
-            const esc = (s: string) => he.encode(s ?? "", { useNamedReferences: true });
-            return `
+          ${matches
+            .map((m) => {
+              const date = m.playedAt.slice(0, 10);
+              const esc = (s: string) =>
+                he.encode(s ?? "", { useNamedReferences: true });
+              return `
               <div class="match-card">
                 <div class="match-header">${date} | Pobjednik: ${esc(m.winnerDisplayName)} | Rundi: ${m.rounds}</div>
-                ${m.participants.map(p => {
-                  const deltaClass = p.eloDelta != null && p.eloDelta > 0 ? 'delta-plus' : 'delta-minus';
-                  const deltaText = p.eloDelta != null && p.eloDelta !== 0
-                    ? `<span class="${deltaClass}">(${p.eloDelta > 0 ? '+' : ''}${p.eloDelta})</span>`
-                    : "";
-                  return `
+                ${m.participants
+                  .map((p) => {
+                    const deltaClass =
+                      p.eloDelta != null && p.eloDelta > 0
+                        ? "delta-plus"
+                        : "delta-minus";
+                    const deltaText =
+                      p.eloDelta != null && p.eloDelta !== 0
+                        ? `<span class="${deltaClass}">(${p.eloDelta > 0 ? "+" : ""}${p.eloDelta})</span>`
+                        : "";
+                    return `
                     <div class="participant-row">
                       <span>${p.position}. ${esc(p.displayName)}</span>
                       <span class="match-score">Score: ${p.finalScore} ${deltaText}</span>
                     </div>
                   `;
-                }).join('')}
+                  })
+                  .join("")}
               </div>
             `;
-          }).join('')}
+            })
+            .join("")}
         </div>
       `;
 
-      // Render it directly as a DOM object over the canvas graph
-      const domEl = this.add.dom(safeZone.centerX, yCenter).createFromHTML(containerHtml);
-      this.addToGroup(group, domEl);
-    }
+    // Render it directly as a DOM object over the canvas graph
+    const domEl = this.add
+      .dom(safeZone.centerX, yCenter)
+      .createFromHTML(containerHtml);
+    this.addToGroup(group, domEl);
+  }
 
   // ==========================================================================
   // RANKINGS STATE
   // ==========================================================================
 
   private async buildRankings(): Promise<void> {
-      const { safeZone } = this.metrics;
-      const group = SettingsState.RANKINGS;
+    const { safeZone } = this.metrics;
+    const group = SettingsState.RANKINGS;
 
-      const stored = localStorage.getItem("remi.rankingsMetric");
-      this.rankingsMetric = stored === "elo" ? "elo" : "wins";
-      const entries = await fetchLeaderboard(this.rankingsMetric);
-      const font = this.getScaledFont(CONFIG.fonts.body, this.metrics);
+    const stored = localStorage.getItem("remi.rankingsMetric");
+    this.rankingsMetric = stored === "elo" ? "elo" : "wins";
+    const entries = await fetchLeaderboard(this.rankingsMetric);
+    const font = this.getScaledFont(CONFIG.fonts.body, this.metrics);
 
-      // Keep the canvas interaction buttons intact since they work well for tabs
-      const toggleY = safeZone.top + safeZone.height * 0.13;
-      const toggleGap = 200 * this.metrics.uiScale;
-      const winsBtn = UIHelpers.createButton(
-        this,
-        safeZone.centerX - toggleGap,
-        toggleY,
-        "🏆 Pobjede",
-        "#FFD700",
-        Math.round(300 * this.metrics.uiScale),
-        Math.round(50 * this.metrics.uiScale),
-      );
-      const eloBtn = UIHelpers.createButton(
-        this,
-        safeZone.centerX + toggleGap,
-        toggleY,
-        "⚡ Poeni",
-        "#2196F3",
-        Math.round(300 * this.metrics.uiScale),
-        Math.round(50 * this.metrics.uiScale),
-      );
+    // Keep the canvas interaction buttons intact since they work well for tabs
+    const toggleY = safeZone.top + safeZone.height * 0.13;
+    const toggleGap = 200 * this.metrics.uiScale;
+    const winsBtn = UIHelpers.createButton(
+      this,
+      safeZone.centerX - toggleGap,
+      toggleY,
+      "🏆 Pobjede",
+      "#FFD700",
+      Math.round(300 * this.metrics.uiScale),
+      Math.round(50 * this.metrics.uiScale),
+    );
+    const eloBtn = UIHelpers.createButton(
+      this,
+      safeZone.centerX + toggleGap,
+      toggleY,
+      "⚡ Poeni",
+      "#2196F3",
+      Math.round(300 * this.metrics.uiScale),
+      Math.round(50 * this.metrics.uiScale),
+    );
 
-      if (this.rankingsMetric === "wins") {
-        eloBtn.setAlpha(0.5);
-      } else {
-        winsBtn.setAlpha(0.5);
-      }
+    if (this.rankingsMetric === "wins") {
+      eloBtn.setAlpha(0.5);
+    } else {
+      winsBtn.setAlpha(0.5);
+    }
 
-      winsBtn.on("pointerup", () => {
-        if (this.rankingsMetric === "wins") return;
-        this.rankingsMetric = "wins";
-        localStorage.setItem("remi.rankingsMetric", "wins");
-        this.transitionTo(SettingsState.RANKINGS);
-      });
-      eloBtn.on("pointerup", () => {
-        if (this.rankingsMetric === "elo") return;
-        this.rankingsMetric = "elo";
-        localStorage.setItem("remi.rankingsMetric", "elo");
-        this.transitionTo(SettingsState.RANKINGS);
-      });
-      this.addToGroup(group, winsBtn);
-      this.addToGroup(group, eloBtn);
+    winsBtn.on("pointerup", () => {
+      if (this.rankingsMetric === "wins") return;
+      this.rankingsMetric = "wins";
+      localStorage.setItem("remi.rankingsMetric", "wins");
+      this.transitionTo(SettingsState.RANKINGS);
+    });
+    eloBtn.on("pointerup", () => {
+      if (this.rankingsMetric === "elo") return;
+      this.rankingsMetric = "elo";
+      localStorage.setItem("remi.rankingsMetric", "elo");
+      this.transitionTo(SettingsState.RANKINGS);
+    });
+    this.addToGroup(group, winsBtn);
+    this.addToGroup(group, eloBtn);
 
-      // Set layout dimensions for the leaderboard box
-      const width = Math.round(safeZone.width * 0.75);
-      const height = Math.round(safeZone.height * 0.65);
-      const yCenter = safeZone.top + safeZone.height * 0.55;
+    // Set layout dimensions for the leaderboard box
+    const width = Math.round(safeZone.width * 0.75);
+    const height = Math.round(safeZone.height * 0.65);
+    const yCenter = safeZone.top + safeZone.height * 0.55;
 
-      // Generate responsive HTML Table layout with fixed headers
-      const containerHtml = `
+    // Generate responsive HTML Table layout with fixed headers
+    const containerHtml = `
         <div style="
           width: ${width}px;
           height: ${height}px;
           overflow-y: auto;
           touch-action: pan-y;
-          background: #111a24;
+          background: #16161c;
           border: 2px solid #FFD700;
           border-radius: 12px;
           font-family: ${font.fontFamily};
@@ -759,9 +784,9 @@ export class SettingsScene extends Phaser.Scene {
         ">
           <style>
             .rank-table { width: 100%; border-collapse: collapse; text-align: left; font-size: 16px; }
-            .rank-table th { padding: 12px 10px; border-bottom: 2px solid #3a4f66; color: #FFD700; position: sticky; top: 0; background: #111a24; z-index: 2; }
-            .rank-table td { padding: 10px; border-bottom: 1px solid #243447; color: #ffffff }
-            .rank-table tr:nth-child(even) { background: #162230; }
+            .rank-table th { padding: 12px 10px; border-bottom: 2px solid rgba(255,255,255,0.14); color: #FFD700; position: sticky; top: 0; background: #16161c; z-index: 2; }
+            .rank-table td { padding: 10px; border-bottom: 1px solid rgba(255,255,255,0.08); color: #ffffff }
+            .rank-table tr:nth-child(even) { background: #1f1f28; }
             .top-three { color: #FFD700; font-weight: bold; }
           </style>
           <table class="rank-table">
@@ -773,26 +798,32 @@ export class SettingsScene extends Phaser.Scene {
               </tr>
             </thead>
             <tbody>
-              ${entries.map((e, i) => {
-                const value = this.rankingsMetric === "elo" ? (e.elo ?? 1000) : e.wins;
-                const esc = (s: string) => he.encode(s ?? "", { useNamedReferences: true });
-                const rowClass = i < 3 ? 'class="top-three"' : '';
-                return `
+              ${entries
+                .map((e, i) => {
+                  const value =
+                    this.rankingsMetric === "elo" ? (e.elo ?? 1000) : e.wins;
+                  const esc = (s: string) =>
+                    he.encode(s ?? "", { useNamedReferences: true });
+                  const rowClass = i < 3 ? 'class="top-three"' : "";
+                  return `
                   <tr ${rowClass}>
                     <td>#${i + 1}</td>
                     <td>${esc(e.displayName)}</td>
                     <td>${value}</td>
                   </tr>
                 `;
-              }).join('')}
+                })
+                .join("")}
             </tbody>
           </table>
         </div>
       `;
 
-      const domEl = this.add.dom(safeZone.centerX, yCenter).createFromHTML(containerHtml);
-      this.addToGroup(group, domEl);
-    }
+    const domEl = this.add
+      .dom(safeZone.centerX, yCenter)
+      .createFromHTML(containerHtml);
+    this.addToGroup(group, domEl);
+  }
 
   // ==========================================================================
   // CHAT WHEEL STATE
@@ -805,7 +836,7 @@ export class SettingsScene extends Phaser.Scene {
     const defaults = ["Djes", "Ide li?", "LOL", "Mrs", "Botina", "GG"];
     const initial = saved.length === 6 ? saved : defaults;
 
-    let yPos = safeZone.top + safeZone.height * 0.3;
+    const yPos = safeZone.top + safeZone.height * 0.3;
     const spacing = 70 * this.metrics.uiScale;
 
     const cols = 3;
@@ -821,8 +852,16 @@ export class SettingsScene extends Phaser.Scene {
       const x = gridStartX + col * (cellWidth + gap);
       const y = yPos + row * (cellHeight + gap);
 
-      const input = this.createTextInput(x, y, `chatWheel${i}`, "", 24, "#2196F3");
-      (input.node.querySelector("input") as HTMLInputElement).value = initial[i];
+      const input = this.createTextInput(
+        x,
+        y,
+        `chatWheel${i}`,
+        "",
+        24,
+        "#2196F3",
+      );
+      (input.node.querySelector("input") as HTMLInputElement).value =
+        initial[i];
       // Set a narrower width via the customWidth option or by overriding style
       this.addToGroup(group, input);
     }
@@ -832,7 +871,7 @@ export class SettingsScene extends Phaser.Scene {
       safeZone.centerX,
       safeZone.bottom - safeZone.height * 0.3,
       "💾 Sačuvaj",
-      "#4CAF50",
+      CONFIG.colors.buttons.start,
       Math.round(300 * this.metrics.uiScale),
       Math.round(50 * this.metrics.uiScale),
     );
@@ -855,7 +894,6 @@ export class SettingsScene extends Phaser.Scene {
   // ==========================================================================
   // UI COMPONENT FACTORIES (copied verbatim from lobby-scene.ts)
   // ==========================================================================
-
 
   private createLabel(
     x: number,
@@ -952,17 +990,18 @@ export class SettingsScene extends Phaser.Scene {
     const existing = this.children.getByName("deleteAvatarBtn");
     if (existing) existing.destroy();
 
-    const xBtn = this.add.text(
-      centerX + radius - 10 * this.metrics.uiScale,
-      centerY - radius + 10 * this.metrics.uiScale,
-      "✕",
-      {
-        fontSize: `${30 * this.metrics.uiScale}px`,
-        color: "#E74C3C",
-        stroke: "#E74C3C",
-        strokeThickness: 2,
-      },
-    )
+    const xBtn = this.add
+      .text(
+        centerX + radius - 10 * this.metrics.uiScale,
+        centerY - radius + 10 * this.metrics.uiScale,
+        "✕",
+        {
+          fontSize: `${30 * this.metrics.uiScale}px`,
+          color: "#E74C3C",
+          stroke: "#E74C3C",
+          strokeThickness: 2,
+        },
+      )
       .setOrigin(0.5)
       .setName("deleteAvatarBtn")
       .setInteractive({ useHandCursor: true })
@@ -972,7 +1011,9 @@ export class SettingsScene extends Phaser.Scene {
           localStorage.removeItem("remi.avatarUrl");
           this.children.getByName("avatarPreviewImg")?.destroy();
           this.children.getByName("deleteAvatarBtn")?.destroy();
-          const defaultImg = this.children.getByName("avatarDefault") as Phaser.GameObjects.Image;
+          const defaultImg = this.children.getByName(
+            "avatarDefault",
+          ) as Phaser.GameObjects.Image;
           if (defaultImg) defaultImg.setVisible(true);
           // re-show the "Choose" button (it was hidden by addDeleteAvatarBtn)
           if (this.chooseAvatarBtn) this.chooseAvatarBtn.setVisible(true);
@@ -984,7 +1025,6 @@ export class SettingsScene extends Phaser.Scene {
 
     this.addToGroup(SettingsState.MAIN, xBtn);
     if (this.chooseAvatarBtn) this.chooseAvatarBtn.setVisible(false);
-
   }
 
   // ==========================================================================
@@ -996,46 +1036,53 @@ export class SettingsScene extends Phaser.Scene {
     duration: number = CONFIG.animation.messageFade,
   ): void {
     if (!this.scene.isActive()) return;
+    if (!this.metrics?.safeZone) return;
     const messagesGroup = this.uiGroups.get("messages");
     if (!messagesGroup || !messagesGroup.active) return;
 
-    const fontConfig = this.getScaledFont(CONFIG.fonts.label, this.metrics);
-    const message = this.add
-      .text(
-        this.metrics.safeZone.centerX,
-        this.metrics.safeZone.bottom - 30,
-        text,
-        {
-          fontSize: fontConfig.fontSize,
-          fontFamily: fontConfig.fontFamily,
-          color: CONFIG.colors.text.primary,
-          backgroundColor: "#000000",
-          padding: { x: 20, y: 10 },
-        },
-      )
-      .setOrigin(0.5)
-      .setDepth(1000);
+    // One message at a time: replace the previous label instead of stacking.
+    if (this.floatingMessage) {
+      this.tweens.killTweensOf(this.floatingMessage);
+      this.floatingMessage.destroy();
+      this.floatingMessage = null;
+    }
+
+    const fontConfig = this.getScaledFont(CONFIG.fonts.heading, this.metrics);
+    const message = UIHelpers.showFloatingMessage(
+      this,
+      text,
+      this.metrics.safeZone.centerX,
+      this.metrics.safeZone.bottom - 45,
+      {
+        accent: COLORS.SUCCESS,
+        fontSize: fontConfig.fontSize,
+        maxWidth: Math.min(900, Math.round(this.metrics.safeZone.width * 0.85)),
+        duration,
+      },
+    );
 
     this.addToGroup("messages", message);
-
-    this.tweens.add({
-      targets: message,
-      alpha: 0,
-      y: message.y - 30,
-      duration,
-      ease: "Power2",
-      onComplete: () => message.destroy(),
+    this.floatingMessage = message;
+    message.once(Phaser.GameObjects.Events.DESTROY, () => {
+      if (this.floatingMessage === message) this.floatingMessage = null;
     });
   }
 
   private showLoading(text: string): Phaser.GameObjects.Text {
     if (!this.metrics) return null!;
-    const t = this.add.text(
-      this.metrics.safeZone.centerX,
-      this.metrics.safeZone.centerY,
-      text,
-      { fontSize: "24px", fontFamily: FONT_FAMILIES.heading, color: "#ffffff" },
-    ).setOrigin(0.5).setDepth(1001);
+    const t = this.add
+      .text(
+        this.metrics.safeZone.centerX,
+        this.metrics.safeZone.centerY,
+        text,
+        {
+          fontSize: "24px",
+          fontFamily: FONT_FAMILIES.heading,
+          color: "#ffffff",
+        },
+      )
+      .setOrigin(0.5)
+      .setDepth(1001);
     return t;
   }
 
@@ -1067,6 +1114,7 @@ export class SettingsScene extends Phaser.Scene {
 
     this.backButton = null;
     this.titleText = null;
+    this.floatingMessage = null;
   }
 
   destroy(): void {

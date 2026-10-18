@@ -10,8 +10,10 @@ if (!parentPort) {
 
 process.on("uncaughtException", (err) => {
   console.error("AI Worker uncaughtException:", err);
-  try { parentPort?.postMessage({ error: true, message: err.message }); } catch {}
-  process.exit(1);  // die cleanly so pool respawns
+  try {
+    parentPort?.postMessage({ error: true, message: err.message });
+  } catch {}
+  process.exit(1); // die cleanly so pool respawns
 });
 process.on("unhandledRejection", (reason) => {
   console.error("AI Worker unhandledRejection:", reason);
@@ -37,10 +39,17 @@ parentPort.on("message", async (task: AITaskData) => {
     if (task.opponentActionHistory) {
       for (const entry of task.opponentActionHistory) {
         const card = entry.card
-          ? new Card(entry.card.suit, entry.card.value, entry.card.isFaceUp, entry.card.id)
+          ? new Card(
+              entry.card.suit,
+              entry.card.value,
+              entry.card.isFaceUp,
+              entry.card.id,
+            )
           : undefined;
         const melds = entry.melds
-          ? entry.melds.map(m => m.map(c => new Card(c.suit, c.value, c.isFaceUp, c.id)))
+          ? entry.melds.map((m) =>
+              m.map((c) => new Card(c.suit, c.value, c.isFaceUp, c.id)),
+            )
           : undefined;
         ai.updateOpponentModel(entry.actorIndex, entry.action, card, melds);
       }
@@ -53,18 +62,27 @@ parentPort.on("message", async (task: AITaskData) => {
     }
 
     if (task.type === "fullTurn") {
-      const drawFromDiscard = await ai.shouldDrawFromDiscard(game, task.playerIndex);
+      const drawFromDiscard = await ai.shouldDrawFromDiscard(
+        game,
+        task.playerIndex,
+      );
 
       // Simulate the draw so meld planning sees the post-draw hand
       if (drawFromDiscard) {
         const discardPile = task.discardPile;
         const topCard = discardPile[discardPile.length - 1];
         if (topCard) {
-          task.hands[task.playerIndex] = [...task.hands[task.playerIndex], topCard];
+          task.hands[task.playerIndex] = [
+            ...task.hands[task.playerIndex],
+            topCard,
+          ];
           task.discardPile = discardPile.slice(0, -1);
         }
       } else if (task.deckTopCard) {
-        task.hands[task.playerIndex] = [...task.hands[task.playerIndex], task.deckTopCard];
+        task.hands[task.playerIndex] = [
+          ...task.hands[task.playerIndex],
+          task.deckTopCard,
+        ];
       }
       task.drawPileSize--;
 
@@ -78,22 +96,39 @@ parentPort.on("message", async (task: AITaskData) => {
       if (task.opponentActionHistory) {
         for (const entry of task.opponentActionHistory) {
           const card = entry.card
-            ? new Card(entry.card.suit, entry.card.value, entry.card.isFaceUp, entry.card.id)
+            ? new Card(
+                entry.card.suit,
+                entry.card.value,
+                entry.card.isFaceUp,
+                entry.card.id,
+              )
             : undefined;
           const melds = entry.melds
-            ? entry.melds.map(m => m.map(c => new Card(c.suit, c.value, c.isFaceUp, c.id)))
+            ? entry.melds.map((m) =>
+                m.map((c) => new Card(c.suit, c.value, c.isFaceUp, c.id)),
+              )
             : undefined;
-          meldAI.updateOpponentModel(entry.actorIndex, entry.action, card, melds);
+          meldAI.updateOpponentModel(
+            entry.actorIndex,
+            entry.action,
+            card,
+            melds,
+          );
         }
       }
-      const plan = await meldAI.planMeldAndDiscard(postDrawGame, task.playerIndex);
+      const plan = await meldAI.planMeldAndDiscard(
+        postDrawGame,
+        task.playerIndex,
+      );
 
       reply({
         drawFromDiscard,
         meldsToLay: (plan.meldsToLay || []).map((meld) =>
           meld.map((card) => card.toCardData()),
         ),
-        cardToDiscard: plan.cardToDiscard ? plan.cardToDiscard.toCardData() : null,
+        cardToDiscard: plan.cardToDiscard
+          ? plan.cardToDiscard.toCardData()
+          : null,
         cardsToAddToMelds: (plan.cardsToAddToMelds ?? []).map((a) => ({
           card: a.card.toCardData(),
           meldOwner: a.meldOwner,
@@ -108,7 +143,9 @@ parentPort.on("message", async (task: AITaskData) => {
       meldsToLay: (plan.meldsToLay || []).map((meld) =>
         meld.map((card) => card.toCardData()),
       ),
-      cardToDiscard: plan.cardToDiscard ? plan.cardToDiscard.toCardData() : null,
+      cardToDiscard: plan.cardToDiscard
+        ? plan.cardToDiscard.toCardData()
+        : null,
       cardsToAddToMelds: (plan.cardsToAddToMelds ?? []).map((a) => ({
         card: a.card.toCardData(),
         meldOwner: a.meldOwner,

@@ -2,8 +2,13 @@ import { Card } from "../../../shared/AI/card";
 import type { CardData } from "../../../shared/types/card-data.types";
 import { ValidationBridge } from "../../../shared/validation/validation-bridge";
 import { AIDifficulty } from "../../../shared/AI/ai-player";
-import { cardToCardData, cardsToCardData } from "../../../shared/types/card-data.types";
+import {
+  cardToCardData,
+  cardsToCardData,
+} from "../../../shared/types/card-data.types";
 import type { IRemiGame } from "../../../shared/AI/interfaceRemi";
+import type { GameStateSnapshot } from "../../../shared/AI/game-event";
+import type { GamePhase } from "../../../shared/types/game-state.types";
 import { randomUUID } from "node:crypto";
 
 export interface AITaskData {
@@ -14,7 +19,7 @@ export interface AITaskData {
   opened: boolean[];
   discardPile: CardData[];
   currentPlayer: number;
-  phase: string;
+  phase: GamePhase;
   finishingCard: CardData | null;
   hasDrawnFinishingCard: boolean;
   turnNumber: number;
@@ -25,11 +30,15 @@ export interface AITaskData {
   drawPileSize: number;
   deckTopCard?: CardData;
   opponentActionHistory?: OpponentActionEntry[];
-
 }
 
-export interface AIWorkerResultBase { taskId: string; computeTimeMs?: number; }
-export type AIDrawDecision      = AIWorkerResultBase & { action: "drawDiscard" | "drawDeck" };
+export interface AIWorkerResultBase {
+  taskId: string;
+  computeTimeMs?: number;
+}
+export type AIDrawDecision = AIWorkerResultBase & {
+  action: "drawDiscard" | "drawDeck";
+};
 export interface AICardAddition {
   card: CardData;
   meldOwner: number;
@@ -58,7 +67,11 @@ export interface OpponentActionEntry {
 
 export const OPPONENT_ACTION_HISTORY_LIMIT = 50;
 
-export type AIWorkerResult = AIDrawDecision | AIMeldAndDiscardResult | FullTurnResult | (AIWorkerResultBase & { error: true; message?: string });
+export type AIWorkerResult =
+  | AIDrawDecision
+  | AIMeldAndDiscardResult
+  | FullTurnResult
+  | (AIWorkerResultBase & { error: true; message?: string });
 
 export class WorkerGameState implements IRemiGame {
   private snapshot: AITaskData;
@@ -70,13 +83,18 @@ export class WorkerGameState implements IRemiGame {
 
   private toCard(data: CardData): Card {
     if (!this.cardCache.has(data.id)) {
-      this.cardCache.set(data.id, new Card(data.suit, data.value, data.isFaceUp, data.id));
+      this.cardCache.set(
+        data.id,
+        new Card(data.suit, data.value, data.isFaceUp, data.id),
+      );
     }
     return this.cardCache.get(data.id)!;
   }
 
   getPlayerHand(playerIndex: number): Card[] {
-    return (this.snapshot.hands[playerIndex] || []).map((cd) => this.toCard(cd));
+    return (this.snapshot.hands[playerIndex] || []).map((cd) =>
+      this.toCard(cd),
+    );
   }
 
   getPlayerMelds(playerIndex: number): Card[][] {
@@ -93,7 +111,7 @@ export class WorkerGameState implements IRemiGame {
     return this.snapshot.currentPlayer;
   }
 
-  getPhase(): string {
+  getPhase(): GamePhase {
     return this.snapshot.phase;
   }
 
@@ -102,7 +120,9 @@ export class WorkerGameState implements IRemiGame {
   }
 
   getFinishingCard(): Card | null {
-    return this.snapshot.finishingCard ? this.toCard(this.snapshot.finishingCard) : null;
+    return this.snapshot.finishingCard
+      ? this.toCard(this.snapshot.finishingCard)
+      : null;
   }
 
   hasDrawnFinishingCard(): boolean {
@@ -110,15 +130,18 @@ export class WorkerGameState implements IRemiGame {
   }
 
   peekDeckCard(): Card | null {
-      return this.snapshot.deckTopCard ? this.toCard(this.snapshot.deckTopCard) : null;
-    }
+    return this.snapshot.deckTopCard
+      ? this.toCard(this.snapshot.deckTopCard)
+      : null;
+  }
 
-  getState(): any {
+  getState(): GameStateSnapshot {
+    const topDiscard =
+      this.snapshot.discardPile[this.snapshot.discardPile.length - 1];
     return {
       turnNumber: this.snapshot.turnNumber,
       numPlayers: this.snapshot.numPlayers,
-      topDiscardCard:
-        this.snapshot.discardPile[this.snapshot.discardPile.length - 1] || null,
+      topDiscardCard: topDiscard ? this.toCard(topDiscard) : null,
       discardPileSize: this.snapshot.discardPile.length,
       drawPileSize: this.snapshot.drawPileSize,
       playersHaveOpened: this.snapshot.opened,
@@ -133,21 +156,21 @@ export class WorkerGameState implements IRemiGame {
   }
 
   validateMelds(playerIndex: number, selectedCards: Card[]) {
-      const hasOpened = this.hasPlayerOpened(playerIndex);
-      const result = ValidationBridge.validateMelds(selectedCards, hasOpened, 51);
+    const hasOpened = this.hasPlayerOpened(playerIndex);
+    const result = ValidationBridge.validateMelds(selectedCards, hasOpened, 51);
 
-      // No inflation needed! ValidationBridge already returns the exact
-      // Card instances passed into it. A clean type assertion is perfect.
-      return {
-        validMelds: result.validMelds as Card[][],
-        invalidCards: result.invalidCards as Card[],
-        totalScore: result.totalScore,
-        meldScores: result.meldScores as number[],
-        meetsOpenRequirement: result.meetsOpenRequirement,
-        minimumNeeded: result.minimumNeeded,
-        hasOpened,
-      };
-    }
+    // No inflation needed! ValidationBridge already returns the exact
+    // Card instances passed into it. A clean type assertion is perfect.
+    return {
+      validMelds: result.validMelds as Card[][],
+      invalidCards: result.invalidCards as Card[],
+      totalScore: result.totalScore,
+      meldScores: result.meldScores as number[],
+      meetsOpenRequirement: result.meetsOpenRequirement,
+      minimumNeeded: result.minimumNeeded,
+      hasOpened,
+    };
+  }
 
   // --- Mutation methods — worker must never call these ---
 
@@ -178,12 +201,12 @@ export class WorkerGameState implements IRemiGame {
     throw new Error("Mutation not allowed in worker");
   }
   undoLastDrawFromDiscard(_playerIndex: number): boolean {
-     throw new Error("Mutation not allowed in worker");
-   }
+    throw new Error("Mutation not allowed in worker");
+  }
   forceDiscardPhase?(_playerIndex: number): void {
     throw new Error("Mutation not allowed in worker");
   }
-  forceNextTurn?(): void {
+  forceNextTurn?(_reason?: string): void {
     throw new Error("Mutation not allowed in worker");
   }
   forceMeldPhase?(_playerIndex: number): void {
@@ -192,9 +215,11 @@ export class WorkerGameState implements IRemiGame {
 }
 
 export function extractFullTurnTaskData(
-  logic: IRemiGame, playerIndex: number,
-  difficulty: AIDifficulty, randomness: number,
-  opponentActionHistory?: OpponentActionEntry[]
+  logic: IRemiGame,
+  playerIndex: number,
+  difficulty: AIDifficulty,
+  randomness: number,
+  opponentActionHistory?: OpponentActionEntry[],
 ): AITaskData {
   const state = logic.getState();
   const numPlayers = state.numPlayers ?? 2;
@@ -203,29 +228,36 @@ export function extractFullTurnTaskData(
   const opened: boolean[] = [];
 
   for (let i = 0; i < numPlayers; i++) {
-    hands.push(i === playerIndex
-      ? cardsToCardData(logic.getPlayerHand(i))
-      : []);    // ← opponent hands are empty
-    melds.push(logic.getPlayerMelds(i).map(m => cardsToCardData(m)));
+    hands.push(
+      i === playerIndex ? cardsToCardData(logic.getPlayerHand(i)) : [],
+    ); // ← opponent hands are empty
+    melds.push(logic.getPlayerMelds(i).map((m) => cardsToCardData(m)));
     opened.push(logic.hasPlayerOpened(i));
   }
 
   const finishingCard = logic.getFinishingCard();
-  const deckTopCard = (logic as any).peekDeckCard?.() ?? null;
+  const deckTopCard = logic.peekDeckCard?.() ?? null;
 
   return {
     taskId: randomUUID(),
     type: "fullTurn",
-    hands, melds, opened,
+    hands,
+    melds,
+    opened,
     discardPile: cardsToCardData(logic.getDiscardPile()),
     currentPlayer: logic.getCurrentPlayer(),
     phase: logic.getPhase(),
     finishingCard: finishingCard ? cardToCardData(finishingCard) : null,
     hasDrawnFinishingCard: logic.hasDrawnFinishingCard(),
     turnNumber: state.turnNumber ?? 0,
-    numPlayers, playerIndex, difficulty, randomness,
+    numPlayers,
+    playerIndex,
+    difficulty,
+    randomness,
     drawPileSize: state.drawPileSize ?? 0,
     deckTopCard: deckTopCard ? cardToCardData(deckTopCard) : undefined,
-    opponentActionHistory: opponentActionHistory?.slice(-OPPONENT_ACTION_HISTORY_LIMIT),
+    opponentActionHistory: opponentActionHistory?.slice(
+      -OPPONENT_ACTION_HISTORY_LIMIT,
+    ),
   };
 }

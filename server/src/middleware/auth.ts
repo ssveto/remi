@@ -8,17 +8,25 @@ declare global {
   }
 }
 
-export function requireAuth(req: Request, res: Response, next: NextFunction): void {
+export function requireAuth(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): void {
   try {
     const authHeader = req.headers.authorization;
     if (!authHeader || !authHeader.startsWith("Bearer ")) {
-      res.status(401).json(createError(ErrorCode.UNAUTHORIZED, "Authentication required"));
+      res
+        .status(401)
+        .json(createError(ErrorCode.UNAUTHORIZED, "Authentication required"));
       return;
     }
     const token = authHeader.slice(7); // strip "Bearer "
     req.user = verify(token);
     next();
   } catch {
-    res.status(401).json(createError(ErrorCode.UNAUTHORIZED, "Invalid or expired token"));
+    res
+      .status(401)
+      .json(createError(ErrorCode.UNAUTHORIZED, "Invalid or expired token"));
   }
 }

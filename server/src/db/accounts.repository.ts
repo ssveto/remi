@@ -11,7 +11,7 @@ export function buildMetaAccountId(
 
 interface UpsertResult {
   playerId: string;
-  accountId: string;   // "${provider}:${providerAccountId}"
+  accountId: string; // "${provider}:${providerAccountId}"
   displayName: string;
 }
 
@@ -25,7 +25,7 @@ export async function upsertByProvider(
     return {
       playerId: existing.playerId,
       accountId: buildMetaAccountId(provider, providerAccountId),
-      displayName: existing.displayName,             // ← persisted (post-rename) name
+      displayName: existing.displayName, // ← persisted (post-rename) name
     };
   }
 
@@ -33,7 +33,7 @@ export async function upsertByProvider(
     const [player] = await tx
       .insert(players)
       .values({
-        metaAccountId: buildMetaAccountId(provider, providerAccountId),   // backward compat
+        metaAccountId: buildMetaAccountId(provider, providerAccountId), // backward compat
         displayName,
       })
       .returning({ id: players.id });
@@ -63,7 +63,12 @@ export async function getByProvider(
     })
     .from(accounts)
     .innerJoin(players, eq(players.id, accounts.playerId))
-    .where(and(eq(accounts.provider, provider), eq(accounts.providerAccountId, providerAccountId)))
+    .where(
+      and(
+        eq(accounts.provider, provider),
+        eq(accounts.providerAccountId, providerAccountId),
+      ),
+    )
     .limit(1);
   return rows[0] ?? null;
 }

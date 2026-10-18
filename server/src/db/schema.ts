@@ -22,36 +22,51 @@ export const players = pgTable("players", {
   elo: integer("elo").notNull().default(1000),
 });
 
-export const accounts = pgTable("accounts", {
-  id: uuid("id").defaultRandom().primaryKey(),
-  playerId: uuid("player_id")
-    .notNull()
-    .references(() => players.id, { onDelete: "cascade" }),
-  provider: text("provider").notNull(),
-  providerAccountId: text("provider_account_id").notNull(),
-  createdAt: timestamp("created_at", { withTimezone: true })
-    .defaultNow()
-    .notNull(),
-}, (t) => ({
-  providerAccountUnique: uniqueIndex("accounts_provider_account_unique").on(t.provider, t.providerAccountId),
-}));
-
-export const matches = pgTable("matches", {
-  id: uuid("id").defaultRandom().primaryKey(),
-  playedAt: timestamp("played_at", { withTimezone: true })
-    .defaultNow()
-    .notNull(),
-  rounds: integer("rounds").notNull(),
-  winnerId: uuid("winner_id").references(() => players.id, {
-    onDelete: "set null",
+export const accounts = pgTable(
+  "accounts",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    playerId: uuid("player_id")
+      .notNull()
+      .references(() => players.id, { onDelete: "cascade" }),
+    provider: text("provider").notNull(),
+    providerAccountId: text("provider_account_id").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (t) => ({
+    providerAccountUnique: uniqueIndex("accounts_provider_account_unique").on(
+      t.provider,
+      t.providerAccountId,
+    ),
   }),
-  winnerDisplayName: text("winner_display_name").notNull(),
-  gameLengthSeconds: integer("game_length_seconds"),
-  totalTurns: integer("total_turns"),
-  createdAt: timestamp("created_at", { withTimezone: true })
-    .defaultNow()
-    .notNull(),
-});
+);
+
+export const matches = pgTable(
+  "matches",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    playedAt: timestamp("played_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    rounds: integer("rounds").notNull(),
+    winnerId: uuid("winner_id").references(() => players.id, {
+      onDelete: "set null",
+    }),
+    winnerDisplayName: text("winner_display_name").notNull(),
+    gameLengthSeconds: integer("game_length_seconds"),
+    totalTurns: integer("total_turns"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (t) => ({
+    // Player stats filter `WHERE winner_id = ?`; history/leaderboards order by played_at.
+    winnerIdIdx: index("matches_winner_id_idx").on(t.winnerId),
+    playedAtIdx: index("matches_played_at_idx").on(t.playedAt),
+  }),
+);
 
 export const matchParticipants = pgTable(
   "match_participants",
@@ -75,15 +90,22 @@ export const matchParticipants = pgTable(
   }),
 );
 
-export const refreshTokens = pgTable("refresh_tokens", {
-  id: uuid("id").defaultRandom().primaryKey(),
-  playerId: uuid("player_id")
-    .notNull()
-    .references(() => players.id, { onDelete: "cascade" }),
-  tokenHash: text("token_hash").notNull().unique(),
-  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
-  revoked: boolean("revoked").notNull().default(false),
-  createdAt: timestamp("created_at", { withTimezone: true })
-    .defaultNow()
-    .notNull(),
-});
+export const refreshTokens = pgTable(
+  "refresh_tokens",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    playerId: uuid("player_id")
+      .notNull()
+      .references(() => players.id, { onDelete: "cascade" }),
+    tokenHash: text("token_hash").notNull().unique(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    revoked: boolean("revoked").notNull().default(false),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (t) => ({
+    playerIdIdx: index("refresh_tokens_player_id_idx").on(t.playerId),
+    expiresAtIdx: index("refresh_tokens_expires_at_idx").on(t.expiresAt),
+  }),
+);

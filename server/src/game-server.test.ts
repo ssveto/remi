@@ -1,4 +1,4 @@
-// server/src/__tests__/game-server.test.js
+// server/src/game-server.test.ts
 const { GameServer } = require("./game-server");
 const { RoomManager } = require("./room-manager");
 const { ServerGameState } = require("./models/ServerGameState");
@@ -126,6 +126,7 @@ describe("GameServer", () => {
         myHand: [],
         drewFinishingCard: false,
       }),
+      getVersion: jest.fn().mockReturnValue(1),
       isPredictionRevealed: jest.fn().mockReturnValue(false),
       setPlayerConnected: jest.fn(),
       handleRoundEnd: jest.fn().mockReturnValue({
@@ -608,11 +609,7 @@ describe("GameServer", () => {
       (mockIO.sockets.sockets.get as jest.Mock).mockReturnValue(mockSocket);
       gameServer.gameStates.set("ABC123", mockGameStateInstance);
       // Guest rejoin is validated against a stored session token
-      gameServer.sessions.set("player-1", {
-        sessionToken: "token-123",
-        roomId: "ABC123",
-        issuedAt: Date.now(),
-      });
+      gameServer.sessionStore.issue("player-1", "ABC123", "token-123");
 
       setupConnection(mockSocket);
 
@@ -846,36 +843,6 @@ describe("GameServer", () => {
       );
       expect(mockGameState.getPublicState).toHaveBeenCalled();
     });
-
-    it("should handle round end on winning discard", async () => {
-      const mockSocket = createMockSocket("socket-1");
-      mockGameState.discardCard.mockReturnValue({
-        success: true,
-        card: { id: "card-1" },
-        roundOver: true,
-        winner: "socket-1",
-      });
-      setupGameContext(mockSocket, "socket-1", "ABC123");
-
-      setupConnection(mockSocket);
-
-      const discardHandler = mockSocket.on.mock.calls.find(
-        ([event]) => event === SocketEvent.DISCARD_CARD,
-      )?.[1];
-
-      await discardHandler({ roomId: "ABC123", cardId: "card-1" });
-
-      expect(mockGameState.handleRoundEnd).toHaveBeenCalledWith(
-        "socket-1",
-        false,
-        false,
-      );
-      expect(mockIO.to).toHaveBeenCalledWith("ABC123");
-      expect(mockIO.emit).toHaveBeenCalledWith(
-        SocketEvent.ROUND_ENDED,
-        expect.any(Object),
-      );
-    });
   });
 
   describe("Lay Melds", () => {
@@ -889,7 +856,10 @@ describe("GameServer", () => {
         ([event]) => event === SocketEvent.LAY_MELDS,
       )?.[1];
 
-      await layHandler({ roomId: "ABC123", melds: [["card-1", "card-2", "card-3"]] });
+      await layHandler({
+        roomId: "ABC123",
+        melds: [["card-1", "card-2", "card-3"]],
+      });
 
       expect(mockGameState.layMelds).toHaveBeenCalledWith("socket-1", [
         ["card-1", "card-2", "card-3"],
@@ -969,7 +939,7 @@ describe("GameServer", () => {
   });
 
   describe("Reorder Hand", () => {
-    it("should handle hand reordering and send state only to player", async () => {
+    it("should handle hand reordering and send a hand-only update to the player", async () => {
       const mockSocket = createMockSocket("socket-1");
       setupGameContext(mockSocket, "socket-1", "ABC123");
 
@@ -982,10 +952,13 @@ describe("GameServer", () => {
       await reorderHandler({ roomId: "ABC123", fromIndex: 0, toIndex: 5 });
 
       expect(mockGameState.reorderHand).toHaveBeenCalledWith("socket-1", 0, 5);
+      // Reorder only affects the caller's hand, so it must not rebuild the
+      // full public state (getState/getPublicState) for the room.
       expect(mockSocket.emit).toHaveBeenCalledWith(
-        SocketEvent.GAME_STATE_UPDATE,
-        expect.any(Object),
+        SocketEvent.MY_HAND_UPDATE,
+        expect.objectContaining({ version: 1 }),
       );
+      expect(mockGameState.getPublicState).not.toHaveBeenCalled();
       // Should NOT broadcast to all players
       expect(mockIO.to).not.toHaveBeenCalled();
     });

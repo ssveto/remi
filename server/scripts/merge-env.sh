@@ -10,8 +10,23 @@ if [ ! -f "$EXAMPLE_FILE" ]; then
   exit 1
 fi
 
+generate_jwt_secret() {
+  if command -v openssl >/dev/null 2>&1; then
+    openssl rand -hex 32
+  else
+    head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n'
+  fi
+}
+
 if [ ! -f "$ENV_FILE" ]; then
   cp "$EXAMPLE_FILE" "$ENV_FILE"
+  # The example ships JWT_SECRET empty on purpose (dotenv does not expand
+  # shell substitutions). Fill it with a real secret so the first run boots.
+  if grep -qE '^JWT_SECRET=$' "$ENV_FILE"; then
+    secret="$(generate_jwt_secret)"
+    sed -i.bak "s|^JWT_SECRET=.*|JWT_SECRET=$secret|" "$ENV_FILE" && rm -f "$ENV_FILE.bak"
+    echo "  Generated a random JWT_SECRET"
+  fi
   echo "Created $ENV_FILE from $EXAMPLE_FILE (first-time setup)"
   exit 0
 fi
@@ -26,8 +41,12 @@ while IFS='=' read -r key rest; do
   if grep -qF "$key=" "$ENV_FILE" 2>/dev/null; then
     skipped=$((skipped + 1))
   else
-    echo "$key=$rest" >> "$ENV_FILE"
-    echo "  Added: $key=$rest"
+    value="$rest"
+    if [ "$key" = "JWT_SECRET" ] && [ -z "$value" ]; then
+      value="$(generate_jwt_secret)"
+    fi
+    echo "$key=$value" >> "$ENV_FILE"
+    echo "  Added: $key=$value"
     added=$((added + 1))
   fi
 done < <(grep -E '^[A-Z_]+=' "$EXAMPLE_FILE")

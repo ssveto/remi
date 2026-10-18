@@ -6,7 +6,7 @@ import { FONT_FAMILIES } from "../../lib/fonts";
 import { generateHumanAvatarTexture } from "../../lib/avatar-generator";
 import { isValidAvatarUrl } from "../../lib/utils";
 import { VoiceClipManager } from "../../lib/voice-manager";
-
+import { getActivePalette, hex } from "../../lib/palette";
 
 // =============================================================================
 // CONSTANTS
@@ -28,38 +28,31 @@ export const PLAYER_ICON_CONFIG = {
   // Prediction crown
   CROWN: {
     FONT_SIZE: "20px",
-    OFFSET_Y: -35,        // sits just above the name text, inside the circle
+    OFFSET_Y: -35, // sits just above the name text, inside the circle
     POP_DURATION: 220,
     POP_EASE: "Back.easeOut",
-    IDLE_FLOAT_PX: 3,      // gentle bob once it's settled — keeps it feeling alive
+    IDLE_FLOAT_PX: 3, // gentle bob once it's settled — keeps it feeling alive
     IDLE_FLOAT_MS: 1400,
   },
 
   // Prediction streak badge (next to the crown)
   STREAK: {
     FONT_SIZE: "12px",
-    OFFSET_X: 16,          // sits to the right of the crown
+    OFFSET_X: 16, // sits to the right of the crown
     BADGE_BG: "#3a2a00",
     TEXT_COLOR: "#ffd94a",
   },
 
-  // Per-player avatar color, keyed by playerIndex % length
-  PLAYER_PALETTE: [
-    0x6b7280, // slate gray
-    0x7a7267, // warm taupe
-    0x6b7a72, // sage gray
-    0x76707a, // muted plum-gray
-    0x7a6f6f, // dusty rose-gray
-    0x707a6b, // olive-gray
-    0x6b7178, // cool steel
-    0x7a746b, // sand gray
-  ] as const,
+  // Circle fill — the plain grey disc behind the avatar, brightened when it's
+  // that player's turn.
+  CIRCLE_FILL: 0x444444,
+  CIRCLE_FILL_ACTIVE: 0x888888,
 
   // Card count "pill" badge
   CARD_COUNT: {
     PADDING_X: 8,
     PADDING_Y: 4,
-    CORNER_RADIUS: 10,
+    CORNER_RADIUS: 8,
     BG_COLOR: 0x333333,
     BG_ALPHA: 0.9,
   },
@@ -68,11 +61,11 @@ export const PLAYER_ICON_CONFIG = {
 
   CIRCLE_STROKE: 0x333333,
   CIRCLE_STROKE_ACTIVE: 0xffff00,
-  MELD_INDICATOR_COLOR: 0x00ff00,
+  MELD_INDICATOR_COLOR: 0x4caf50,
 
   // Text styles
   NAME_FONT_SIZE: "16px",
-  COUNT_FONT_SIZE: "18px",
+  COUNT_FONT_SIZE: "16px",
 } as const;
 
 //const HALO_DEBUG_STATE: TensionState = "WARNING";
@@ -106,7 +99,6 @@ export interface SelfPlayerIcon {
   haloState: TensionState;
   predictionCrown?: Phaser.GameObjects.Text;
   predictionStreakText?: Phaser.GameObjects.Text;
-
 }
 
 export interface PlayerIcon {
@@ -131,7 +123,7 @@ export interface PlayerIconManagerConfig {
   onPlayerClick?: (playerIndex: number) => void;
   voiceManager?: VoiceClipManager | null;
 }
-type AudioState = "idle" | "speaking" | "muted"
+type AudioState = "idle" | "speaking" | "muted";
 
 class PlayerAudioBadge extends Phaser.GameObjects.Container {
   private pulseTimer: Phaser.Time.TimerEvent | null = null;
@@ -171,17 +163,30 @@ class PlayerAudioBadge extends Phaser.GameObjects.Container {
       Phaser.Geom.Rectangle.Contains,
     );
 
-    this.on("pointerup", (_pointer: Phaser.Input.Pointer, _lx: number, _ly: number, event: Phaser.Types.Input.EventData) => {
-      if (event) event.stopPropagation();
-      this.voiceManager.mutePlayer(this.playerId);
-      this.refresh();
-    });
+    this.on(
+      "pointerup",
+      (
+        _pointer: Phaser.Input.Pointer,
+        _lx: number,
+        _ly: number,
+        event: Phaser.Types.Input.EventData,
+      ) => {
+        if (event) event.stopPropagation();
+        this.voiceManager.mutePlayer(this.playerId);
+        this.refresh();
+      },
+    );
   }
 
   refresh(): void {
     const muted = this.voiceManager.isPlayerMuted(this.playerId);
-    const speaking = !muted && this.voiceManager.isPlayerSpeaking(this.playerId);
-    const newState: AudioState = muted ? "muted" : speaking ? "speaking" : "idle";
+    const speaking =
+      !muted && this.voiceManager.isPlayerSpeaking(this.playerId);
+    const newState: AudioState = muted
+      ? "muted"
+      : speaking
+        ? "speaking"
+        : "idle";
 
     if (newState === this.currentState) return;
 
@@ -201,24 +206,23 @@ class PlayerAudioBadge extends Phaser.GameObjects.Container {
       this.startPulse();
     }
 
-
     if (state === "muted") {
       const h = this.mic.displayWidth / 5;
       const stroke = 2;
       this.muteX.lineStyle(stroke, 0xffffff, 1);
       this.muteX.beginPath();
       this.muteX.moveTo(-h, -h);
-        this.muteX.lineTo(h, h);
-        this.muteX.strokePath();
-        this.muteX.beginPath();
-        this.muteX.moveTo(-h, h);
-        this.muteX.lineTo(h, -h);
-        this.muteX.strokePath();
+      this.muteX.lineTo(h, h);
+      this.muteX.strokePath();
+      this.muteX.beginPath();
+      this.muteX.moveTo(-h, h);
+      this.muteX.lineTo(h, -h);
+      this.muteX.strokePath();
       return;
     }
 
     if (state === "speaking") {
-      const sx = this.mic.displayWidth / this.mic.width;   // 45/512 ≈ 0.088
+      const sx = this.mic.displayWidth / this.mic.width; // 45/512 ≈ 0.088
       const sy = this.mic.displayHeight / this.mic.height; // 40/512 ≈ 0.078
       this.scene.tweens.add({
         targets: this.mic,
@@ -247,7 +251,7 @@ class PlayerAudioBadge extends Phaser.GameObjects.Container {
     const startRadius = this.mic.displayWidth / 2 + 3;
     const ring = this.scene.add
       .circle(0, 0, 4, 0x000000, 0)
-      .setStrokeStyle(2, 0x30D98A, 1)
+      .setStrokeStyle(2, getActivePalette().success, 1)
       .setAlpha(0.85);
     this.addAt(ring, 0);
     this.pulseRings.push(ring);
@@ -308,6 +312,9 @@ export class PlayerIconManager {
   // Icon state
   private selfIcon: SelfPlayerIcon | null = null;
   private playerIcons: Map<number, PlayerIcon> = new Map();
+  // Last-rendered per-icon signature (name/handSize/hasOpened/isCurrent/tension/
+  // view/avatar). updateAll() skips any icon whose signature is unchanged.
+  private iconSignature: Map<number, string> = new Map();
 
   // Configuration
   private config: PlayerIconManagerConfig;
@@ -317,8 +324,6 @@ export class PlayerIconManager {
   private loadedAvatarIds: Set<string | number> = new Set();
   private avatarGeneration = 0;
   private voiceManager: VoiceClipManager | null = null;
-
-
 
   constructor(scene: Phaser.Scene, config: PlayerIconManagerConfig) {
     this.scene = scene;
@@ -334,44 +339,48 @@ export class PlayerIconManager {
    * Create player icons for all players (except self)
    */
 
-   private loadAvatarTexture(player: PlayerDisplayInfo): void {
-       if (player.avatarUrl) {
-         const key = `avatar_${player.id}`;
-         if (this.scene.textures.exists(key)) return;
-         const gen = this.avatarGeneration;
-         const img = new Image();
-         img.onerror = () => { /* fallback to circle color */ };
-         img.onload = () => {
-           if (gen !== this.avatarGeneration) return;
-           if (!this.scene || !this.scene.textures) return;
-           const canvas = document.createElement("canvas");
-           canvas.width = img.width;
-           canvas.height = img.height;
-           const ctx = canvas.getContext("2d")!;
-           ctx.drawImage(img, 0, 0);
-           this.scene.textures.addCanvas(key, canvas);
+  private loadAvatarTexture(player: PlayerDisplayInfo): void {
+    if (player.avatarUrl) {
+      const key = `avatar_${player.id}`;
+      if (this.scene.textures.exists(key)) return;
+      const gen = this.avatarGeneration;
+      const img = new Image();
+      img.onerror = () => {
+        /* fallback to circle color */
+      };
+      img.onload = () => {
+        if (gen !== this.avatarGeneration) return;
+        if (!this.scene || !this.scene.textures) return;
+        const canvas = document.createElement("canvas");
+        canvas.width = img.width;
+        canvas.height = img.height;
+        const ctx = canvas.getContext("2d")!;
+        ctx.drawImage(img, 0, 0);
+        this.scene.textures.addCanvas(key, canvas);
 
-           const allPlayers = this.config.getPlayersInfo();
-           const playerIdx = allPlayers.findIndex(p => `${p.id}` === `${player.id}`);
-           if (playerIdx !== -1) {
-             const matched = allPlayers[playerIdx];
-             if (matched.isMe && this.selfIcon) {
-               this.ensureAvatarImage(this.selfIcon, matched);
-             } else {
-               const icon = this.playerIcons.get(playerIdx);
-               if (icon) this.ensureAvatarImage(icon, matched);
-             }
-           }
-         };
-         const safeUrl = isValidAvatarUrl(player.avatarUrl);
-         if (!safeUrl) return;
-         img.src = safeUrl;
-       } else if (player.isBot) {
-         this.ensureBotTexture();
-       } else {
-         this.ensureHumanTexture();
-       }
-     }
+        const allPlayers = this.config.getPlayersInfo();
+        const playerIdx = allPlayers.findIndex(
+          (p) => `${p.id}` === `${player.id}`,
+        );
+        if (playerIdx !== -1) {
+          const matched = allPlayers[playerIdx];
+          if (matched.isMe && this.selfIcon) {
+            this.ensureAvatarImage(this.selfIcon, matched);
+          } else {
+            const icon = this.playerIcons.get(playerIdx);
+            if (icon) this.ensureAvatarImage(icon, matched);
+          }
+        }
+      };
+      const safeUrl = isValidAvatarUrl(player.avatarUrl);
+      if (!safeUrl) return;
+      img.src = safeUrl;
+    } else if (player.isBot) {
+      this.ensureBotTexture();
+    } else {
+      this.ensureHumanTexture();
+    }
+  }
 
   createIcons(): void {
     const savedDisconnected = new Set(this.disconnectedPlayers);
@@ -418,9 +427,15 @@ export class PlayerIconManager {
     y: number,
   ): SelfPlayerIcon {
     const innerGlow = this.createInnerGlow();
-    // Circle always created (for click/hover/positioning)
+    // Solid icon background (no lighter centre / gradient).
     const circle = this.scene.add
-      .circle(0, 0, PLAYER_ICON_CONFIG.CIRCLE_RADIUS, this.getPlayerColor(playerIndex), 1)
+      .circle(
+        0,
+        0,
+        PLAYER_ICON_CONFIG.CIRCLE_RADIUS,
+        this.getIconBackgroundColor(),
+        1,
+      )
       .setStrokeStyle(3, PLAYER_ICON_CONFIG.CIRCLE_STROKE);
 
     // Try avatar image
@@ -431,10 +446,13 @@ export class PlayerIconManager {
         ? "bot_avatar"
         : "human_avatar";
     if (this.scene.textures.exists(textureKey)) {
-      avatarImage = this.scene.add.image(0, 0, textureKey)
-        .setDisplaySize(PLAYER_ICON_CONFIG.CIRCLE_RADIUS * 2, PLAYER_ICON_CONFIG.CIRCLE_RADIUS * 2)
+      avatarImage = this.scene.add
+        .image(0, 0, textureKey)
+        .setDisplaySize(
+          PLAYER_ICON_CONFIG.CIRCLE_RADIUS * 2,
+          PLAYER_ICON_CONFIG.CIRCLE_RADIUS * 2,
+        )
         .setName(`avatar_img_${player.id}`);
-      circle.setFillStyle(circle.fillColor, 0);
     }
     // Player name
     const nameStyle: Phaser.Types.GameObjects.Text.TextStyle = {
@@ -489,9 +507,15 @@ export class PlayerIconManager {
   ): PlayerIcon {
     const innerGlow = this.createInnerGlow();
 
-    // Circle always created (for click/hover/positioning)
+    // Solid icon background (no lighter centre / gradient).
     const circle = this.scene.add
-      .circle(0, 0, PLAYER_ICON_CONFIG.CIRCLE_RADIUS, this.getPlayerColor(playerIndex), 1)
+      .circle(
+        0,
+        0,
+        PLAYER_ICON_CONFIG.CIRCLE_RADIUS,
+        this.getIconBackgroundColor(),
+        1,
+      )
       .setStrokeStyle(3, PLAYER_ICON_CONFIG.CIRCLE_STROKE);
 
     // Try avatar image
@@ -502,10 +526,13 @@ export class PlayerIconManager {
         ? "bot_avatar"
         : "human_avatar";
     if (this.scene.textures.exists(textureKey)) {
-      avatarImage = this.scene.add.image(0, 0, textureKey)
-        .setDisplaySize(PLAYER_ICON_CONFIG.CIRCLE_RADIUS * 2, PLAYER_ICON_CONFIG.CIRCLE_RADIUS * 2)
+      avatarImage = this.scene.add
+        .image(0, 0, textureKey)
+        .setDisplaySize(
+          PLAYER_ICON_CONFIG.CIRCLE_RADIUS * 2,
+          PLAYER_ICON_CONFIG.CIRCLE_RADIUS * 2,
+        )
         .setName(`avatar_img_${player.id}`);
-      circle.setFillStyle(circle.fillColor, 0);
     }
 
     // Player name
@@ -527,22 +554,22 @@ export class PlayerIconManager {
       this.drawNameBg(nameTextBg, nameText);
     }
     // Card count "pill" — rounded background drawn behind a plain text label
-      const cardCountBg = this.scene.add.graphics().setPosition(-50, 0);
-      const cardCount = this.scene.add
-        .text(-55, 0, `${player.handSize}`, {
-          fontSize: PLAYER_ICON_CONFIG.COUNT_FONT_SIZE,
-          fontFamily: FONT_FAMILIES.data,
-          color: "#ffffff",
-        })
-        .setOrigin(0.5);
-      this.drawCardCountBadge(cardCountBg, cardCount);
+    const cardCountBg = this.scene.add.graphics().setPosition(-50, 0);
+    const cardCount = this.scene.add
+      .text(-55, 0, `${player.handSize}`, {
+        fontSize: PLAYER_ICON_CONFIG.COUNT_FONT_SIZE,
+        fontFamily: FONT_FAMILIES.data,
+        color: "#ffffff",
+      })
+      .setOrigin(0.5);
+    this.drawCardCountBadge(cardCountBg, cardCount);
 
     const meldIndicator = this.scene.add
       .circle(
         25,
         -20,
         PLAYER_ICON_CONFIG.INDICATOR_RADIUS,
-        PLAYER_ICON_CONFIG.MELD_INDICATOR_COLOR,
+        getActivePalette().success,
         1,
       )
       .setStrokeStyle(2, 0xffffff)
@@ -555,7 +582,13 @@ export class PlayerIconManager {
       .setVisible(false);
     let audioBadge: PlayerAudioBadge | undefined;
     if (this.voiceManager && !player.isBot) {
-      audioBadge = new PlayerAudioBadge(this.scene, -55, -25, String(player.id), this.voiceManager);
+      audioBadge = new PlayerAudioBadge(
+        this.scene,
+        -55,
+        -25,
+        String(player.id),
+        this.voiceManager,
+      );
     }
 
     // Container for all elements
@@ -613,15 +646,14 @@ export class PlayerIconManager {
 
     const g = this.scene.add.graphics();
     const s = 220;
-    const cx = s / 2, cy = s / 2 - 20;
+    const cx = s / 2,
+      cy = s / 2 - 20;
 
-    // Background circle
-    g.fillStyle(0x444444);
-    g.fillCircle(cx, cy + 20, cx - 2);
+    // No background disc: the texture stays transparent so the grey circle
+    // behind the icon shows through the line art. Custom (photo) avatars
+    // remain opaque and cover it, as before.
 
-
-
-    // Dark slate stroke color matching the line art
+    // White line art, matching the human avatar drawing.
     const strokeColor = 0xffffff;
     const strokeWidth = 3;
 
@@ -648,7 +680,7 @@ export class PlayerIconManager {
       new Phaser.Math.Vector2(cx - 38, cy + 50),
       new Phaser.Math.Vector2(cx - 38, cy + 26),
       new Phaser.Math.Vector2(cx + 38, cy + 26),
-      new Phaser.Math.Vector2(cx + 38, cy + 50)
+      new Phaser.Math.Vector2(cx + 38, cy + 50),
     );
     shoulders.draw(g);
 
@@ -671,21 +703,21 @@ export class PlayerIconManager {
     const anchorY = safeZone.top + safeZone.height * 0.15;
 
     const players = this.config.getPlayersInfo();
-    const opponentCount = players.filter(p => !p.isMe).length;
+    const opponentCount = players.filter((p) => !p.isMe).length;
     // Total players (including self): opponents + 1
     const totalPlayers = opponentCount + 1;
 
     if (totalPlayers > 6) {
-        // Two-column layout
+      // Two-column layout
       const columnWidth = 145 * uiScale;
       const maxRightIcons = 6;
-      let rightIndex = 1;  // self is at index 0
+      let rightIndex = 1; // self is at index 0
       let leftIndex = 0;
 
       players.forEach((player, playerIndex) => {
         const container = player.isMe
-            ? (this.selfIcon?.container ?? null)
-            : (this.playerIcons.get(playerIndex)?.container ?? null);
+          ? (this.selfIcon?.container ?? null)
+          : (this.playerIcons.get(playerIndex)?.container ?? null);
         if (!container) return;
 
         container.setScale(uiScale);
@@ -693,38 +725,43 @@ export class PlayerIconManager {
         if (player.isMe) {
           container.setPosition(anchorX, anchorY);
           rightIndex = 1;
-            return;
+          return;
         }
 
         if (rightIndex < maxRightIcons) {
-            const y = anchorY + rightIndex * PLAYER_ICON_CONFIG.SPACING * uiScale;
-            container.setPosition(anchorX, y);
-            rightIndex++;
+          const y = anchorY + rightIndex * PLAYER_ICON_CONFIG.SPACING * uiScale;
+          container.setPosition(anchorX, y);
+          rightIndex++;
         } else {
-            const y = anchorY + leftIndex * PLAYER_ICON_CONFIG.SPACING * uiScale;
-            container.setPosition(anchorX - columnWidth, y);
-            leftIndex++;
+          const y = anchorY + leftIndex * PLAYER_ICON_CONFIG.SPACING * uiScale;
+          container.setPosition(anchorX - columnWidth, y);
+          leftIndex++;
         }
       });
     } else {
-        // Single column (current behavior)
-        let iconIndex = 0;
-        players.forEach((player, playerIndex) => {
-            const container = player.isMe
-                ? (this.selfIcon?.container ?? null)
-                : (this.playerIcons.get(playerIndex)?.container ?? null);
-            if (!container) return;
+      // Single column (current behavior)
+      let iconIndex = 0;
+      players.forEach((player, playerIndex) => {
+        const container = player.isMe
+          ? (this.selfIcon?.container ?? null)
+          : (this.playerIcons.get(playerIndex)?.container ?? null);
+        if (!container) return;
 
-            const y = anchorY + iconIndex * PLAYER_ICON_CONFIG.SPACING * uiScale;
-            container.setScale(uiScale);
-            container.setPosition(anchorX, y);
-            iconIndex++;
-        });
+        const y = anchorY + iconIndex * PLAYER_ICON_CONFIG.SPACING * uiScale;
+        container.setScale(uiScale);
+        container.setPosition(anchorX, y);
+        iconIndex++;
+      });
     }
   }
 
-  private drawNameBg(bg: Phaser.GameObjects.Graphics, text: Phaser.GameObjects.Text): void {
-    const PADDING_X = 3, PADDING_Y = 2, CORNER_RADIUS = 6;
+  private drawNameBg(
+    bg: Phaser.GameObjects.Graphics,
+    text: Phaser.GameObjects.Text,
+  ): void {
+    const PADDING_X = 3,
+      PADDING_Y = 2,
+      CORNER_RADIUS = 8;
     bg.clear();
     if (!text.visible || !text.text) return;
     text.updateText();
@@ -749,23 +786,33 @@ export class PlayerIconManager {
     const players = this.config.getPlayersInfo();
 
     players.forEach((player, playerIndex) => {
+      const tension = this.resolveTensionState(player.handSize);
+      const viewVisible = this.displayedOpponentIndex === playerIndex;
+      const avatarKey = player.avatarUrl
+        ? `avatar_${player.id}`
+        : player.isBot
+          ? "bot_avatar"
+          : "human_avatar";
+      const signature = `${player.name}|${player.handSize}|${player.hasOpened ? 1 : 0}|${player.isCurrentPlayer ? 1 : 0}|${tension}|${viewVisible ? 1 : 0}|${avatarKey}`;
+
+      // Nothing this method renders has changed — skip the icon entirely.
+      if (this.iconSignature.get(playerIndex) === signature) return;
+
       if (player.isMe) {
         if (this.selfIcon) {
           this.ensureAvatarImage(this.selfIcon, player);
           this.selfIcon.nameText.setText(this.truncateName(player.name));
-          if (this.selfIcon.nameTextBg) this.drawNameBg(this.selfIcon.nameTextBg, this.selfIcon.nameText);
+          if (this.selfIcon.nameTextBg)
+            this.drawNameBg(this.selfIcon.nameTextBg, this.selfIcon.nameText);
           this.setCurrentPlayerStyle(
             this.selfIcon.circle,
             player.isCurrentPlayer,
           );
-          this.applyHaloState(
-            this.selfIcon,
-            this.resolveTensionState(player.handSize),
-          );
+          this.applyHaloState(this.selfIcon, tension);
         }
+        this.iconSignature.set(playerIndex, signature);
         return;
       }
-
 
       const icon = this.playerIcons.get(playerIndex);
 
@@ -773,44 +820,46 @@ export class PlayerIconManager {
       this.ensureAvatarImage(icon, player);
 
       this.updateIcon(icon, player);
+
+      this.iconSignature.set(playerIndex, signature);
     });
   }
 
   /**
    * Update a single player's icon
    */
-   private updateIcon(icon: PlayerIcon, player: PlayerDisplayInfo): void {
-     icon.nameText.setText(this.truncateName(player.name));
-     if (icon.nameTextBg) this.drawNameBg(icon.nameTextBg, icon.nameText);
+  private updateIcon(icon: PlayerIcon, player: PlayerDisplayInfo): void {
+    icon.nameText.setText(this.truncateName(player.name));
+    if (icon.nameTextBg) this.drawNameBg(icon.nameTextBg, icon.nameText);
 
-     icon.cardCount.setText(`${player.handSize}`);
-     this.drawCardCountBadge(icon.cardCountBg, icon.cardCount);
+    icon.cardCount.setText(`${player.handSize}`);
+    this.drawCardCountBadge(icon.cardCountBg, icon.cardCount);
 
-     icon.meldIndicator.setVisible(player.hasOpened);
-     icon.viewIndicator.setVisible(
-       this.displayedOpponentIndex === icon.playerIndex,
-     );
+    icon.meldIndicator.setVisible(player.hasOpened);
+    icon.viewIndicator.setVisible(
+      this.displayedOpponentIndex === icon.playerIndex,
+    );
 
-     icon.audioBadge?.refresh();
-     this.setCurrentPlayerStyle(icon.circle, player.isCurrentPlayer);
-     this.applyHaloState(icon, this.resolveTensionState(player.handSize));
-   }
+    icon.audioBadge?.refresh();
+    this.setCurrentPlayerStyle(icon.circle, player.isCurrentPlayer);
+    this.applyHaloState(icon, this.resolveTensionState(player.handSize));
+  }
 
   /**
    * Update only the card count for a specific player
    */
-   updateCardCount(playerIndex: number): void {
-     const players = this.config.getPlayersInfo();
-     const player = players[playerIndex];
-     if (!player) return;
+  updateCardCount(playerIndex: number): void {
+    const players = this.config.getPlayersInfo();
+    const player = players[playerIndex];
+    if (!player) return;
 
-     const icon = this.playerIcons.get(playerIndex);
-     if (!icon) return;
+    const icon = this.playerIcons.get(playerIndex);
+    if (!icon) return;
 
-     icon.cardCount.setText(`${player.handSize}`);
-     this.drawCardCountBadge(icon.cardCountBg, icon.cardCount);
-     this.applyHaloState(icon, this.resolveTensionState(player.handSize));
-   }
+    icon.cardCount.setText(`${player.handSize}`);
+    this.drawCardCountBadge(icon.cardCountBg, icon.cardCount);
+    this.applyHaloState(icon, this.resolveTensionState(player.handSize));
+  }
 
   /**
    * Update only the meld indicator for a specific player
@@ -828,7 +877,9 @@ export class PlayerIconManager {
     if (!players.length) return;
 
     players.forEach((player, playerIndex) => {
-      const icon = player.isMe ? this.selfIcon : this.playerIcons.get(playerIndex);
+      const icon = player.isMe
+        ? this.selfIcon
+        : this.playerIcons.get(playerIndex);
       if (!icon) return;
 
       const predictedWin = predictorIds.has(String(player.id));
@@ -954,7 +1005,13 @@ export class PlayerIconManager {
         if (!icon.audioBadge) {
           const player = players[playerIndex];
           if (player && !player.isBot) {
-            const badge = new PlayerAudioBadge(this.scene, -55, -30, String(player.id), vm);
+            const badge = new PlayerAudioBadge(
+              this.scene,
+              -55,
+              -30,
+              String(player.id),
+              vm,
+            );
             icon.container.add(badge);
             icon.audioBadge = badge;
           }
@@ -1066,7 +1123,9 @@ export class PlayerIconManager {
     const icon = this.playerIcons.get(playerIndex);
     if (!icon) return;
 
-    const color = increased ? "#00ff00" : "#ff6666";
+    const color = increased
+      ? hex(getActivePalette().success)
+      : hex(getActivePalette().error);
     const originalColor = "#ffffff";
 
     icon.cardCount.setColor(color);
@@ -1076,9 +1135,8 @@ export class PlayerIconManager {
     });
   }
 
-  private getPlayerColor(playerIndex: number): number {
-    const palette = PLAYER_ICON_CONFIG.PLAYER_PALETTE;
-    return palette[playerIndex % palette.length];
+  private getIconBackgroundColor(): number {
+    return PLAYER_ICON_CONFIG.CIRCLE_FILL;
   }
 
   private drawCardCountBadge(
@@ -1128,17 +1186,20 @@ export class PlayerIconManager {
   /**
    * Remove a specific player's icon
    */
-   removeIcon(playerIndex: number): void {
-     const icon = this.playerIcons.get(playerIndex);
-     if (!icon) return;
+  removeIcon(playerIndex: number): void {
+    const icon = this.playerIcons.get(playerIndex);
+    if (!icon) return;
 
-     this.scene.tweens.killTweensOf(icon.innerGlow);
-     if (icon.predictionCrown) this.scene.tweens.killTweensOf(icon.predictionCrown);
-     if (icon.predictionStreakText) this.scene.tweens.killTweensOf(icon.predictionStreakText);
-     icon.circle.removeAllListeners();
-     icon.container.destroy();
-     this.playerIcons.delete(playerIndex);
-   }
+    this.scene.tweens.killTweensOf(icon.innerGlow);
+    if (icon.predictionCrown)
+      this.scene.tweens.killTweensOf(icon.predictionCrown);
+    if (icon.predictionStreakText)
+      this.scene.tweens.killTweensOf(icon.predictionStreakText);
+    icon.circle.removeAllListeners();
+    icon.container.destroy();
+    this.playerIcons.delete(playerIndex);
+    this.iconSignature.delete(playerIndex);
+  }
 
   private resolveTensionState(handSize: number): TensionState {
     //if (HALO_DEBUG_STATE !== "SAFE") return HALO_DEBUG_STATE; // TEMP DEBUG
@@ -1185,30 +1246,30 @@ export class PlayerIconManager {
   }
 
   private ensureAvatarImage(
-     icon: { container: Phaser.GameObjects.Container; circle: Phaser.GameObjects.Arc },
-     player: PlayerDisplayInfo,
-   ): void {
-     const key = player.avatarUrl
-       ? `avatar_${player.id}`
-       : player.isBot
-         ? "bot_avatar"
+    icon: {
+      container: Phaser.GameObjects.Container;
+      circle: Phaser.GameObjects.Arc;
+    },
+    player: PlayerDisplayInfo,
+  ): void {
+    const key = player.avatarUrl
+      ? `avatar_${player.id}`
+      : player.isBot
+        ? "bot_avatar"
         : "human_avatar";
     if (!this.scene.textures.exists(key)) return;
-     if (icon.container.getByName(`avatar_img_${player.id}`)) return;
+    if (icon.container.getByName(`avatar_img_${player.id}`)) return;
 
-     const img = this.scene.add
-       .image(0, 0, key)
-       .setDisplaySize(
-         PLAYER_ICON_CONFIG.CIRCLE_RADIUS * 2,
-         PLAYER_ICON_CONFIG.CIRCLE_RADIUS * 2,
-       )
-       .setName(`avatar_img_${player.id}`);
-     const circleIdx = icon.container.getIndex(icon.circle);
-     icon.container.addAt(img, circleIdx);
-     icon.circle.setFillStyle(icon.circle.fillColor, 0);
-   }
-
-
+    const img = this.scene.add
+      .image(0, 0, key)
+      .setDisplaySize(
+        PLAYER_ICON_CONFIG.CIRCLE_RADIUS * 2,
+        PLAYER_ICON_CONFIG.CIRCLE_RADIUS * 2,
+      )
+      .setName(`avatar_img_${player.id}`);
+    const circleIdx = icon.container.getIndex(icon.circle);
+    icon.container.addAt(img, circleIdx);
+  }
 
   /**
    * Destroy all icons and clean up
@@ -1220,16 +1281,21 @@ export class PlayerIconManager {
       if (icon.audioBadge) icon.audioBadge.destroy();
 
       this.scene.tweens.killTweensOf(icon.innerGlow);
-      if (icon.predictionCrown) this.scene.tweens.killTweensOf(icon.predictionCrown);
-      if (icon.predictionStreakText) this.scene.tweens.killTweensOf(icon.predictionStreakText);
+      if (icon.predictionCrown)
+        this.scene.tweens.killTweensOf(icon.predictionCrown);
+      if (icon.predictionStreakText)
+        this.scene.tweens.killTweensOf(icon.predictionStreakText);
       icon.circle.removeAllListeners();
       icon.container.destroy();
     });
     this.playerIcons.clear();
+    this.iconSignature.clear();
     if (this.selfIcon) {
       this.scene.tweens.killTweensOf(this.selfIcon.innerGlow);
-      if (this.selfIcon.predictionCrown) this.scene.tweens.killTweensOf(this.selfIcon.predictionCrown);
-        if (this.selfIcon.predictionStreakText) this.scene.tweens.killTweensOf(this.selfIcon.predictionStreakText);
+      if (this.selfIcon.predictionCrown)
+        this.scene.tweens.killTweensOf(this.selfIcon.predictionCrown);
+      if (this.selfIcon.predictionStreakText)
+        this.scene.tweens.killTweensOf(this.selfIcon.predictionStreakText);
       this.selfIcon.circle.removeAllListeners();
       this.selfIcon.container.destroy();
       this.selfIcon = null;
@@ -1243,17 +1309,24 @@ export class PlayerIconManager {
   /**
    * Apply current player styling to circle
    */
-   private setCurrentPlayerStyle(
-     circle: Phaser.GameObjects.Arc,
-     isCurrent: boolean,
-   ): void {
-     circle.setStrokeStyle(
-       isCurrent ? 4 : 3,
-       isCurrent
-         ? PLAYER_ICON_CONFIG.CIRCLE_STROKE_ACTIVE
-         : PLAYER_ICON_CONFIG.CIRCLE_STROKE,
-     );
-   }
+  private setCurrentPlayerStyle(
+    circle: Phaser.GameObjects.Arc,
+    isCurrent: boolean,
+  ): void {
+    // Original first-iteration styling: 3px stroke (yellow when active) and a
+    // subtly lighter fill for the player whose turn it is.
+    circle.setStrokeStyle(
+      3,
+      isCurrent
+        ? PLAYER_ICON_CONFIG.CIRCLE_STROKE_ACTIVE
+        : PLAYER_ICON_CONFIG.CIRCLE_STROKE,
+    );
+    circle.setFillStyle(
+      isCurrent
+        ? PLAYER_ICON_CONFIG.CIRCLE_FILL_ACTIVE
+        : PLAYER_ICON_CONFIG.CIRCLE_FILL,
+    );
+  }
 
   /**
    * Truncate long names with ellipsis

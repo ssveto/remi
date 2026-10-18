@@ -4,7 +4,7 @@
     "verbatimModuleSyntax": false,
     "module": "commonjs",
     "types": ["jest", "node"],
-    "esModuleInterop": true,
+    "esModuleInterop": true
   },
-  "include": ["shared/**/*.test.ts", "shared/**/*.ts", "server/src/**/*"],
+  "include": ["shared/**/*.test.ts", "shared/**/*.ts", "server/src/**/*"]
 }

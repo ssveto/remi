@@ -1,8 +1,8 @@
 // shared/validation/move-validator.ts
 import { GamePhase } from "../types/game-state.types";
 import { MeldValidator } from "./meld-validator";
-import type { CardData } from "../types/card-data.types"; // For validation
-import { ErrorCode } from "../constants/error-codes";
+import { isJoker, type CardData } from "../types/card-data.types"; // For validation
+import { ErrorCode, ERROR_MESSAGES } from "../constants/error-codes";
 
 /**
  * Result of a move validation check
@@ -269,7 +269,7 @@ export class MoveValidator {
     // Get hand from player object or from parameter
     const hand = player.hand || playerHand;
     if (!hand || hand.length === 0) {
-        return { valid: false, errorCode: ErrorCode.MISSING_HAND_DATA };
+      return { valid: false, errorCode: ErrorCode.MISSING_HAND_DATA };
     }
 
     // Must have the card in hand
@@ -281,7 +281,55 @@ export class MoveValidator {
       };
     }
 
+    // A player may never end up holding a hand of only jokers. Reject any
+    // discard of a regular card that would leave no regular cards in hand
+    // (the single-card case is the familiar "lone joker").
+    if (MoveValidator.wouldLeaveOnlyJokers(hand, cardId)) {
+      return {
+        valid: false,
+        error: ERROR_MESSAGES[ErrorCode.JOKER_LAST_CARD],
+        errorCode: ErrorCode.JOKER_LAST_CARD,
+      };
+    }
+
     return { valid: true };
+  }
+
+  /**
+   * True when discarding `cardId` (a regular card) would leave a non-empty hand
+   * that contains no regular cards — i.e. only jokers. A player must never end
+   * up holding only jokers, because the last one could never be legally shed
+   * (see the lone-joker guard). This subsumes the single-card "lone joker" case.
+   *
+   * Discarding a joker itself is intentionally excluded: the joker-discard bonus
+   * handles that path, and this rule guarantees a hand can never become
+   * all-jokers in the first place.
+   *
+   * Works with both CardData and the client's Card class (both expose id/suit).
+   */
+  static wouldLeaveOnlyJokers(
+    hand: Array<{ id: string; suit: string }> | undefined,
+    cardId: string,
+  ): boolean {
+    if (!hand) return false;
+    const discarded = hand.find((card) => card.id === cardId);
+    if (!discarded || isJoker(discarded as CardData)) return false;
+    const remaining = hand.filter((card) => card.id !== cardId);
+    return (
+      remaining.length > 0 &&
+      remaining.every((card) => isJoker(card as CardData))
+    );
+  }
+
+  /**
+   * @deprecated Use {@link wouldLeaveOnlyJokers}; kept as an alias so existing
+   * call sites keep compiling while they migrate.
+   */
+  static wouldLeaveLoneJoker(
+    hand: Array<{ id: string; suit: string }> | undefined,
+    cardId: string,
+  ): boolean {
+    return MoveValidator.wouldLeaveOnlyJokers(hand, cardId);
   }
 
   static validateHandSizeForAction(
@@ -389,7 +437,7 @@ export class MoveValidator {
       // Check if player has all cards in hand (if hand available)
       const hand = player.hand || playerHand;
       if (!hand || hand.length === 0) {
-        return { valid: false, errorCode: ErrorCode.MISSING_HAND_DATA};
+        return { valid: false, errorCode: ErrorCode.MISSING_HAND_DATA };
       }
       for (const card of meld) {
         if (!hand.some((c) => c.id === card.id)) {
@@ -400,7 +448,6 @@ export class MoveValidator {
           };
         }
       }
-
     }
 
     // Check for duplicate cards across melds
@@ -408,7 +455,7 @@ export class MoveValidator {
     const cardIds = allMeldCards.map((c) => c.id);
     const cardsLaid = allMeldCards.length;
     if (cardsLaid >= (player.hand?.length || playerHand?.length || cardsLaid)) {
-        return { valid: false, errorCode: ErrorCode.INVALID_MELD };
+      return { valid: false, errorCode: ErrorCode.INVALID_MELD };
     }
     if (cardIds.length !== new Set(cardIds).size) {
       return {
@@ -430,6 +477,22 @@ export class MoveValidator {
           valid: false,
           error: `Need ${openingRequirement} points to open (have ${totalScore})`,
           errorCode: "INSUFFICIENT_POINTS",
+        };
+      }
+    }
+
+    // A player must never meld away their last regular card(s) and be left
+    // holding only jokers — the same rule that governs discards (see
+    // wouldLeaveOnlyJokers). Consider the hand after the melded cards leave it.
+    const fullHand = player.hand || playerHand;
+    if (fullHand) {
+      const meldedIds = new Set(cardIds);
+      const remaining = fullHand.filter((c) => !meldedIds.has(c.id));
+      if (remaining.length > 0 && remaining.every((c) => isJoker(c))) {
+        return {
+          valid: false,
+          error: ERROR_MESSAGES[ErrorCode.JOKER_LAST_CARD],
+          errorCode: ErrorCode.JOKER_LAST_CARD,
         };
       }
     }
@@ -533,7 +596,7 @@ export class MoveValidator {
     return { valid: true };
   }
 
-    /**
+  /**
    * Validate if a player can add a card to an existing meld
    *
    * Supports both single-player (index-based) and multiplayer (ID-based) modes:
@@ -635,7 +698,19 @@ export class MoveValidator {
     // Player must have opened to add to others' melds
     // Compare by player ID for consistency
     if (!player.hasOpened) {
-        return { valid: false, errorCode: ErrorCode.NOT_OPENED };
+      return { valid: false, errorCode: ErrorCode.NOT_OPENED };
+    }
+
+    // Adding this card must not leave the player holding only jokers (same rule
+    // as discarding — see wouldLeaveOnlyJokers). A joker replacement returns a
+    // joker to hand, so removing the last regular is still stranding.
+    const remaining = hand.filter((c) => c.id !== cardId);
+    if (remaining.length > 0 && remaining.every((c) => isJoker(c))) {
+      return {
+        valid: false,
+        error: ERROR_MESSAGES[ErrorCode.JOKER_LAST_CARD],
+        errorCode: ErrorCode.JOKER_LAST_CARD,
+      };
     }
 
     return { valid: true };
@@ -678,10 +753,10 @@ export class MoveValidator {
   ): MoveValidationResult {
     const player = this.getPlayer(gameState, playerId);
     if (gameState.currentPlayerId !== playerId) {
-        return { valid: false, errorCode: ErrorCode.NOT_YOUR_TURN };
+      return { valid: false, errorCode: ErrorCode.NOT_YOUR_TURN };
     }
     if (gameState.phase !== GamePhase.MELD) {
-        return { valid: false, errorCode: ErrorCode.WRONG_PHASE };
+      return { valid: false, errorCode: ErrorCode.WRONG_PHASE };
     }
     if (!player) {
       return {

@@ -11,12 +11,17 @@ import {
   type GameError,
   getNumDecks,
   isJoker,
+  calculateRoundScores as scoreRound,
+  applyPredictionScoring as applyPredictionBonuses,
+  nextPredictionStreak,
+  calculateHandPenalty,
 } from "../../../shared";
 
 import logger from "../utils/logger";
 
 // Import client-facing types
 import type {
+  GameStateDelta,
   GameStateUpdate,
   PlayerState,
 } from "../../../shared/types/socket-events";
@@ -26,9 +31,9 @@ import type {
  * Uses shared validation to ensure rules are enforced
  */
 export class ServerGameState {
-  // Constants - self-documenting, easy to adjust
-  private static readonly DEADWOOD_NOT_OPENED_PENALTY = 100;
-  private static readonly DEADWOOD_JOKER_VALUE = 25;
+  // Above this many discard->deck reshuffles in a single round, the game is
+  // almost certainly stalled/looping and warrants an error-level signal.
+  private static readonly DECK_RECYCLE_WARN_THRESHOLD = 5;
   private numDecks: number = GAME_CONFIG.NUM_DECKS;
 
   // Simple counter for generating unique card IDs (much faster than UUID)
@@ -54,6 +59,8 @@ export class ServerGameState {
   // Card management
   private drawPile: CardData[] = [];
   private discardPile: CardData[] = [];
+  // Metric: discard->deck reshuffles this round (see shuffleDiscardIntoDeck).
+  private deckRecycleCount = 0;
   private finishingCard: CardData | null = null;
   private finishingCardDrawn: boolean = false;
   private finishingCardDrewByPlayerId: string | null = null;
@@ -89,11 +96,13 @@ export class ServerGameState {
     getPlayerHand: (playerId: string) => CardData[];
     getPlayerMelds: (playerId: string) => CardData[][];
     getCurrentPlayerIndex: () => number;
-    getCurrentPhase: () => string;
+    getCurrentPhase: () => GamePhase;
     getDrawPileSize: () => number;
     getDiscardPile: () => CardData[];
     getFinishingCard: () => CardData | null;
     hasDrawnFinishingCard: () => boolean;
+    peekDeckCard: () => CardData | null;
+    jokerDiscardPending: () => boolean;
     playersOpened: Set<string>;
     forcePhase: (phase: GamePhase) => void;
     forceNextTurn: () => void;
@@ -109,7 +118,7 @@ export class ServerGameState {
     this.gameId = uuidv4();
     this.playerOrder = [...playerIds];
     this.playerNames = playerNames;
-    if (playerAvatarUrls) this.playerAvatarUrls = playerAvatarUrls
+    if (playerAvatarUrls) this.playerAvatarUrls = playerAvatarUrls;
     this.gameStartedAt = Date.now();
     this.totalRounds = totalRounds;
     this.numDecks = getNumDecks(playerIds.length);
@@ -123,6 +132,11 @@ export class ServerGameState {
       getDiscardPile: () => [...this.discardPile],
       getFinishingCard: () => this.finishingCard,
       hasDrawnFinishingCard: () => this.finishingCardDrawn,
+      peekDeckCard: () =>
+        this.drawPile.length > 0
+          ? this.drawPile[this.drawPile.length - 1]
+          : null,
+      jokerDiscardPending: () => this.jokerDiscardPending,
       getTurnNumber: () => this.turnNumber,
       playersOpened: this.playersOpened,
       forcePhase: (phase) => {
@@ -133,7 +147,17 @@ export class ServerGameState {
         this.phase = phase;
         this.incrementVersion();
       },
-      forceNextTurn: () => this.nextTurn(),
+      forceNextTurn: () => {
+        logger.warn(
+          { gameId: this.gameId, from: this.getCurrentPlayerId() },
+          "🛠️ AI forceNextTurn override",
+        );
+        this.nextTurn();
+        // Unlike the internal callers of nextTurn() (which bump the version
+        // once after the whole action), a forced turn skip has no wrapper, so
+        // it must announce the change itself or clients never see it.
+        this.incrementVersion();
+      },
     };
 
     // Initialize player connection status
@@ -142,7 +166,7 @@ export class ServerGameState {
       this.cumulativeScores.set(id, 0);
     });
 
-    playerIds.forEach(id => this.predictionStreaks.set(id, 0))
+    playerIds.forEach((id) => this.predictionStreaks.set(id, 0));
 
     // Initialize decks
     this.initializeDecks();
@@ -174,7 +198,14 @@ export class ServerGameState {
     return ++this.version;
   }
 
-  private logMutation(action: string, playerId: string, details?: any): void {
+  private logMutation(
+    action: string,
+    playerId: string,
+    details?: Record<string, unknown>,
+  ): void {
+    // Bail out before computing any of the payload fields: this runs on every
+    // mutation, and hand/meld sizes are not free. Debug-disabled is the norm.
+    if (!logger.isLevelEnabled("debug")) return;
     logger.debug(
       {
         action,
@@ -599,9 +630,8 @@ export class ServerGameState {
     roundOver?: boolean;
     winner?: string;
     usedFinishingCard?: boolean;
-      openedAndFinished?: boolean;
-      jokerDiscardBonus?: boolean;
-
+    openedAndFinished?: boolean;
+    jokerDiscardBonus?: boolean;
   } {
     if (this.getCurrentPlayerId() !== playerId) {
       return {
@@ -656,82 +686,92 @@ export class ServerGameState {
 
     // --- Joker bonus discard logic ---
     if (this.jokerDiscardPending) {
-        // This is the bonus discard after a joker — end turn normally
-        this.jokerDiscardPending = false;
+      // This is the bonus discard after a joker — end turn normally
+      this.jokerDiscardPending = false;
 
-        if (hand.length === 0 && this.playersOpened.has(playerId)) {
-            const usedFinishingCard = this.finishingCardDrawn;
-            const openedAndFinished =
-                this.openedThisTurn && !this.addedToOpponentMeldThisTurn;
-            this.logMutation("DISCARD_CARD", playerId, {
-                cardId,
-                roundOver: true,
-            });
-            this.incrementVersion();
-            return {
-                success: true,
-                card,
-                roundOver: true,
-                winner: playerId,
-                usedFinishingCard,
-                openedAndFinished,
-            };
-        }
-
-        this.openedThisTurn = false;
-        this.addedToOpponentMeldThisTurn = false;
-        this.nextTurn();
+      if (hand.length === 0 && this.playersOpened.has(playerId)) {
+        const usedFinishingCard = this.finishingCardDrawn;
+        const openedAndFinished =
+          this.openedThisTurn && !this.addedToOpponentMeldThisTurn;
         this.logMutation("DISCARD_CARD", playerId, {
-            cardId,
-            roundOver: false,
+          cardId,
+          roundOver: true,
         });
         this.incrementVersion();
-        return { success: true, card };
+        return {
+          success: true,
+          card,
+          roundOver: true,
+          winner: playerId,
+          usedFinishingCard,
+          openedAndFinished,
+        };
+      }
+
+      this.openedThisTurn = false;
+      this.addedToOpponentMeldThisTurn = false;
+      this.nextTurn();
+      this.logMutation("DISCARD_CARD", playerId, {
+        cardId,
+        roundOver: false,
+      });
+      this.incrementVersion();
+      return { success: true, card };
     }
 
-    if (isJoker(card)) {
-        // Joker discard — set bonus flag, don't end turn yet
-        // Must have at least 1 other card to discard as bonus
-        if (hand.length < 1) {
-            hand.push(card);
-            this.discardPile.pop();
-            return {
-                success: false,
-                error: createError(
-                    ErrorCode.INVALID_MOVE,
-                    "You need at least one more card to discard after a joker",
-                ),
-            };
-        }
+    if (isJoker(card) && this.playersOpened.has(playerId)) {
+      // Joker discard by an opened player. Must have at least one other card
+      // to potentially make the bonus discard with.
+      if (hand.length < 1) {
+        hand.push(card);
+        this.discardPile.pop();
+        return {
+          success: false,
+          error: createError(
+            ErrorCode.INVALID_MOVE,
+            "You need at least one more card to discard after a joker",
+          ),
+        };
+      }
 
+      // The forced bonus discard only applies to a normal-sized hand (3–14
+      // cards before the discard). With exactly two cards the joker is an
+      // ordinary discard: the other card is the player's last regular card,
+      // which the lone-joker rule makes undiscardable, so there is no bonus
+      // to force. (A hand can never be all-jokers, so this cannot strand a
+      // player holding a lone joker.)
+      const handSizeBeforeDiscard = hand.length + 1; // hand is post-splice
+      if (handSizeBeforeDiscard >= 3 && handSizeBeforeDiscard < 15) {
         this.jokerDiscardPending = true;
         this.logMutation("DISCARD_CARD", playerId, {
-            cardId,
-            roundOver: false,
-            jokerDiscardBonus: true,
+          cardId,
+          roundOver: false,
+          jokerDiscardBonus: true,
         });
         this.incrementVersion();
         return { success: true, card, jokerDiscardBonus: true };
+      }
+      // Otherwise fall through: discard the joker and end the turn normally.
     }
     // --- End joker bonus logic ---
 
     if (hand.length === 0 && this.playersOpened.has(playerId)) {
-        const usedFinishingCard = this.finishingCardDrawn;
-        const openedAndFinished =
-            this.openedThisTurn && !this.addedToOpponentMeldThisTurn;
-        this.logMutation("DISCARD_CARD", playerId, {
-            cardId,
-            roundOver: !!(hand.length === 0 && this.playersOpened.has(playerId)),
-        });
-        this.incrementVersion();
-        return {
-            success: true,
-            card,
-            roundOver: true,
-            winner: playerId,
-            usedFinishingCard,
-            openedAndFinished,
-        };
+      const usedFinishingCard = this.finishingCardDrawn;
+      const openedAndFinished =
+        this.openedThisTurn && !this.addedToOpponentMeldThisTurn;
+      this.logMutation("DISCARD_CARD", playerId, {
+        cardId,
+        roundOver: !!(hand.length === 0 && this.playersOpened.has(playerId)),
+      });
+      this.incrementVersion();
+      return {
+        success: true,
+        card,
+        roundOver: true,
+        winner: playerId,
+        usedFinishingCard,
+        openedAndFinished,
+      };
     }
 
     this.openedThisTurn = false;
@@ -759,56 +799,62 @@ export class ServerGameState {
   }
 
   /**
-     * Authoritative turn-timeout enforcement: auto-draw if needed, cancel any
-     * pending joker bonus / drew-from-discard constraint, force-discard a
-     * random hand card, and advance the turn.
-     */
-    forceDiscardForTimeout(playerId: string): {
-      success: boolean;
-      roundOver?: boolean;
-      winner?: string;
-      usedFinishingCard?: boolean;
-      openedAndFinished?: boolean;
-    } {
-      if (this.getCurrentPlayerId() !== playerId) {
-        return { success: false };
-      }
-      if (this.phase === GamePhase.DRAW) {
-        this.drawCard(playerId);
-      }
-      this.jokerDiscardPending = false;
-      this.drewFromDiscard = false;
-      this.discardCardDrawnId = null;
+   * Authoritative turn-timeout enforcement: auto-draw if needed, cancel any
+   * pending joker bonus / drew-from-discard constraint, force-discard a
+   * random hand card, and advance the turn.
+   */
+  forceDiscardForTimeout(playerId: string): {
+    success: boolean;
+    roundOver?: boolean;
+    winner?: string;
+    usedFinishingCard?: boolean;
+    openedAndFinished?: boolean;
+  } {
+    if (this.getCurrentPlayerId() !== playerId) {
+      return { success: false };
+    }
+    if (this.phase === GamePhase.DRAW) {
+      this.drawCard(playerId);
+    }
+    this.jokerDiscardPending = false;
+    this.drewFromDiscard = false;
+    this.discardCardDrawnId = null;
 
-      const hand = this.getPlayerHand(playerId);
-      if (hand.length === 0) {
-        this.nextTurn();
-        this.incrementVersion();
-        return { success: true };
-      }
-      const [card] = hand.splice(Math.floor(Math.random() * hand.length), 1);
-      this.discardPile.push(card);
-
-      if (hand.length === 0 && this.playersOpened.has(playerId)) {
-        this.logMutation("DISCARD_CARD", playerId, { cardId: card.id, roundOver: true });
-        this.incrementVersion();
-        return {
-          success: true,
-          roundOver: true,
-          winner: playerId,
-          usedFinishingCard: this.finishingCardDrawn,
-          openedAndFinished:
-            this.openedThisTurn && !this.addedToOpponentMeldThisTurn,
-        };
-      }
-
-      this.openedThisTurn = false;
-      this.addedToOpponentMeldThisTurn = false;
+    const hand = this.getPlayerHand(playerId);
+    if (hand.length === 0) {
       this.nextTurn();
-      this.logMutation("DISCARD_CARD", playerId, { cardId: card.id, roundOver: false });
       this.incrementVersion();
       return { success: true };
     }
+    const [card] = hand.splice(Math.floor(Math.random() * hand.length), 1);
+    this.discardPile.push(card);
+
+    if (hand.length === 0 && this.playersOpened.has(playerId)) {
+      this.logMutation("DISCARD_CARD", playerId, {
+        cardId: card.id,
+        roundOver: true,
+      });
+      this.incrementVersion();
+      return {
+        success: true,
+        roundOver: true,
+        winner: playerId,
+        usedFinishingCard: this.finishingCardDrawn,
+        openedAndFinished:
+          this.openedThisTurn && !this.addedToOpponentMeldThisTurn,
+      };
+    }
+
+    this.openedThisTurn = false;
+    this.addedToOpponentMeldThisTurn = false;
+    this.nextTurn();
+    this.logMutation("DISCARD_CARD", playerId, {
+      cardId: card.id,
+      roundOver: false,
+    });
+    this.incrementVersion();
+    return { success: true };
+  }
 
   /**
    * Skip meld phase (go directly to discard)
@@ -1002,7 +1048,7 @@ export class ServerGameState {
       finishingCardDrawn: this.finishingCardDrawn,
       predictionRevealed: this.predictionRevealed,
       playerPredictions: this.predictionRevealed
-        ? this.playerOrder.map(id => ({
+        ? this.playerOrder.map((id) => ({
             playerId: id,
             predictedWin: this.roundPredictions.get(id) || false,
           }))
@@ -1027,7 +1073,11 @@ export class ServerGameState {
       currentPlayerName: this.playerNames.get(currentPlayerId) || "Unknown",
       phase: this.phase as "DRAW" | "MELD" | "DISCARD" | "GAME_OVER",
       cumulativeScores: Array.from(this.cumulativeScores.entries()).map(
-        ([id, score]) => ({ playerId: id, playerName: this.getPlayerName(id), score }),
+        ([id, score]) => ({
+          playerId: id,
+          playerName: this.getPlayerName(id),
+          score,
+        }),
       ),
       players: this.playerOrder.map((id) =>
         this.getPlayerStateForClient(id, currentPlayerId),
@@ -1039,7 +1089,7 @@ export class ServerGameState {
       finishingCardDrawn: this.finishingCardDrawn,
       predictionRevealed: this.predictionRevealed,
       playerPredictions: this.predictionRevealed
-        ? this.playerOrder.map(id => ({
+        ? this.playerOrder.map((id) => ({
             playerId: id,
             predictedWin: this.roundPredictions.get(id) || false,
           }))
@@ -1050,10 +1100,32 @@ export class ServerGameState {
     };
   }
 
-  getPrivateState(playerId: string): { myHand: CardData[]; drewFinishingCard: boolean } {
+  getPrivateState(playerId: string): {
+    myHand: CardData[];
+    drewFinishingCard: boolean;
+  } {
     return {
       myHand: this.getPlayerHand(playerId),
       drewFinishingCard: this.finishingCardDrewByPlayerId === playerId,
+    };
+  }
+
+  /**
+   * Build a lightweight mid-turn patch for one player's action. Cheaper than
+   * getPublicState(): it only materializes the acting player's public state plus
+   * the shared scalars that can change during a turn.
+   */
+  getPublicDeltaFor(playerId: string): GameStateDelta {
+    const currentPlayerId = this.getCurrentPlayerId();
+    return {
+      version: this.version,
+      currentPlayerId,
+      phase: this.phase as "DRAW" | "MELD" | "DISCARD" | "GAME_OVER",
+      drawPileSize: this.drawPile.length,
+      discardPileTop: this.discardPile[this.discardPile.length - 1] || null,
+      discardCardDrawnId: this.drewFromDiscard ? this.discardCardDrawnId : null,
+      jokerDiscardPending: this.jokerDiscardPending,
+      changedPlayer: this.getPlayerStateForClient(playerId, currentPlayerId),
     };
   }
 
@@ -1114,8 +1186,8 @@ export class ServerGameState {
   }
 
   public updatePlayerAvatarUrl(playerId: string, url: string): void {
-      this.playerAvatarUrls.set(playerId, url);
-    }
+    this.playerAvatarUrls.set(playerId, url);
+  }
 
   /**
    * Calculate a player's current meld score
@@ -1139,6 +1211,27 @@ export class ServerGameState {
     return this.totalRounds;
   }
 
+  // --- Cheap diagnostic accessors (no full state build) ---
+
+  /** Monotonic state version — increments on every mutation. */
+  getVersion(): number {
+    return this.version;
+  }
+
+  /** Per-player hand sizes. O(players); safe to call in diagnostics. */
+  getHandSizes(): Record<string, number> {
+    const sizes: Record<string, number> = {};
+    for (const id of this.playerOrder) {
+      sizes[id] = this.getPlayerHand(id).length;
+    }
+    return sizes;
+  }
+
+  /** IDs of players who have opened (laid their first melds) this round. */
+  getOpenedPlayerIds(): string[] {
+    return Array.from(this.playersOpened);
+  }
+
   isRoundOver(): { roundOver: boolean; winner?: string } {
     for (const playerId of this.playerOrder) {
       const hand = this.getPlayerHand(playerId);
@@ -1147,6 +1240,23 @@ export class ServerGameState {
       }
     }
     return { roundOver: false };
+  }
+
+  /**
+   * Scoring flags for the turn that just ended the round. Only meaningful while
+   * the round is over and before the next turn resets them (the win paths in
+   * discardCard / forceDiscardForTimeout intentionally do not advance the turn,
+   * so these still describe the winner's final turn).
+   */
+  getRoundEndFlags(): {
+    usedFinishingCard: boolean;
+    openedAndFinished: boolean;
+  } {
+    return {
+      usedFinishingCard: this.finishingCardDrawn,
+      openedAndFinished:
+        this.openedThisTurn && !this.addedToOpponentMeldThisTurn,
+    };
   }
 
   getCumulativeScores(): Map<string, number> {
@@ -1311,7 +1421,10 @@ export class ServerGameState {
     this.phase = GamePhase.DRAW;
     this.turnNumber++;
     // Check if all players have completed their first turn
-    if (this.turnNumber >= this.playerOrder.length && !this.predictionRevealed) {
+    if (
+      this.turnNumber >= this.playerOrder.length &&
+      !this.predictionRevealed
+    ) {
       this.predictionRevealed = true;
       logger.debug(
         { turnNumber: this.turnNumber, playerCount: this.playerOrder.length },
@@ -1490,7 +1603,15 @@ export class ServerGameState {
   }
 
   private shuffleDiscardIntoDeck(): void {
-    if (this.discardPile.length === 0) return;
+    if (this.discardPile.length === 0) {
+      // Guard: nothing left to recycle, so drawing cannot proceed. Surface it
+      // loudly instead of silently leaving an empty deck behind.
+      logger.error(
+        { gameId: this.gameId, round: this.currentRound },
+        "🚨 Deck exhausted with an empty discard pile — no cards available to recycle",
+      );
+      return;
+    }
 
     // Keep top card in discard
     const topCard = this.discardPile.pop()!;
@@ -1505,14 +1626,33 @@ export class ServerGameState {
     }
     this.shuffleDeck();
 
-    logger.info(
-      {
-        gameId: this.gameId,
-        recycledCount: this.drawPile.length,
-        deckTopId: this.drawPile[this.drawPile.length - 1]?.id,
-      },
-      "🔄 Empty main deck safety fallback triggered: Shuffled discard pile back into deck",
-    );
+    this.deckRecycleCount++;
+
+    const payload = {
+      gameId: this.gameId,
+      recycledCount: this.drawPile.length,
+      deckTopId: this.drawPile[this.drawPile.length - 1]?.id,
+      recycleCount: this.deckRecycleCount,
+    };
+    if (this.deckRecycleCount > ServerGameState.DECK_RECYCLE_WARN_THRESHOLD) {
+      logger.error(
+        {
+          ...payload,
+          threshold: ServerGameState.DECK_RECYCLE_WARN_THRESHOLD,
+        },
+        "🚨 Deck reshuffled abnormally often this round — possible stalled game",
+      );
+    } else {
+      logger.info(
+        payload,
+        "🔄 Empty main deck safety fallback triggered: Shuffled discard pile back into deck",
+      );
+    }
+  }
+
+  /** Metric: times the discard pile was reshuffled into the deck this round. */
+  getDeckRecycleCount(): number {
+    return this.deckRecycleCount;
   }
 
   // ==========================================================================
@@ -1528,150 +1668,107 @@ export class ServerGameState {
     usedFinishingCard: boolean,
     openedAndFinished: boolean,
   ): Map<string, number> {
-    const roundScores = new Map<string, number>();
-    let totalLoserPenalty = 0;
-
-    if (openedAndFinished) {
-      const roundScores = new Map<string, number>();
-      // Winner gets -100
-      roundScores.set(winnerId, -140);
-      // All losers pay double penalty
-      for (const playerId of this.playerOrder) {
-        if (playerId === winnerId) continue;
-        let penalty: number;
-        const hasOpened = this.playersOpened.has(playerId);
-        if (!hasOpened) {
-          penalty = 100;
-        } else {
-          const hand = this.getPlayerHand(playerId);
-          penalty = hand.reduce((sum, card) => {
-            if (card.suit === "JOKER_RED" || card.suit === "JOKER_BLACK")
-              return sum + 25;
-            if (card.value === 1) return sum + 10;
-            if (card.value >= 11 && card.value <= 13) return sum + 10;
-            return sum + card.value;
-          }, 0);
-        }
-        penalty *= 2; // Double for all losers
-        roundScores.set(playerId, penalty);
-      }
-      return roundScores;
-    }
-    // Then the rest of the existing code (normal scoring)
-
-    // First calculate each loser's penalty (positive number)
+    const hands = new Map<string, readonly CardData[]>();
     for (const playerId of this.playerOrder) {
-      if (playerId === winnerId) continue;
-
-      let penalty: number;
-      const hasOpened = this.playersOpened.has(playerId);
-
-      if (!hasOpened) {
-        // Not opened: flat 100 penalty
-        penalty = 100;
-      } else {
-        // Calculate deadwood from hand
-        const hand = this.getPlayerHand(playerId);
-        penalty = hand.reduce((sum, card) => {
-          if (card.suit === "JOKER_RED" || card.suit === "JOKER_BLACK")
-            return sum + 25;
-          if (card.value === 1) return sum + 10; // Ace = 10
-          if (card.value >= 11 && card.value <= 13) return sum + 10; // J,Q,K = 10
-          return sum + card.value;
-        }, 0);
-      }
-
-      // Double penalty if winner used finishing card
-      if (usedFinishingCard) penalty *= 2;
-
-      roundScores.set(playerId, penalty);
-      totalLoserPenalty += penalty;
+      hands.set(playerId, this.getPlayerHand(playerId));
     }
 
-    // Winner's score: fixed -40 or -100 (not necessarily sum of penalties)
-    const winnerScore = usedFinishingCard ? -100 : -40;
-    roundScores.set(winnerId, winnerScore);
-
-    return roundScores;
+    return scoreRound(
+      this.playerOrder,
+      winnerId,
+      hands,
+      (playerId) => this.playersOpened.has(playerId),
+      { usedFinishingCard, openedAndFinished },
+    );
   }
 
   /**
    * Calculate deadwood for a specific player
    */
   private calculatePlayerDeadwood(playerId: string): number {
-    const hand = this.getPlayerHand(playerId);
-    const hasOpened = this.playersOpened.has(playerId);
-
-    if (!hasOpened) return ServerGameState.DEADWOOD_NOT_OPENED_PENALTY; // Fixed penalty for not opening
-
-    return hand.reduce((total, card) => {
-      if (card.suit === "JOKER_RED" || card.suit === "JOKER_BLACK") {
-        return total + ServerGameState.DEADWOOD_JOKER_VALUE;
-      }
-      if (card.value === 1) {
-        // Ace
-        return total + 10;
-      }
-      if (card.value >= 11 && card.value <= 13) {
-        // J, Q, K
-        return total + 10;
-      }
-      return total + card.value;
-    }, 0);
+    return calculateHandPenalty(
+      this.playersOpened.has(playerId),
+      this.getPlayerHand(playerId),
+    );
   }
 
-  private applyPredictionScoring(winnerId: string, roundScores: Map<string, number>): void {
+  private applyPredictionScoring(
+    winnerId: string,
+    roundScores: Map<string, number>,
+  ): void {
+    // Stake is based on the streak *before* this round's result, so bonuses are
+    // applied first and the streak map is updated afterwards.
+    applyPredictionBonuses(
+      this.playerOrder,
+      winnerId,
+      roundScores,
+      this.roundPredictions,
+      this.predictionStreaks,
+    );
+
     for (const playerId of this.playerOrder) {
-      const predicted = this.roundPredictions.get(playerId);
-      if (!predicted) continue; // didn't predict win
-
-      const streak = this.predictionStreaks.get(playerId) || 0;
-      const points = streak >= 3 ? 10 : [5, 7, 9][streak]; // 0→5, 1→7, 2→9, 3+→10
-      const current = roundScores.get(playerId) || 0;
-
-      if (playerId === winnerId) {
-        roundScores.set(playerId, current - points); // bonus = subtract (more negative = better)
-        const newStreak = Math.min(streak + 1, 3); // cap at 3
-        this.predictionStreaks.set(playerId, newStreak);
-      } else {
-        roundScores.set(playerId, current + points); // penalty = add (more positive = worse)
-        this.predictionStreaks.set(playerId, 0); // reset
-      }
+      if (!this.roundPredictions.get(playerId)) continue;
+      this.predictionStreaks.set(
+        playerId,
+        nextPredictionStreak(
+          this.predictionStreaks.get(playerId) || 0,
+          playerId === winnerId,
+        ),
+      );
     }
   }
 
-  registerPrediction(playerId: string): { success: boolean; error?: GameError } {
-      if (!this.isPredictionWindowOpen()) {
-        return { success: false, error: createError(ErrorCode.INVALID_MOVE, "Prediction window is closed") };
-      }
-      if (this.roundPredictions.has(playerId)) {
-        return { success: false, error: createError(ErrorCode.INVALID_MOVE, "Already registered a prediction") };
-      }
-      this.roundPredictions.set(playerId, true);
-      this.logMutation("PREDICT_WIN", playerId);
-      return { success: true };
+  registerPrediction(playerId: string): {
+    success: boolean;
+    error?: GameError;
+  } {
+    if (!this.isPredictionWindowOpen()) {
+      return {
+        success: false,
+        error: createError(
+          ErrorCode.INVALID_MOVE,
+          "Prediction window is closed",
+        ),
+      };
     }
+    if (this.roundPredictions.has(playerId)) {
+      return {
+        success: false,
+        error: createError(
+          ErrorCode.INVALID_MOVE,
+          "Already registered a prediction",
+        ),
+      };
+    }
+    this.roundPredictions.set(playerId, true);
+    this.logMutation("PREDICT_WIN", playerId);
+    return { success: true };
+  }
 
-    isPredictionWindowOpen(): boolean {
-      return this.turnNumber < this.playerOrder.length && !this.predictionRevealed;
-    }
+  isPredictionWindowOpen(): boolean {
+    return (
+      this.turnNumber < this.playerOrder.length && !this.predictionRevealed
+    );
+  }
 
-    isPredictionRevealed(): boolean {
-      return this.predictionRevealed;
-    }
+  isPredictionRevealed(): boolean {
+    return this.predictionRevealed;
+  }
 
-    getPredictionRevealData(): { predictors: Array<{ playerId: string; playerName: string }> } {
-      const predictors: Array<{ playerId: string; playerName: string }> = [];
-      for (const [playerId, predicted] of this.roundPredictions) {
-        if (predicted) {
-          predictors.push({
-            playerId,
-            playerName: this.playerNames.get(playerId) || "Unknown",
-          });
-        }
+  getPredictionRevealData(): {
+    predictors: Array<{ playerId: string; playerName: string }>;
+  } {
+    const predictors: Array<{ playerId: string; playerName: string }> = [];
+    for (const [playerId, predicted] of this.roundPredictions) {
+      if (predicted) {
+        predictors.push({
+          playerId,
+          playerName: this.playerNames.get(playerId) || "Unknown",
+        });
       }
-      return { predictors };
     }
+    return { predictors };
+  }
 
   /**
    * Handle round end logic
@@ -1730,6 +1827,7 @@ export class ServerGameState {
   private resetForNewRound(): void {
     this.drawPile = [];
     this.discardPile = [];
+    this.deckRecycleCount = 0;
     this.finishingCard = null;
     this.finishingCardDrawn = false;
     this.drewFromDiscard = false;

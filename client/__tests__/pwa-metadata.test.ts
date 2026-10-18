@@ -1,0 +1,97 @@
+/**
+ * Guards the "Add to Home Screen" web-app metadata.
+ *
+ * Without a manifest (or the `apple-mobile-web-app-capable` meta) iOS saves a
+ * plain bookmark that opens in the default browser *with browser chrome* — so
+ * the game's "play fullscreen" flow silently breaks. These tests fail loudly if
+ * someone removes the metadata, changes the display mode, or points the
+ * manifest at icons that don't exist.
+ */
+import { existsSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "@jest/globals";
+
+const resolve = (relative: string) =>
+  fileURLToPath(new URL(relative, import.meta.url));
+
+const read = (relative: string) => readFileSync(resolve(relative), "utf8");
+
+const INDEX_HTML = read("../index.html");
+
+interface ManifestIcon {
+  src: string;
+  sizes: string;
+  type?: string;
+}
+
+interface Manifest {
+  name?: string;
+  short_name?: string;
+  start_url?: string;
+  scope?: string;
+  display?: string;
+  icons?: ManifestIcon[];
+}
+
+const MANIFEST = JSON.parse(read("../../public/manifest.json")) as Manifest;
+
+describe("index.html web-app metadata", () => {
+  it("links the web app manifest", () => {
+    expect(INDEX_HTML).toMatch(/<link[^>]+rel="manifest"[^>]*>/);
+    expect(INDEX_HTML).toMatch(/href="\/manifest\.json"/);
+  });
+
+  it("marks the site as web-app capable for iOS and Android", () => {
+    expect(INDEX_HTML).toMatch(
+      /<meta[^>]+name="apple-mobile-web-app-capable"[^>]+content="yes"/,
+    );
+    expect(INDEX_HTML).toMatch(
+      /<meta[^>]+name="mobile-web-app-capable"[^>]+content="yes"/,
+    );
+  });
+
+  it("provides an apple-touch-icon and a theme colour", () => {
+    expect(INDEX_HTML).toMatch(/<link[^>]+rel="apple-touch-icon"[^>]*>/);
+    expect(INDEX_HTML).toMatch(/<meta[^>]+name="theme-color"[^>]*>/);
+  });
+
+  it("keeps the status-bar style so content can run edge to edge", () => {
+    expect(INDEX_HTML).toMatch(
+      /name="apple-mobile-web-app-status-bar-style"[^>]*content="black-translucent"/,
+    );
+  });
+});
+
+describe("public/manifest.json", () => {
+  it("requests a standalone (or fullscreen) web app, not a bookmark", () => {
+    expect(["standalone", "fullscreen"]).toContain(MANIFEST.display);
+  });
+
+  it("has the required identity fields", () => {
+    expect(MANIFEST.name?.trim().length).toBeGreaterThan(0);
+    expect(MANIFEST.short_name?.trim().length).toBeGreaterThan(0);
+    expect(MANIFEST.start_url).toBe("/");
+  });
+
+  it("declares 192 and 512 PNG icons", () => {
+    const sizes = (MANIFEST.icons ?? []).map((icon) => icon.sizes);
+    expect(sizes).toContain("192x192");
+    expect(sizes).toContain("512x512");
+    for (const icon of MANIFEST.icons ?? []) {
+      expect(icon.type).toBe("image/png");
+    }
+  });
+
+  it("points at icon files that actually exist in public/", () => {
+    for (const icon of MANIFEST.icons ?? []) {
+      const onDisk = resolve(`../../public${icon.src}`);
+      expect(existsSync(onDisk)).toBe(true);
+    }
+  });
+
+  it("the referenced apple-touch-icon exists", () => {
+    expect(
+      existsSync(resolve("../../public/assets/icons/apple-touch-icon.png")),
+    ).toBe(true);
+  });
+});

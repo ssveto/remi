@@ -24,6 +24,9 @@ export enum GameEventType {
   TURN_ENDED = "TURN_ENDED",
   PLAYER_TURN_STARTED = "PLAYER_TURN_STARTED",
 
+  // Prediction ("guess the round") events
+  PREDICTION_REVEAL = "PREDICTION_REVEAL",
+
   // Deck events
   DRAW_PILE_SHUFFLED = "DRAW_PILE_SHUFFLED",
   DRAW_PILE_EMPTY = "DRAW_PILE_EMPTY",
@@ -121,6 +124,12 @@ export interface GameOverEvent extends GameEvent {
   openedAndFinished: boolean;
 }
 
+export interface PredictionRevealEvent extends GameEvent {
+  type: GameEventType.PREDICTION_REVEAL;
+  /** Indices of the players who predicted they would win this round. */
+  predictors: number[];
+}
+
 // Union type of all possible events
 export type AnyGameEvent =
   | GameStartedEvent
@@ -133,7 +142,33 @@ export type AnyGameEvent =
   | TurnEndedEvent
   | PlayerTurnStartedEvent
   | DrawPileShuffledEvent
+  | PredictionRevealEvent
   | GameOverEvent;
+
+/**
+ * Maps each event type to its concrete payload, so `GameEventEmitter.on` can
+ * narrow the callback argument to exactly the event being subscribed to.
+ * Events without a dedicated payload interface fall back to the base
+ * {@link GameEvent}.
+ */
+export interface GameEventMap {
+  [GameEventType.GAME_STARTED]: GameStartedEvent;
+  [GameEventType.CARD_DRAWN_FROM_DECK]: CardDrawnEvent;
+  [GameEventType.CARD_DRAWN_FROM_DISCARD]: CardDrawnEvent;
+  [GameEventType.FINISHING_CARD]: CardDrawnEvent;
+  [GameEventType.CARD_DISCARDED]: CardDiscardedEvent;
+  [GameEventType.MELDS_LAID_DOWN]: MeldsLaidDownEvent;
+  [GameEventType.CARD_ADDED_TO_MELD]: CardAddedToMeldEvent;
+  [GameEventType.MELD_VALIDATION_RESULT]: MeldValidationResultEvent;
+  [GameEventType.HAND_REORDERED]: GameEvent;
+  [GameEventType.PHASE_CHANGED]: PhaseChangedEvent;
+  [GameEventType.TURN_ENDED]: TurnEndedEvent;
+  [GameEventType.PLAYER_TURN_STARTED]: PlayerTurnStartedEvent;
+  [GameEventType.DRAW_PILE_SHUFFLED]: DrawPileShuffledEvent;
+  [GameEventType.DRAW_PILE_EMPTY]: GameEvent;
+  [GameEventType.PREDICTION_REVEAL]: PredictionRevealEvent;
+  [GameEventType.GAME_OVER]: GameOverEvent;
+}
 
 /**
  * Simple event emitter for game events.
@@ -146,21 +181,26 @@ export class GameEventEmitter {
   /**
    * Subscribe to a specific event type.
    * WHY: Visual layer needs to react to specific state changes.
+   *
+   * The callback is narrowed to the concrete payload for `eventType` via
+   * {@link GameEventMap}. Internally listeners are stored against the erased
+   * `AnyGameEvent`, hence the single cast — callers stay fully typed.
    */
-  on(
-    eventType: GameEventType,
-    callback: (event: AnyGameEvent) => void,
+  on<T extends GameEventType>(
+    eventType: T,
+    callback: (event: GameEventMap[T]) => void,
   ): () => void {
     if (!this.listeners.has(eventType)) {
       this.listeners.set(eventType, []);
     }
-    this.listeners.get(eventType)!.push(callback);
+    const listener = callback as unknown as (event: AnyGameEvent) => void;
+    this.listeners.get(eventType)!.push(listener);
 
     // Return unsubscribe function
     return () => {
       const callbacks = this.listeners.get(eventType);
       if (callbacks) {
-        const index = callbacks.indexOf(callback);
+        const index = callbacks.indexOf(listener);
         if (index > -1) {
           callbacks.splice(index, 1);
         }

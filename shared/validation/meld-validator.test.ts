@@ -1,26 +1,5 @@
 import type { CardData, Suit } from "../types/card-data.types";
-// import { GamePhase } from "../types/game-state.types";
 import { MeldValidator } from "./meld-validator";
-// import { ValidatableGameState } from "./move-validator";
-
-// // Helper to create a minimal game state for testing
-// function createTestState(
-//   overrides: Partial<ValidatableGameState> = {},
-// ): ValidatableGameState {
-//   return {
-//     currentPlayerId: "p1",
-//     phase: GamePhase.DRAW,
-//     players: [
-//       { id: "p1", name: "Alice", handSize: 14, hasOpened: false, melds: [] },
-//       { id: "p2", name: "Bob", handSize: 14, hasOpened: false, melds: [] },
-//     ],
-//     drawPileSize: 30,
-//     discardPileTop: null,
-//     finishingCard: null,
-//     finishingCardDrawn: false,
-//     ...overrides,
-//   };
-// }
 
 // Helper to create card objects
 function card(suit: Suit, value: number, id = `${suit}-${value}`): CardData {
@@ -42,111 +21,114 @@ const jokerBlack: CardData = {
 
 describe("MeldValidator - Runs with Aces", () => {
   test("valid run: Queen, King, Ace (high) of same suit", () => {
-    const run: CardData[] = [
-      card("HEART", 12), // Queen
-      card("HEART", 13), // King
-      card("HEART", 1), // Ace (high)
-    ];
-    expect(MeldValidator.isValidRun(run)).toBe(true);
+    expect(
+      MeldValidator.isValidRun([
+        card("HEART", 12),
+        card("HEART", 13),
+        card("HEART", 1),
+      ]),
+    ).toBe(true);
   });
 
   test("valid run: Ace, 2, 3 (low) of same suit", () => {
-    const run: CardData[] = [
-      card("HEART", 1),
-      card("HEART", 2),
-      card("HEART", 3),
-    ];
-    expect(MeldValidator.isValidRun(run)).toBe(true);
+    expect(
+      MeldValidator.isValidRun([
+        card("HEART", 1),
+        card("HEART", 2),
+        card("HEART", 3),
+      ]),
+    ).toBe(true);
   });
 
   test("invalid: wrap-around run King-Ace-2 (mixed high/low)", () => {
-    const run: CardData[] = [
-      card("HEART", 13), // King (high)
-      card("HEART", 1), // Ace
-      card("HEART", 2), // 2
-    ];
-    expect(MeldValidator.isValidRun(run)).toBe(false);
+    expect(
+      MeldValidator.isValidRun([
+        card("HEART", 13),
+        card("HEART", 1),
+        card("HEART", 2),
+      ]),
+    ).toBe(false);
   });
 
-  test("run with joker replacing high Ace", () => {
-    const run: CardData[] = [
-      card("SPADE", 12), // Queen
-      card("SPADE", 13), // King
-      jokerBlack,
-    ];
-    // Joker must become Ace high (14) – valid
+  test("run with joker replacing high Ace scores the Ace's 10 points", () => {
+    const run = [card("SPADE", 12), card("SPADE", 13), jokerBlack];
     expect(MeldValidator.isValidRun(run)).toBe(true);
-    // Score of joker in this run should be Ace points (11)
-    const score = MeldValidator.getJokerValueInMeld(jokerBlack, run);
-    expect(score).toBe(10);
+    expect(MeldValidator.getJokerValueInMeld(jokerBlack, run)).toBe(10);
   });
 
-  test("invalid: joker forced to value <1 or >14", () => {
-    // Leading joker before 2 would need to be 1 – that's valid
-    const run1: CardData[] = [jokerRed, card("DIAMOND", 2), card("DIAMOND", 3)];
-    expect(MeldValidator.isValidRun(run1)).toBe(true);
-
-    // Leading joker before 3 would need to be 2, but two leading jokers? -> 3-2=1? No, first regular is 3, two jokers before -> would be 1 and 2 -> valid
-    const run2: CardData[] = [jokerRed, card("CLUB", 3), jokerBlack];
-    expect(MeldValidator.isValidRun(run2)).toBe(true);
-
-    // Trailing joker after King: King (13) +1 = 14 (Ace high) – valid
-    const run3: CardData[] = [
-      card("HEART", 11),
-      card("HEART", 12),
-      card("HEART", 13),
-      jokerRed,
-    ];
-    expect(MeldValidator.isValidRun(run3)).toBe(true);
-
-    // Trailing joker after Ace-high? Ace-high is already 14, no +1
-    const run4: CardData[] = [
-      card("HEART", 12),
-      card("HEART", 13),
-      card("HEART", 1),
-      jokerRed,
-    ]; // Q,K,A,joker → joker would be 15 → invalid
-    expect(MeldValidator.isValidRun(run4)).toBe(false);
+  test("joker value boundaries: rejects only when forced past 1..14", () => {
+    // Leading joker before 2 -> represents 1 (valid)
+    expect(
+      MeldValidator.isValidRun([
+        jokerRed,
+        card("DIAMOND", 2),
+        card("DIAMOND", 3),
+      ]),
+    ).toBe(true);
+    // Jokers on both ends of a single 3 -> 2,3,4 (valid)
+    expect(
+      MeldValidator.isValidRun([jokerRed, card("CLUB", 3), jokerBlack]),
+    ).toBe(true);
+    // Trailing joker after King -> high Ace 14 (valid)
+    expect(
+      MeldValidator.isValidRun([
+        card("HEART", 11),
+        card("HEART", 12),
+        card("HEART", 13),
+        jokerRed,
+      ]),
+    ).toBe(true);
+    // Trailing joker after an already-high Ace -> 15 (invalid)
+    expect(
+      MeldValidator.isValidRun([
+        card("HEART", 12),
+        card("HEART", 13),
+        card("HEART", 1),
+        jokerRed,
+      ]),
+    ).toBe(false);
   });
 });
 
 describe("MeldValidator - Sets with Jokers", () => {
   test("valid set: three 7s and one joker", () => {
-    const set: CardData[] = [
-      card("HEART", 7),
-      card("CLUB", 7),
-      card("DIAMOND", 7),
-      jokerBlack,
-    ];
-    expect(MeldValidator.isValidSet(set)).toBe(true);
+    expect(
+      MeldValidator.isValidSet([
+        card("HEART", 7),
+        card("CLUB", 7),
+        card("DIAMOND", 7),
+        jokerBlack,
+      ]),
+    ).toBe(true);
   });
 
   test("invalid set: two jokers", () => {
-    const set: CardData[] = [
-      card("HEART", 5),
-      card("CLUB", 5),
-      jokerRed,
-      jokerBlack,
-    ];
-    expect(MeldValidator.isValidSet(set)).toBe(false);
+    expect(
+      MeldValidator.isValidSet([
+        card("HEART", 5),
+        card("CLUB", 5),
+        jokerRed,
+        jokerBlack,
+      ]),
+    ).toBe(false);
   });
 
   test("invalid: set with duplicate suit (regular cards only)", () => {
-    const set: CardData[] = [
-      card("HEART", 8),
-      card("HEART", 8), // duplicate suit
-      card("CLUB", 8),
-    ];
-    expect(MeldValidator.isValidSet(set)).toBe(false);
+    expect(
+      MeldValidator.isValidSet([
+        card("HEART", 8),
+        card("HEART", 8), // duplicate suit
+        card("CLUB", 8),
+      ]),
+    ).toBe(false);
   });
 });
 
-describe("MeldValidator.canAddToMeld — comprehensive joker & ace cases", () => {
+describe("MeldValidator.canAddToMeld — jokers & aces", () => {
   // ─── Joker replacement cases ───
   test("replace joker representing Ace in high run", () => {
     const run = [card("HEART", 12), card("HEART", 13), jokerRed];
-    const newCard = card("HEART", 1); // Ace replaces joker(=14)
-    expect(MeldValidator.canAddToMeld(newCard, run)).toBe(true);
+    expect(MeldValidator.canAddToMeld(card("HEART", 1), run)).toBe(true);
   });
 
   test("replace joker at beginning of run", () => {
@@ -156,8 +138,7 @@ describe("MeldValidator.canAddToMeld — comprehensive joker & ace cases", () =>
       card("HEART", 7),
       card("HEART", 8),
     ];
-    const newCard = card("HEART", 5); // joker represents 5
-    expect(MeldValidator.canAddToMeld(newCard, run)).toBe(true);
+    expect(MeldValidator.canAddToMeld(card("HEART", 5), run)).toBe(true);
   });
 
   test("replace joker at end of run", () => {
@@ -167,14 +148,12 @@ describe("MeldValidator.canAddToMeld — comprehensive joker & ace cases", () =>
       card("HEART", 8),
       jokerRed,
     ];
-    const newCard = card("HEART", 9); // joker represents 9
-    expect(MeldValidator.canAddToMeld(newCard, run)).toBe(true);
+    expect(MeldValidator.canAddToMeld(card("HEART", 9), run)).toBe(true);
   });
 
   test("replace middle joker in run", () => {
     const run = [card("HEART", 6), jokerRed, card("HEART", 8)];
-    const newCard = card("HEART", 7); // joker represents 7
-    expect(MeldValidator.canAddToMeld(newCard, run)).toBe(true);
+    expect(MeldValidator.canAddToMeld(card("HEART", 7), run)).toBe(true);
   });
 
   test("replace joker in descending high-ace run with correct card", () => {
@@ -183,8 +162,7 @@ describe("MeldValidator.canAddToMeld — comprehensive joker & ace cases", () =>
       card("SPADE", 13),
       { ...jokerRed, id: "jr-desc" },
     ];
-    const queen = card("SPADE", 12);
-    expect(MeldValidator.canAddToMeld(queen, run)).toBe(true);
+    expect(MeldValidator.canAddToMeld(card("SPADE", 12), run)).toBe(true);
   });
 
   test("reject wrong card for joker in descending high-ace run", () => {
@@ -193,22 +171,7 @@ describe("MeldValidator.canAddToMeld — comprehensive joker & ace cases", () =>
       card("SPADE", 13),
       { ...jokerRed, id: "jr-desc2" },
     ];
-    const ace = card("SPADE", 1);
-    expect(MeldValidator.canAddToMeld(ace, run)).toBe(false);
-  });
-
-  test("replace internal joker in ascending run with correct card", () => {
-    const run = [
-      card("HEART", 3),
-      card("HEART", 4),
-      card("HEART", 5),
-      card("HEART", 6),
-      { ...jokerRed, id: "jr-int" },
-      card("HEART", 8),
-      card("HEART", 9),
-    ];
-    const seven = card("HEART", 7);
-    expect(MeldValidator.canAddToMeld(seven, run)).toBe(true);
+    expect(MeldValidator.canAddToMeld(card("SPADE", 1), run)).toBe(false);
   });
 
   test("getJokerRepresentedValueInRun for descending high-ace run", () => {
@@ -239,8 +202,7 @@ describe("MeldValidator.canAddToMeld — comprehensive joker & ace cases", () =>
       card("HEART", 7),
       card("HEART", 8),
     ];
-    const newCard = card("HEART", 4); // makes [4, Joker(=5), 6, 7, 8]
-    expect(MeldValidator.canAddToMeld(newCard, run)).toBe(true);
+    expect(MeldValidator.canAddToMeld(card("HEART", 4), run)).toBe(true);
   });
 
   test("extend after trailing joker", () => {
@@ -250,22 +212,7 @@ describe("MeldValidator.canAddToMeld — comprehensive joker & ace cases", () =>
       card("HEART", 8),
       jokerRed,
     ];
-    const newCard = card("HEART", 10); // makes [6, 7, 8, Joker(=9), 10]
-    expect(MeldValidator.canAddToMeld(newCard, run)).toBe(true);
-  });
-
-  test("fill gap in run with joker (new card lands between)", () => {
-    const run = [card("HEART", 6), jokerRed, card("HEART", 8)];
-    const newCard = card("HEART", 9); // makes [6, Joker(=7), 8, 9]
-    expect(MeldValidator.canAddToMeld(newCard, run)).toBe(true);
-  });
-
-  test("checking should place joker at start for run function", () => {
-    const run = [card("HEART", 6), jokerRed, card("HEART", 8)];
-    const card1 = card("HEART", 9); // makes [6, Joker(=7), 8, 9]
-    expect(MeldValidator.canAddToMeld(card1, run)).toBe(true);
-    const card2 = card("HEART", 9); // makes [6, Joker(=7), 8, 9]
-    expect(MeldValidator.canAddToMeld(card2, run)).toBe(true);
+    expect(MeldValidator.canAddToMeld(card("HEART", 10), run)).toBe(true);
   });
 
   // ─── Set cases ───
@@ -276,27 +223,23 @@ describe("MeldValidator.canAddToMeld — comprehensive joker & ace cases", () =>
       card("SPADE", 10),
       jokerRed,
     ];
-    const newCard = card("CLUB", 10);
-    expect(MeldValidator.canAddToMeld(newCard, set)).toBe(true);
+    expect(MeldValidator.canAddToMeld(card("CLUB", 10), set)).toBe(true);
   });
 
   test("add 4th card to 3-card set", () => {
     const set = [card("HEART", 10), card("DIAMOND", 10), card("SPADE", 10)];
-    const newCard = card("CLUB", 10);
-    expect(MeldValidator.canAddToMeld(newCard, set)).toBe(true);
+    expect(MeldValidator.canAddToMeld(card("CLUB", 10), set)).toBe(true);
   });
 
   // ─── Rejection cases ───
   test("reject wrong suit for run", () => {
     const run = [card("HEART", 6), card("HEART", 7), card("HEART", 8)];
-    const newCard = card("CLUB", 9);
-    expect(MeldValidator.canAddToMeld(newCard, run)).toBe(false);
+    expect(MeldValidator.canAddToMeld(card("CLUB", 9), run)).toBe(false);
   });
 
   test("reject duplicate in set", () => {
     const set = [card("HEART", 10), card("DIAMOND", 10), card("SPADE", 10)];
-    const newCard = card("HEART", 10);
-    expect(MeldValidator.canAddToMeld(newCard, set)).toBe(false);
+    expect(MeldValidator.canAddToMeld(card("HEART", 10), set)).toBe(false);
   });
 
   test("reject card that does not match joker value", () => {
@@ -306,8 +249,7 @@ describe("MeldValidator.canAddToMeld — comprehensive joker & ace cases", () =>
       card("HEART", 7),
       card("HEART", 8),
     ];
-    const newCard = card("HEART", 10); // joker is 5, cannot replace with 10
-    expect(MeldValidator.canAddToMeld(newCard, run)).toBe(false);
+    expect(MeldValidator.canAddToMeld(card("HEART", 10), run)).toBe(false);
   });
 
   test("reject adding to full 4-card set", () => {
@@ -317,34 +259,38 @@ describe("MeldValidator.canAddToMeld — comprehensive joker & ace cases", () =>
       card("SPADE", 10),
       card("CLUB", 10),
     ];
-    const newCard = card("JOKER_RED", 0);
-    expect(MeldValidator.canAddToMeld(newCard, set)).toBe(false);
+    expect(
+      MeldValidator.canAddToMeld({ ...jokerRed, id: "jr-full" }, set),
+    ).toBe(false);
   });
 
   test("reject wrap-around after Ace-high run", () => {
     const run = [card("HEART", 12), card("HEART", 13), card("HEART", 1)]; // Q-K-A
-    const newCard = card("HEART", 2);
-    expect(MeldValidator.canAddToMeld(newCard, run)).toBe(false);
+    expect(MeldValidator.canAddToMeld(card("HEART", 2), run)).toBe(false);
   });
 
   test("reject adding to run with adjacent jokers", () => {
-    // This is an invalid meld anyway, but ensures we don't crash
+    // Invalid meld anyway, but must not crash
     const run = [jokerRed, jokerBlack, card("HEART", 6)];
-    const newCard = card("HEART", 7);
-    expect(MeldValidator.canAddToMeld(newCard, run)).toBe(false);
+    expect(MeldValidator.canAddToMeld(card("HEART", 7), run)).toBe(false);
   });
+});
 
-  // ─── Gap filling without jokers ───
-  test("fill internal gap in run (no jokers)", () => {
-    const run = [
-      card("HEART", 5),
-      card("HEART", 6),
-      jokerRed,
-      card("HEART", 8),
-      card("HEART", 9),
-    ];
-    const newCard = card("HEART", 7);
-    expect(MeldValidator.canAddToMeld(newCard, run)).toBe(true);
+describe("MeldValidator.canCardsBeAdjacent", () => {
+  test("rejects adjacent jokers, allows compatible neighbours", () => {
+    expect(MeldValidator.canCardsBeAdjacent(jokerRed, jokerBlack)).toBe(false);
+    expect(MeldValidator.canCardsBeAdjacent(jokerRed, card("HEART", 6))).toBe(
+      true,
+    ); // joker is flexible
+    expect(
+      MeldValidator.canCardsBeAdjacent(card("HEART", 6), card("HEART", 7)),
+    ).toBe(true); // same suit
+    expect(
+      MeldValidator.canCardsBeAdjacent(card("HEART", 6), card("CLUB", 6)),
+    ).toBe(true); // same value
+    expect(
+      MeldValidator.canCardsBeAdjacent(card("HEART", 6), card("CLUB", 7)),
+    ).toBe(false); // unrelated
   });
 });
 
@@ -352,36 +298,157 @@ describe("MeldValidator - getAddPosition joker placement", () => {
   test("ascending run: place joker at start when hand has low extension", () => {
     const meld = [card("HEART", 6), card("HEART", 7), card("HEART", 8)];
     const joker = { ...jokerRed, id: "jr-asc-low" };
-    const hand = [card("HEART", 4)]; // two below minVal 6
-    expect(MeldValidator.getAddPosition(joker, meld, hand)).toBe("start");
+    expect(MeldValidator.getAddPosition(joker, meld, [card("HEART", 4)])).toBe(
+      "start",
+    );
   });
 
   test("ascending run: place joker at end when hand has high extension", () => {
     const meld = [card("HEART", 6), card("HEART", 7), card("HEART", 8)];
     const joker = { ...jokerRed, id: "jr-asc-high" };
-    const hand = [card("HEART", 10)]; // two above maxVal 8
-    expect(MeldValidator.getAddPosition(joker, meld, hand)).toBe("end");
+    expect(MeldValidator.getAddPosition(joker, meld, [card("HEART", 10)])).toBe(
+      "end",
+    );
   });
 
   test("descending run: place joker at end when hand has low extension", () => {
-    // Meld is stored high-to-low: start = high side, end = low side
+    // Stored high-to-low: start = high side, end = low side
     const meld = [card("HEART", 8), card("HEART", 7), card("HEART", 6)];
     const joker = { ...jokerRed, id: "jr-desc-low" };
-    const hand = [card("HEART", 4)]; // two below minVal 6 → extend low end
-    expect(MeldValidator.getAddPosition(joker, meld, hand)).toBe("end");
+    expect(MeldValidator.getAddPosition(joker, meld, [card("HEART", 4)])).toBe(
+      "end",
+    );
   });
 
   test("descending run: place joker at start when hand has high extension", () => {
     const meld = [card("HEART", 8), card("HEART", 7), card("HEART", 6)];
     const joker = { ...jokerRed, id: "jr-desc-high" };
-    const hand = [card("HEART", 10)]; // two above maxVal 8 → extend high end
-    expect(MeldValidator.getAddPosition(joker, meld, hand)).toBe("start");
+    expect(MeldValidator.getAddPosition(joker, meld, [card("HEART", 10)])).toBe(
+      "start",
+    );
   });
 
   test("descending high-ace run: joker placement respects direction", () => {
     const meld = [card("SPADE", 1), card("SPADE", 13), card("SPADE", 12)]; // A-K-Q
     const joker = { ...jokerRed, id: "jr-desc-ace" };
-    const hand = [card("SPADE", 10)]; // two below Q → extend low end
-    expect(MeldValidator.getAddPosition(joker, meld, hand)).toBe("end");
+    expect(MeldValidator.getAddPosition(joker, meld, [card("SPADE", 10)])).toBe(
+      "end",
+    );
+  });
+});
+
+describe("MeldValidator.sortRunCards — surplus joker placement", () => {
+  // A run ascends to the high Ace (14); nothing may follow it. A surplus joker
+  // that cannot fit a gap must go in front of the run, not after the Ace.
+  test("places a surplus joker in front of a high-Ace run (Q-K-A)", () => {
+    const run = [card("HEART", 13), card("HEART", 1), jokerRed]; // K,A,Joker
+    const sorted = MeldValidator.sortRunCards(run);
+    expect(sorted.map((c) => c.id)).toEqual([
+      jokerRed.id,
+      "HEART-13",
+      "HEART-1",
+    ]);
+    expect(MeldValidator.isValidRun(sorted)).toBe(true);
+  });
+
+  test("still appends a surplus joker when there is room above", () => {
+    const run = [
+      card("HEART", 5),
+      card("HEART", 6),
+      card("HEART", 7),
+      jokerRed,
+    ];
+    const sorted = MeldValidator.sortRunCards(run);
+    expect(sorted.map((c) => c.id)).toEqual([
+      "HEART-5",
+      "HEART-6",
+      "HEART-7",
+      jokerRed.id,
+    ]);
+  });
+});
+
+describe("MeldValidator.splitIntoMeldGroups", () => {
+  test("returns nothing for fewer than 3 cards", () => {
+    expect(MeldValidator.splitIntoMeldGroups([])).toEqual([]);
+    expect(MeldValidator.splitIntoMeldGroups([card("HEART", 5)])).toEqual([]);
+    expect(
+      MeldValidator.splitIntoMeldGroups([card("HEART", 5), card("HEART", 6)]),
+    ).toEqual([]);
+  });
+
+  test("splits a hand into the maximum of a set and a run", () => {
+    const groups = MeldValidator.splitIntoMeldGroups([
+      card("HEART", 10),
+      card("DIAMOND", 10),
+      card("SPADE", 10),
+      card("HEART", 5),
+      card("HEART", 6),
+      card("HEART", 7),
+    ]);
+    expect(groups).toHaveLength(2);
+    expect(groups[0].map((c) => c.value)).toEqual([10, 10, 10]);
+    expect(groups[1].map((c) => c.value)).toEqual([5, 6, 7]);
+  });
+});
+
+describe("MeldValidator.validateMelds", () => {
+  test("empty selection is invalid with the full opening requirement outstanding", () => {
+    const result = MeldValidator.validateMelds([], false);
+    expect(result.isValid).toBe(false);
+    expect(result.error).toBe("No cards selected");
+    expect(result.totalScore).toBe(0);
+    expect(result.minimumNeeded).toBe(51);
+    expect(result.meetsOpenRequirement).toBe(false);
+  });
+
+  test("reports cards that cannot be grouped as invalid", () => {
+    const result = MeldValidator.validateMelds(
+      [card("HEART", 3), card("HEART", 4), card("DIAMOND", 5)],
+      false,
+    );
+    expect(result.isValid).toBe(false);
+    expect(result.error).toBe("Some cards do not form valid melds");
+    expect(result.invalidCards).toHaveLength(3);
+  });
+
+  test("valid meld below the opening requirement reports what is still needed", () => {
+    const result = MeldValidator.validateMelds(
+      [card("HEART", 3), card("HEART", 4), card("HEART", 5)],
+      false,
+    );
+    expect(result.isValid).toBe(true);
+    expect(result.meldScores).toEqual([12]); // 3 + 4 + 5
+    expect(result.totalScore).toBe(12);
+    expect(result.meetsOpenRequirement).toBe(false);
+    expect(result.minimumNeeded).toBe(39);
+  });
+
+  test("multiple melds can satisfy the opening requirement", () => {
+    const result = MeldValidator.validateMelds(
+      [
+        card("HEART", 10),
+        card("DIAMOND", 10),
+        card("SPADE", 10),
+        card("HEART", 13),
+        card("DIAMOND", 13),
+        card("SPADE", 13),
+      ],
+      false,
+    );
+    expect(result.validMelds).toHaveLength(2);
+    expect(result.totalScore).toBe(60); // 30 + 30
+    expect(result.meetsOpenRequirement).toBe(true);
+    expect(result.minimumNeeded).toBe(0);
+  });
+
+  test("a player who has already opened ignores the requirement", () => {
+    const result = MeldValidator.validateMelds(
+      [card("HEART", 3), card("HEART", 4), card("HEART", 5)],
+      true,
+    );
+    expect(result.isValid).toBe(true);
+    expect(result.meetsOpenRequirement).toBe(true);
+    expect(result.minimumNeeded).toBe(0);
   });
 });

@@ -29,6 +29,9 @@ export const ENV = {
   // Server
   NODE_ENV: process.env.NODE_ENV || "development",
   PORT: parseInt(process.env.PORT || "3000", 10),
+  // Interface to bind. Empty = sensible default by environment: 127.0.0.1 in
+  // development, 0.0.0.0 in production (so containers can accept connections).
+  HOST: process.env.HOST || "",
 
   // CORS
   CORS_ORIGIN: process.env.CORS_ORIGIN || "http://localhost:5173",
@@ -36,7 +39,10 @@ export const ENV = {
     process.env.DATABASE_URL ||
     "postgresql://remi:remi@localhost:5432/remi_dev",
   TRUST_PROXY_HOPS: parseInt(process.env.TRUST_PROXY_HOPS || "0", 10),
-  VOICE_CLIP_MAX_SECONDS: parseInt(process.env.VOICE_CLIP_MAX_SECONDS || "5", 10),
+  VOICE_CLIP_MAX_SECONDS: parseInt(
+    process.env.VOICE_CLIP_MAX_SECONDS || "5",
+    10,
+  ),
 
   // Game settings (can override defaults)
   MAX_ROOMS: parseInt(process.env.MAX_ROOMS || "1000", 10),
@@ -75,112 +81,145 @@ export const ENV = {
     10,
   ),
   // Socket.io connection caps (DoS bounding)
-    MAX_SOCKET_CONNECTIONS: parseInt(
-      process.env.MAX_SOCKET_CONNECTIONS || "1000",
-      10,
-    ),
-    MAX_SOCKET_CONNECTIONS_PER_IP: parseInt(
-      process.env.MAX_SOCKET_CONNECTIONS_PER_IP || "50",
-      10,
-    ),
+  MAX_SOCKET_CONNECTIONS: parseInt(
+    process.env.MAX_SOCKET_CONNECTIONS || "1000",
+    10,
+  ),
+  MAX_SOCKET_CONNECTIONS_PER_IP: parseInt(
+    process.env.MAX_SOCKET_CONNECTIONS_PER_IP || "50",
+    10,
+  ),
   // AI worker pool
-    // Number of worker_threads used for AI decisions.
-    // 0 (default) = use os.availableParallelism() (or os.cpus().length as fallback).
-    // Set to a positive integer to pin the pool size (e.g. 1 for a 2-core VPS).
-    AI_WORKER_POOL_SIZE: parseInt(
-      process.env.AI_WORKER_POOL_SIZE || "0",
-      10,
-    ),
+  // Number of worker_threads used for AI decisions.
+  // 0 (default) = use os.availableParallelism() (or os.cpus().length as fallback).
+  // Set to a positive integer to pin the pool size (e.g. 1 for a 2-core VPS).
+  AI_WORKER_POOL_SIZE: parseInt(process.env.AI_WORKER_POOL_SIZE || "0", 10),
   // Auth / JWT
-    JWT_SECRET: process.env.JWT_SECRET || "",
-    OAUTH_GOOGLE_CLIENT_ID: process.env.OAUTH_GOOGLE_CLIENT_ID || "",
-    OAUTH_GOOGLE_CLIENT_SECRET: process.env.OAUTH_GOOGLE_CLIENT_SECRET || "",
-    OAUTH_GOOGLE_CALLBACK_URL:
-      process.env.OAUTH_GOOGLE_CALLBACK_URL ||
-      "http://localhost:3000/api/auth/google/callback",
-    OAUTH_FRONTEND_REDIRECT_URL:
+  JWT_SECRET: process.env.JWT_SECRET || "",
+  OAUTH_GOOGLE_CLIENT_ID: process.env.OAUTH_GOOGLE_CLIENT_ID || "",
+  OAUTH_GOOGLE_CLIENT_SECRET: process.env.OAUTH_GOOGLE_CLIENT_SECRET || "",
+  OAUTH_GOOGLE_CALLBACK_URL:
+    process.env.OAUTH_GOOGLE_CALLBACK_URL ||
+    "http://localhost:3000/api/auth/google/callback",
+  OAUTH_FRONTEND_REDIRECT_URL:
     process.env.OAUTH_FRONTEND_REDIRECT_URL || "http://localhost:5173",
-    REFRESH_TOKEN_EXPIRY_DAYS: parseInt(process.env.REFRESH_TOKEN_EXPIRY_DAYS || "90", 10),
-
+  REFRESH_TOKEN_EXPIRY_DAYS: parseInt(
+    process.env.REFRESH_TOKEN_EXPIRY_DAYS || "90",
+    10,
+  ),
 } as const;
 export const AVATAR_UPLOAD_PATH = path.join(SERVER_ROOT, "uploads", "avatars");
 if (!fs.existsSync(AVATAR_UPLOAD_PATH)) {
   fs.mkdirSync(AVATAR_UPLOAD_PATH, { recursive: true });
-
 }
 /**
- * Validate environment configuration
+ * The subset of ENV that validateEnv inspects. Typed structurally (rather than
+ * `typeof ENV`) so tests can pass a plain object literal with overridden fields
+ * without fighting the `as const` literal types.
  */
-export function validateEnv(): void {
+export interface EnvValidationInput {
+  NODE_ENV: string;
+  PORT: number;
+  CORS_ORIGIN: string;
+  DATABASE_URL: string;
+  TRUST_PROXY_HOPS: number;
+  MAX_ROOMS: number;
+  MAX_PLAYERS_PER_ROOM: number;
+  AI_WORKER_POOL_SIZE: number;
+  MAX_SOCKET_CONNECTIONS: number;
+  MAX_SOCKET_CONNECTIONS_PER_IP: number;
+  JWT_SECRET: string;
+  VOICE_CLIP_MAX_SECONDS: number;
+}
+
+/**
+ * Validate environment configuration.
+ *
+ * Returns the list of validation errors (empty when valid). The caller decides
+ * what to do with them — index.ts logs and exits — which keeps this pure and
+ * unit-testable instead of terminating the process from inside the validator.
+ */
+export function validateEnv(env: EnvValidationInput = ENV): string[] {
   const errors: string[] = [];
 
-  if (ENV.CORS_ORIGIN === "*") {
+  if (env.CORS_ORIGIN === "*") {
     errors.push("CORS_ORIGIN cannot be '*' when credentials are enabled");
   }
 
-  if (ENV.NODE_ENV === "production" && ENV.CORS_ORIGIN.includes(".trycloudflare.com")) {
+  if (
+    env.NODE_ENV === "production" &&
+    env.CORS_ORIGIN.includes(".trycloudflare.com")
+  ) {
     errors.push("CORS_ORIGIN cannot contain .trycloudflare.com in production");
   }
 
-  if (ENV.NODE_ENV === "production" && !ENV.DATABASE_URL.includes("sslmode=")) {
-      errors.push("DATABASE_URL must include ?sslmode= in production (e.g. sslmode=require)");
-    }
+  if (env.NODE_ENV === "production" && !env.DATABASE_URL.includes("sslmode=")) {
+    errors.push(
+      "DATABASE_URL must include ?sslmode= in production (e.g. sslmode=require)",
+    );
+  }
 
-  if (ENV.PORT < 1 || ENV.PORT > 65535) {
+  if (env.PORT < 1 || env.PORT > 65535) {
     errors.push("PORT must be between 1 and 65535");
   }
-  if (!Number.isInteger(ENV.TRUST_PROXY_HOPS) || ENV.TRUST_PROXY_HOPS < 0 || ENV.TRUST_PROXY_HOPS > 10) {
-      errors.push("TRUST_PROXY_HOPS must be an integer between 0 and 10 (0 = not behind a proxy; set to the exact number of reverse proxies in front of the server)");
-    }
+  if (
+    !Number.isInteger(env.TRUST_PROXY_HOPS) ||
+    env.TRUST_PROXY_HOPS < 0 ||
+    env.TRUST_PROXY_HOPS > 10
+  ) {
+    errors.push(
+      "TRUST_PROXY_HOPS must be an integer between 0 and 10 (0 = not behind a proxy; set to the exact number of reverse proxies in front of the server)",
+    );
+  }
 
-  if (ENV.MAX_ROOMS < 1) {
+  if (env.MAX_ROOMS < 1) {
     errors.push("MAX_ROOMS must be at least 1");
   }
 
   if (
-    ENV.MAX_PLAYERS_PER_ROOM < GAME_CONFIG.MIN_PLAYERS ||
-    ENV.MAX_PLAYERS_PER_ROOM > GAME_CONFIG.MAX_PLAYERS
+    env.MAX_PLAYERS_PER_ROOM < GAME_CONFIG.MIN_PLAYERS ||
+    env.MAX_PLAYERS_PER_ROOM > GAME_CONFIG.MAX_PLAYERS
   ) {
     errors.push(
       `MAX_PLAYERS_PER_ROOM must be between ${GAME_CONFIG.MIN_PLAYERS} and ${GAME_CONFIG.MAX_PLAYERS}`,
     );
   }
   if (
-      !Number.isInteger(ENV.AI_WORKER_POOL_SIZE) ||
-      ENV.AI_WORKER_POOL_SIZE < 0
-    ) {
-      errors.push("AI_WORKER_POOL_SIZE must be a non-negative integer (0 = auto)");
+    !Number.isInteger(env.AI_WORKER_POOL_SIZE) ||
+    env.AI_WORKER_POOL_SIZE < 0
+  ) {
+    errors.push(
+      "AI_WORKER_POOL_SIZE must be a non-negative integer (0 = auto)",
+    );
   }
   if (
-      !Number.isInteger(ENV.MAX_SOCKET_CONNECTIONS) ||
-      ENV.MAX_SOCKET_CONNECTIONS < 1
-    ) {
-      errors.push("MAX_SOCKET_CONNECTIONS must be a positive integer");
-    }
-    if (
-      !Number.isInteger(ENV.MAX_SOCKET_CONNECTIONS_PER_IP) ||
-      ENV.MAX_SOCKET_CONNECTIONS_PER_IP < 1
-    ) {
-      errors.push("MAX_SOCKET_CONNECTIONS_PER_IP must be a positive integer");
-    }
-  if (!ENV.DATABASE_URL.startsWith("postgresql://")) {
-     errors.push("DATABASE_URL must start with 'postgresql://'");
-   }
-   if (!ENV.JWT_SECRET) {
-      errors.push("JWT_SECRET is required");
-    } else if (ENV.JWT_SECRET.length < 32) {
-      errors.push("JWT_SECRET must be at least 32 characters (use: openssl rand -hex 32)");
-    }
-
-   if (ENV.VOICE_CLIP_MAX_SECONDS < 1 || ENV.VOICE_CLIP_MAX_SECONDS > 30) {
-       errors.push("VOICE_CLIP_MAX_SECONDS must be between 1 and 30");
-     }
-  if (errors.length > 0) {
-    console.error({ errors }, "Environment validation failed");
-    process.exit(1);
+    !Number.isInteger(env.MAX_SOCKET_CONNECTIONS) ||
+    env.MAX_SOCKET_CONNECTIONS < 1
+  ) {
+    errors.push("MAX_SOCKET_CONNECTIONS must be a positive integer");
+  }
+  if (
+    !Number.isInteger(env.MAX_SOCKET_CONNECTIONS_PER_IP) ||
+    env.MAX_SOCKET_CONNECTIONS_PER_IP < 1
+  ) {
+    errors.push("MAX_SOCKET_CONNECTIONS_PER_IP must be a positive integer");
+  }
+  if (!env.DATABASE_URL.startsWith("postgresql://")) {
+    errors.push("DATABASE_URL must start with 'postgresql://'");
+  }
+  if (!env.JWT_SECRET) {
+    errors.push("JWT_SECRET is required");
+  } else if (env.JWT_SECRET.length < 32) {
+    errors.push(
+      "JWT_SECRET must be at least 32 characters (use: openssl rand -hex 32)",
+    );
   }
 
-  console.info("Environment validation passed");
+  if (env.VOICE_CLIP_MAX_SECONDS < 1 || env.VOICE_CLIP_MAX_SECONDS > 30) {
+    errors.push("VOICE_CLIP_MAX_SECONDS must be between 1 and 30");
+  }
+
+  return errors;
 }
 
 /**

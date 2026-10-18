@@ -1,6 +1,54 @@
 import { LayoutManager } from "../lib/layout-manager";
 import Phaser from "phaser";
 import { FONT_FAMILIES } from "../lib/fonts";
+import { getActivePalette, hex, lighten } from "../lib/palette";
+import {
+  bilingualLines,
+  detectInstallEnvironment,
+  getInstallGuide,
+  type InstallIcon,
+} from "../lib/install-guide";
+
+/** Inline SVG for each guide step icon, sized to sit next to the text. */
+function installIconSvg(icon?: InstallIcon): string {
+  const wrapper = (body: string, color: string) =>
+    `<svg xmlns="http://www.w3.org/2000/svg" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="${color}" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="vertical-align: middle; margin: 0 6px 0 0; display: inline-block;">${body}</svg>`;
+
+  switch (icon) {
+    case "share":
+      // Share: square with an arrow leaving the top.
+      return wrapper(
+        '<path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"></path><polyline points="16 6 12 2 8 6"></polyline><line x1="12" y1="2" x2="12" y2="15"></line>',
+        "#2196F3",
+      );
+    case "add":
+      // Add to Home Screen: plus inside a square.
+      return wrapper(
+        '<rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect><line x1="12" y1="8" x2="12" y2="16"></line><line x1="8" y1="12" x2="16" y2="12"></line>',
+        "#ffffff",
+      );
+    case "menu":
+      // Browser menu: three dots.
+      return wrapper(
+        '<circle cx="5" cy="12" r="1.6"></circle><circle cx="12" cy="12" r="1.6"></circle><circle cx="19" cy="12" r="1.6"></circle>',
+        "#ffffff",
+      );
+    case "open-in-browser":
+      // Open in browser: arrow leaving a frame.
+      return wrapper(
+        '<path d="M15 3h6v6"></path><path d="M10 14 21 3"></path><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>',
+        "#2196F3",
+      );
+    case "app":
+      // Launch from home screen: rounded app glyph.
+      return wrapper(
+        '<rect x="4" y="4" width="16" height="16" rx="4"></rect><circle cx="12" cy="12" r="3"></circle>',
+        "#4ade80",
+      );
+    default:
+      return "";
+  }
+}
 
 export class UIScene extends Phaser.Scene {
   private fullScreenButton!: Phaser.GameObjects.Container;
@@ -8,11 +56,27 @@ export class UIScene extends Phaser.Scene {
   private fullscreenHint!: Phaser.GameObjects.Container;
   private orientationOverlay!: Phaser.GameObjects.Container;
   private orientationPhoneIcon!: Phaser.GameObjects.Container;
+  /** Whether the scene was already raised for the current overlay visibility. */
+  private overlaysRaised: boolean = false;
   private layoutManager!: LayoutManager;
   private boundResize!: () => void;
   private boundOrientationChange!: () => void;
   private isIOS: boolean = false;
   private isStandalone: boolean = false;
+
+  /** Theme gold + a lighter hover variant, read live from the active palette. */
+  private get gold(): number {
+    return getActivePalette().gold;
+  }
+  private get goldLight(): number {
+    return lighten(getActivePalette().gold, 0.2);
+  }
+  private get panel(): number {
+    return getActivePalette().surface;
+  }
+  private get panelAlt(): number {
+    return lighten(getActivePalette().surface, 0.06);
+  }
 
   constructor() {
     super({ key: "UIScene" });
@@ -28,7 +92,7 @@ export class UIScene extends Phaser.Scene {
         navigator.maxTouchPoints > 1);
 
     this.isStandalone =
-      (window.navigator as any).standalone === true ||
+      window.navigator.standalone === true ||
       window.matchMedia("(display-mode: standalone)").matches;
 
     this.createFullScreenButton();
@@ -57,9 +121,15 @@ export class UIScene extends Phaser.Scene {
   }
 
   update(): void {
-    if (this.orientationOverlay?.visible || this.fullscreenHint?.visible) {
+    // Raise the UI above the game once per visibility transition. Calling
+    // bringToTop every frame churns the scene display list for no benefit.
+    const shouldRaise = !!(
+      this.orientationOverlay?.visible || this.fullscreenHint?.visible
+    );
+    if (shouldRaise && !this.overlaysRaised) {
       this.scene.bringToTop("UIScene");
     }
+    this.overlaysRaised = shouldRaise;
   }
 
   private onFullscreenChange(): void {
@@ -74,7 +144,7 @@ export class UIScene extends Phaser.Scene {
     const cornerY = metrics.safeZone.top;
 
     const buttonX = cornerX - 50;
-    const buttonY = cornerY + metrics.safeZone.height * 0.20;
+    const buttonY = cornerY + metrics.safeZone.height * 0.2;
 
     this.checkOrientation(gameSize);
     if (this.scale.isFullscreen) {
@@ -107,12 +177,8 @@ export class UIScene extends Phaser.Scene {
 
     // Update the fullscreen hint overlay to cover the current screen size
     if (this.fullscreenHint) {
-      const bg = this.fullscreenHint.getAt(
-        0,
-      ) as Phaser.GameObjects.Rectangle;
-      const text = this.fullscreenHint.getAt(
-        1,
-      ) as Phaser.GameObjects.Text;
+      const bg = this.fullscreenHint.getAt(0) as Phaser.GameObjects.Rectangle;
+      const text = this.fullscreenHint.getAt(1) as Phaser.GameObjects.Text;
       if (bg && text) {
         bg.setSize(gameSize.width, gameSize.height);
         text.setPosition(gameSize.width / 2, gameSize.height / 2);
@@ -122,7 +188,9 @@ export class UIScene extends Phaser.Scene {
 
     // Update orientation overlay
     if (this.orientationOverlay) {
-      const bg = this.orientationOverlay.getAt(0) as Phaser.GameObjects.Rectangle;
+      const bg = this.orientationOverlay.getAt(
+        0,
+      ) as Phaser.GameObjects.Rectangle;
       const text = this.orientationOverlay.getAt(2) as Phaser.GameObjects.Text;
       if (bg && text) {
         bg.setSize(gameSize.width, gameSize.height);
@@ -153,7 +221,7 @@ export class UIScene extends Phaser.Scene {
       .setShadow(0, 2, "#000000", 3, true, true);
 
     if ("letterSpacing" in label.style) {
-      (label.style as any).letterSpacing = 1;
+      label.style.letterSpacing = 1;
       label.updateText();
     }
 
@@ -174,7 +242,7 @@ export class UIScene extends Phaser.Scene {
 
     const setButtonHovered = (hovered: boolean) => {
       this.drawFullScreenButtonBg(bg, btnWidth, btnHeight, hovered);
-      label.setColor(hovered ? "#ffe66d" : "#ffffff");
+      label.setColor(hovered ? hex(this.goldLight) : "#ffffff");
     };
     setButtonHovered(false);
 
@@ -223,7 +291,7 @@ export class UIScene extends Phaser.Scene {
       .on("pointerup", () => {
         resetPress();
         if (this.isIOS && !this.isStandalone) {
-          this.showIOSInstallInstructions();
+          this.showInstallInstructions();
           return;
         }
         if (this.scale.isFullscreen) {
@@ -248,7 +316,7 @@ export class UIScene extends Phaser.Scene {
     g.clear();
 
     // Soft gold glow behind the panel, same accent used by the arrow/hint
-    g.fillStyle(0xffd93d, hovered ? 0.25 : 0.12);
+    g.fillStyle(this.gold, hovered ? 0.25 : 0.12);
     g.fillRoundedRect(
       -width / 2 - 4,
       -height / 2 - 4,
@@ -257,10 +325,10 @@ export class UIScene extends Phaser.Scene {
       radius + 4,
     );
 
-    g.fillStyle(hovered ? 0x1c2f3f : 0x0f1b26, 0.92);
+    g.fillStyle(hovered ? this.panelAlt : this.panel, 0.92);
     g.fillRoundedRect(-width / 2, -height / 2, width, height, radius);
 
-    g.lineStyle(2, hovered ? 0xffe66d : 0xffd93d, 1);
+    g.lineStyle(2, hovered ? this.goldLight : this.gold, 1);
     g.strokeRoundedRect(-width / 2, -height / 2, width, height, radius);
   }
 
@@ -268,7 +336,7 @@ export class UIScene extends Phaser.Scene {
     const half = size / 2;
     const arm = size * 0.45;
     g.clear();
-    g.lineStyle(3, 0xffd93d, 1);
+    g.lineStyle(3, this.gold, 1);
 
     const corners: [number, number, number, number, number, number][] = [
       [-half + arm, -half, -half, -half, -half, -half + arm],
@@ -324,7 +392,7 @@ export class UIScene extends Phaser.Scene {
     arrow.fillTriangle(18, -36, 18, 36, 75, 0);
 
     // Solid gold arrow on top
-    arrow.fillStyle(0xffd93d, 1);
+    arrow.fillStyle(this.gold, 1);
     arrow.fillRect(-52, -6, 75, 12);
     arrow.fillTriangle(22, -27, 22, 27, 67, 0);
     arrow.lineStyle(2, 0xffffff, 0.9);
@@ -374,13 +442,13 @@ export class UIScene extends Phaser.Scene {
 
     // The phone body — this is the piece that actually rotates
     const phone = this.add.graphics();
-    phone.fillStyle(0x0f1b26, 1);
+    phone.fillStyle(this.panel, 1);
     phone.fillRoundedRect(-phoneW / 2, -phoneH / 2, phoneW, phoneH, radius);
-    phone.lineStyle(4, 0xffd93d, 1);
+    phone.lineStyle(4, this.gold, 1);
     phone.strokeRoundedRect(-phoneW / 2, -phoneH / 2, phoneW, phoneH, radius);
 
     // Screen
-    phone.fillStyle(0x1c2f3f, 1);
+    phone.fillStyle(this.panelAlt, 1);
     phone.fillRoundedRect(
       -phoneW / 2 + 8,
       -phoneH / 2 + 14,
@@ -390,7 +458,7 @@ export class UIScene extends Phaser.Scene {
     );
 
     // Home indicator bar (also doubles as an "up" cue so the rotation reads clearly)
-    phone.fillStyle(0xffd93d, 1);
+    phone.fillStyle(this.gold, 1);
     phone.fillRoundedRect(-10, phoneH / 2 - 8, 20, 4, 2);
 
     // Curved arrow behind it — hints at *which way* to rotate, stays static
@@ -413,9 +481,12 @@ export class UIScene extends Phaser.Scene {
     const headY = Math.sin(headAngle) * arcRadius;
     arrow.fillStyle(0xffffff, 0.8);
     arrow.fillTriangle(
-      headX - 11, headY - 3,
-      headX + 3, headY - 13,
-      headX + 7, headY + 6,
+      headX - 11,
+      headY - 3,
+      headX + 3,
+      headY - 13,
+      headX + 7,
+      headY + 6,
     );
 
     const container = this.add.container(0, 0, [arrow, phone]);
@@ -463,26 +534,65 @@ export class UIScene extends Phaser.Scene {
     }
   }
 
-  private showIOSInstallInstructions(): void {
+  private showInstallInstructions(): void {
     const { width, height } = this.scale.gameSize;
 
-    // Inline Safari Share SVG structure
-    const safariShareSvg = `
-      <svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#2196F3" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="vertical-align: middle; margin: 0 4px; display: inline-block;">
-        <path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"></path>
-        <polyline points="16 6 12 2 8 6"></polyline>
-        <line x1="12" y1="2" x2="12" y2="15"></line>
-      </svg>
-    `;
+    // Pick the steps that match this exact browser/device/iOS version.
+    const env = detectInstallEnvironment({
+      userAgent: navigator.userAgent,
+      maxTouchPoints: navigator.maxTouchPoints,
+      standalone: (navigator as { standalone?: boolean }).standalone,
+      displayModeStandalone: window.matchMedia("(display-mode: standalone)")
+        .matches,
+    });
+    const guide = getInstallGuide(env);
 
-    // Inline Add to Home Screen (Plus in a square) SVG structure
-    const addToHomeSvg = `
-      <svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="vertical-align: middle; margin: 0 4px; display: inline-block;">
-        <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
-        <line x1="12" y1="8" x2="12" y2="16"></line>
-        <line x1="8" y1="12" x2="16" y2="12"></line>
-      </svg>
-    `;
+    // Croatian line first, English line underneath, for every string.
+    const [titleHr, titleEn] = bilingualLines(guide.title);
+    const [introHr, introEn] = bilingualLines(guide.intro);
+
+    const stepItems = guide.steps
+      .map((step) => {
+        const [hr, en] = bilingualLines(step.text);
+        return `
+            <li style="margin-bottom: 18px;">
+              ${installIconSvg(step.icon)}
+              <span style="display: block; color: #ffffff;">${hr}</span>
+              <span style="display: block; color: #9aa3b2; font-size: 0.85em; margin-top: 2px;">${en}</span>
+            </li>`;
+      })
+      .join("");
+
+    let noteHtml = "";
+    if (guide.note) {
+      const [hr, en] = bilingualLines(guide.note);
+      noteHtml = `
+          <p style="font-size: 16px; color: #f0b429; line-height: 1.4; margin: 0 0 24px;">
+            ${hr}<br><span style="color: #c9a227;">${en}</span>
+          </p>`;
+    }
+
+    // Only the flows that must switch to Safari need the copy-the-URL helper;
+    // browsers with their own Add to Home Screen don't.
+    const showCopyLink =
+      guide.kind === "ios-in-app" || guide.kind === "ios-open-in-safari";
+    const copyHtml = showCopyLink
+      ? `
+          <button id="copy-ios-link" style="
+            background: transparent;
+            color: #2196F3;
+            border: 2px solid #2196F3;
+            padding: 12px 24px;
+            border-radius: 8px;
+            cursor: pointer;
+            font-weight: bold;
+            font-size: 18px;
+            margin-bottom: 16px;
+            width: 100%;
+          ">
+            Kopiraj link / Copy link
+          </button>`
+      : "";
 
     const htmlContent = `
       <div id="ios-instructions-mask" style="
@@ -501,64 +611,80 @@ export class UIScene extends Phaser.Scene {
         box-sizing: border-box;
       ">
         <div style="
-          background: #162230;
+          background: #1f1f28;
           border: 3px solid #2196F3;
           border-radius: 16px;
-          padding: 40px;
+          padding: 36px;
           width: 90%;
           max-width: 580px;
+          max-height: 88%;
+          overflow-y: auto;
           color: #ffffff;
           box-sizing: border-box;
           text-align: center;
           box-shadow: 0 12px 36px rgba(0,0,0,0.5);
         ">
-          <h3 style="color: #2196F3; margin-top: 0; font-size: 38px; font-weight: bold;">
-            Igraj preko cijelog ekrana
+          <h3 style="color: #2196F3; margin-top: 0; font-size: 32px; font-weight: bold;">
+            ${titleHr}
           </h3>
-          <p style="font-size: 26px; color: #cccccc; line-height: 1.4; margin-bottom: 30px;">
-            iOS ne podržava klasičan cijeli ekran u pretraživaču. Da igraš bez ometanja, pokreni igru kao aplikaciju:
+          <p style="font-size: 17px; color: #9aa3b2; margin: -12px 0 20px;">${titleEn}</p>
+          <p style="font-size: 20px; color: #c7ccd6; line-height: 1.4; margin-bottom: 8px;">
+            ${introHr}
+          </p>
+          <p style="font-size: 15px; color: #8b93a1; line-height: 1.4; margin-bottom: 26px;">
+            ${introEn}
           </p>
 
-          <ol style="text-align: left; font-size: 15px; line-height: 1.6; color: #ffffff; padding-left: 35px; margin-bottom: 35px;">
-            <li style="margin-bottom: 12px;">
-              Pritisni dugme <strong>Share</strong> ${safariShareSvg} (na dnu ekrana ili na vrhu u Safariju).
-            </li>
-            <li style="margin-bottom: 20px;">
-              Izaberi opciju <strong>"Add to Home Screen"</strong> ${addToHomeSvg} (Dodaj na početni ekran).
-            </li>
-            <li>
-              Pokreni <strong>remi</strong> direktno sa početnog ekrana tvog telefona!
-            </li>
+          <ol style="text-align: left; font-size: 17px; line-height: 1.5; color: #ffffff; padding-left: 28px; margin-bottom: 26px;">
+            ${stepItems}
           </ol>
+
+          ${noteHtml}
+          ${copyHtml}
 
           <button id="close-ios-instructions" style="
             background: #2196F3;
             color: white;
             border: none;
-            padding: 18px 36px;
+            padding: 16px 36px;
             border-radius: 8px;
             cursor: pointer;
             font-weight: bold;
-            font-size: 28px;
+            font-size: 22px;
             transition: background 0.2s;
             width: 100%;
           ">
-            Zatvori
+            Zatvori / Close
           </button>
         </div>
       </div>
     `;
 
     // Render the instruction container overlay precisely centered on screen
-    const domInstructions = this.add.dom(0, 0)
-        .createFromHTML(htmlContent)
-        .setOrigin(0, 0);
+    const domInstructions = this.add
+      .dom(0, 0)
+      .createFromHTML(htmlContent)
+      .setOrigin(0, 0);
 
-    // Wire up the close button listener to remove the DOM element on exit
-    domInstructions.addListener('click'); //[cite: 1]
-    domInstructions.on('click', (event: Event) => { //[cite: 1]
-      if ((event.target as HTMLElement).id === 'close-ios-instructions') {
-        domInstructions.destroy(); //[cite: 1]
+    // Wire up the overlay's buttons; the overlay is removed on close.
+    domInstructions.addListener("click");
+    domInstructions.on("click", (event: Event) => {
+      const target = event.target as HTMLElement;
+
+      if (target.id === "close-ios-instructions") {
+        domInstructions.destroy();
+        return;
+      }
+
+      if (target.id === "copy-ios-link") {
+        navigator.clipboard?.writeText(window.location.href).then(
+          () => {
+            target.textContent = "Kopirano! / Copied!";
+          },
+          () => {
+            target.textContent = "Kopiraj ručno / Copy manually";
+          },
+        );
       }
     });
   }

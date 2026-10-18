@@ -30,10 +30,24 @@ export function generateHumanAvatarTexture(scene: Phaser.Scene): void {
   // Ears
   g.lineStyle(OUTLINE, BLACK);
   g.beginPath();
-  g.arc(CX - 45, CY - 6, 7, Phaser.Math.DegToRad(70), Phaser.Math.DegToRad(270), true);
+  g.arc(
+    CX - 45,
+    CY - 6,
+    7,
+    Phaser.Math.DegToRad(70),
+    Phaser.Math.DegToRad(270),
+    true,
+  );
   g.strokePath();
   g.beginPath();
-  g.arc(CX + 44, CY - 2, 6, Phaser.Math.DegToRad(-110), Phaser.Math.DegToRad(80), true);
+  g.arc(
+    CX + 44,
+    CY - 2,
+    6,
+    Phaser.Math.DegToRad(-110),
+    Phaser.Math.DegToRad(80),
+    true,
+  );
   g.strokePath();
 
   // Hair tufts
@@ -69,24 +83,49 @@ export function generateHumanAvatarTexture(scene: Phaser.Scene): void {
   const MX = CX - 2;
   const MY = CY + 16;
   g.fillStyle(BLACK);
-  g.fillPoints([
-    new Phaser.Geom.Point(MX - 24, MY - 1), new Phaser.Geom.Point(MX - 17, MY - 6),
-    new Phaser.Geom.Point(MX - 8, MY - 3), new Phaser.Geom.Point(MX - 2, MY - 8),
-    new Phaser.Geom.Point(MX + 7, MY - 2), new Phaser.Geom.Point(MX + 19, MY - 5),
-    new Phaser.Geom.Point(MX + 25, MY + 3), new Phaser.Geom.Point(MX + 21, MY + 8),
-    new Phaser.Geom.Point(MX + 14, MY + 2), new Phaser.Geom.Point(MX + 9, MY + 7),
-    new Phaser.Geom.Point(MX + 3, MY + 3), new Phaser.Geom.Point(MX - 3, MY + 6),
-    new Phaser.Geom.Point(MX - 10, MY + 2), new Phaser.Geom.Point(MX - 18, MY + 7),
-    new Phaser.Geom.Point(MX - 22, MY + 4), new Phaser.Geom.Point(MX - 26, MY + 2),
-  ], true);
+  g.fillPoints(
+    [
+      new Phaser.Geom.Point(MX - 24, MY - 1),
+      new Phaser.Geom.Point(MX - 17, MY - 6),
+      new Phaser.Geom.Point(MX - 8, MY - 3),
+      new Phaser.Geom.Point(MX - 2, MY - 8),
+      new Phaser.Geom.Point(MX + 7, MY - 2),
+      new Phaser.Geom.Point(MX + 19, MY - 5),
+      new Phaser.Geom.Point(MX + 25, MY + 3),
+      new Phaser.Geom.Point(MX + 21, MY + 8),
+      new Phaser.Geom.Point(MX + 14, MY + 2),
+      new Phaser.Geom.Point(MX + 9, MY + 7),
+      new Phaser.Geom.Point(MX + 3, MY + 3),
+      new Phaser.Geom.Point(MX - 3, MY + 6),
+      new Phaser.Geom.Point(MX - 10, MY + 2),
+      new Phaser.Geom.Point(MX - 18, MY + 7),
+      new Phaser.Geom.Point(MX - 22, MY + 4),
+      new Phaser.Geom.Point(MX - 26, MY + 2),
+    ],
+    true,
+  );
 
   // Shoulders
   g.lineStyle(OUTLINE, BLACK);
   g.beginPath();
-  g.arc(CX - 20, CY + 48, 10, Phaser.Math.DegToRad(180), Phaser.Math.DegToRad(270), false);
+  g.arc(
+    CX - 20,
+    CY + 48,
+    10,
+    Phaser.Math.DegToRad(180),
+    Phaser.Math.DegToRad(270),
+    false,
+  );
   g.strokePath();
   g.beginPath();
-  g.arc(CX + 22, CY + 50, 9, Phaser.Math.DegToRad(270), Phaser.Math.DegToRad(360), false);
+  g.arc(
+    CX + 22,
+    CY + 50,
+    9,
+    Phaser.Math.DegToRad(270),
+    Phaser.Math.DegToRad(360),
+    false,
+  );
   g.strokePath();
 
   g.generateTexture(textureKey, SIZE, SIZE);

@@ -2,7 +2,6 @@
 import { GameServer } from "../game-server";
 import { SocketEvent } from "../../../shared";
 
-
 jest.mock("../room-manager");
 jest.mock("../models/ServerGameState");
 jest.mock("../game/ServerAIManager", () => ({
@@ -57,43 +56,47 @@ describe("GameServer VOICE_CLIP", () => {
   });
 
   test("happy path: sender clip is relayed to peer but not back to sender", async () => {
-      const sender = createMockSocket("socket-sender");
-      sender.data.playerId = "player-sender";
-      const peer = createMockSocket("socket-peer");
-      peer.data.playerId = "player-peer";
+    const sender = createMockSocket("socket-sender");
+    sender.data.playerId = "player-sender";
+    // The server patches `socket.emit` on connection (for redaction/logging);
+    // hold onto the underlying mock so the relayed call can be asserted.
+    const originalSenderEmit = sender.emit;
+    const peer = createMockSocket("socket-peer");
+    peer.data.playerId = "player-peer";
 
-      mockRoomManager.getRoomIdForPlayer.mockImplementation((pid: string) => {
-        if (pid === "player-sender") return "room-1";
-        if (pid === "player-peer") return "room-1";
-        return null;
-      });
-
-      connectionHandler(sender);
-      connectionHandler(peer);
-
-      const senderHandlerCall = sender.on.mock.calls.find(
-        ([e]: [string]) => e === SocketEvent.VOICE_CLIP,
-      );
-      expect(senderHandlerCall).toBeDefined();
-      const [, senderHandler] = senderHandlerCall!;
-
-      const buffer = new Uint8Array([1, 2, 3]).buffer;
-      await senderHandler(
-        { roomId: "room-1", clipId: "clip-1", durationMs: 2000 },
-        buffer,
-      );
-
-      expect(sender.broadcast.to).toHaveBeenCalledWith("room-1");
-      expect(sender.broadcast.to("room-1").emit).toHaveBeenCalledWith(
-        SocketEvent.VOICE_CLIP,
-        { from: "player-sender", clipId: "clip-1", durationMs: 2000 },
-        expect.any(ArrayBuffer),
-      );
-      const emittedBuffer = (sender.broadcast.to("room-1").emit as jest.Mock).mock
-        .calls[0][2] as ArrayBuffer;
-      expect(new Uint8Array(emittedBuffer)).toEqual(new Uint8Array([1, 2, 3]));
-
+    mockRoomManager.getRoomIdForPlayer.mockImplementation((pid: string) => {
+      if (pid === "player-sender") return "room-1";
+      if (pid === "player-peer") return "room-1";
+      return null;
     });
+
+    connectionHandler(sender);
+    connectionHandler(peer);
+
+    const senderHandlerCall = sender.on.mock.calls.find(
+      ([e]: [string]) => e === SocketEvent.VOICE_CLIP,
+    );
+    expect(senderHandlerCall).toBeDefined();
+    const [, senderHandler] = senderHandlerCall!;
+
+    const buffer = new Uint8Array([1, 2, 3]).buffer;
+    await senderHandler(
+      { roomId: "room-1", clipId: "clip-1", durationMs: 2000 },
+      buffer,
+    );
+
+    expect(sender.to).toHaveBeenCalledWith("room-1");
+    expect(originalSenderEmit).toHaveBeenCalledWith(
+      SocketEvent.VOICE_CLIP,
+      { from: "player-sender", clipId: "clip-1", durationMs: 2000 },
+      expect.any(ArrayBuffer),
+    );
+    const emittedBuffer = (originalSenderEmit as jest.Mock).mock.calls[0][2] as
+      ArrayBuffer | undefined;
+    expect(new Uint8Array(emittedBuffer as ArrayBuffer)).toEqual(
+      new Uint8Array([1, 2, 3]),
+    );
+  });
 
   test("rejects clip from sender not in room", async () => {
     const sender = createMockSocket("socket-rogue");
@@ -110,11 +113,11 @@ describe("GameServer VOICE_CLIP", () => {
 
     const buffer = new Uint8Array([1, 2, 3]).buffer;
     await handler(
-          { roomId: "room-fake", clipId: "clip-1", durationMs: 2000 },
-          buffer,
-        );
+      { roomId: "room-fake", clipId: "clip-1", durationMs: 2000 },
+      buffer,
+    );
 
-    expect(sender.broadcast.to).not.toHaveBeenCalled();
+    expect(sender.to).not.toHaveBeenCalled();
     expect(mockIO.to).not.toHaveBeenCalled();
   });
 });

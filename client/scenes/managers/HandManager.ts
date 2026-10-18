@@ -168,7 +168,9 @@ export class HandManager {
   }
 
   /**
-   * Remove a card from the hand by card data
+   * Detach a card from the hand by card data, without destroying it, so the
+   * caller can animate it (e.g. to the discard pile) or hand it to the meld
+   * table. The caller owns the returned sprite and must destroy it when done.
    */
   removeCard(card: Card): CardGameObject | null {
     const index = this.handSprites.findIndex(
@@ -185,8 +187,6 @@ export class HandManager {
     if (this.selectedCards.has(cardGO)) {
       this.selectedCards.delete(cardGO);
     }
-
-    this.destroyCardSafely(cardGO)
 
     return cardGO;
   }
@@ -289,7 +289,8 @@ export class HandManager {
     const handY = this.getHandY();
 
     this.selectedCards.add(cardGO);
-    cardGO.setTint(0xffff00);
+    // Soft warm tint — flags selection without washing out the card face.
+    cardGO.setTint(0xffe08a);
 
     this.scene.tweens.add({
       targets: cardGO,
@@ -769,9 +770,9 @@ export class HandManager {
       this.updateMeldVisualFeedback(validation);
     } else {
       this.currentValidMelds = [];
-      // Show invalid cards in yellow
+      // Show invalid cards with a soft amber wash (palette warning, not neon)
       this.selectedCards.forEach((cardGO) => {
-        cardGO.setTint(0xffffc5);
+        cardGO.setTint(0xffd08a);
       });
     }
 
@@ -813,7 +814,9 @@ export class HandManager {
       meld.forEach((card) => cardIdToMeld.set(card.id, meldIndex));
     });
 
-    const meldColors = [0x00ff00, 0x00ffff, 0xff00ff, 0xffff00];
+    // Soft, palette-derived group colors — distinguish melds while keeping
+    // the card faces legible (the old 0x00ff00/0x00ffff/0xff00ff were neon).
+    const meldColors = [0x8fe08f, 0x8fb8f0, 0xffd98a, 0xc9a3e8];
 
     this.selectedCards.forEach((cardGO) => {
       const card = cardGO.cardData as Card;
@@ -826,7 +829,7 @@ export class HandManager {
         const color = meldColors[meldIndex % meldColors.length];
         cardGO.setTint(color);
       } else {
-        cardGO.setTint(0xffffc5); // Invalid - yellow
+        cardGO.setTint(0xffd08a); // Invalid - soft amber
       }
     });
   }

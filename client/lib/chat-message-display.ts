@@ -2,6 +2,7 @@
 import Phaser from "phaser";
 import { DEPTHS } from "../scenes/common";
 import { FONT_FAMILIES } from "./fonts";
+import { getActivePalette, hex, lighten } from "./palette";
 
 interface ActiveMessage {
   container: Phaser.GameObjects.Container;
@@ -14,8 +15,6 @@ const PADDING = 10;
 const MAX_TEXT_WIDTH = 250; // message text wraps beyond this
 const MIN_BOX_WIDTH = 240;
 const MAX_BOX_WIDTH = 300;
-const ACCENT_ME = 0x4caf50;
-const ACCENT_OTHER = 0x5b8def;
 
 export class ChatMessageDisplay {
   private scene: Phaser.Scene;
@@ -38,11 +37,17 @@ export class ChatMessageDisplay {
       this.removeOldest();
     }
 
+    const palette = getActivePalette();
+    const accentMe = palette.primary;
+    const accentOther = palette.secondary;
+
     const nameText = this.scene.add
       .text(PADDING + 8, PADDING, `${playerName}`, {
         fontSize: "16px",
         fontFamily: FONT_FAMILIES.heading,
-        color: isMe ? "#4caf50" : "#8fb4ff",
+        color: isMe
+          ? hex(palette.primary)
+          : hex(lighten(palette.secondary, 0.25)),
         fontStyle: "bold",
       })
       .setOrigin(0, 0);
@@ -69,14 +74,19 @@ export class ChatMessageDisplay {
 
     const bg = this.scene.add.graphics();
     bg.fillStyle(0x000000, 0.35);
-    bg.fillRoundedRect(2, 3, boxWidth, boxHeight, 10); // soft drop shadow
-    bg.fillStyle(0x14141c, 0.9);
-    bg.fillRoundedRect(0, 0, boxWidth, boxHeight, 10);
+    bg.fillRoundedRect(2, 3, boxWidth, boxHeight, 12); // soft drop shadow
+    bg.fillStyle(palette.surface, 0.92);
+    bg.fillRoundedRect(0, 0, boxWidth, boxHeight, 12);
 
     // Accent bar to distinguish your own messages from others at a glance
     const accent = this.scene.add.graphics();
-    accent.fillStyle(isMe ? ACCENT_ME : ACCENT_OTHER, 1);
-    accent.fillRoundedRect(0, 0, 4, boxHeight, { tl: 10, bl: 10, tr: 0, br: 0 });
+    accent.fillStyle(isMe ? accentMe : accentOther, 1);
+    accent.fillRoundedRect(0, 0, 4, boxHeight, {
+      tl: 12,
+      bl: 12,
+      tr: 0,
+      br: 0,
+    });
 
     // Start off-screen to the left and transparent, then slide/fade in
     const msgContainer = this.scene.add
@@ -96,7 +106,11 @@ export class ChatMessageDisplay {
       this.removeMessage(msgContainer);
     });
 
-    this.messages.unshift({ container: msgContainer, timer, height: boxHeight });
+    this.messages.unshift({
+      container: msgContainer,
+      timer,
+      height: boxHeight,
+    });
     this.reflow();
   }
 

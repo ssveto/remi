@@ -1,436 +1,579 @@
 <!doctype html>
 <html lang="en">
-    <head>
-        <meta charset="UTF-8" />
-        <meta
-            name="viewport"
-            content="width=device-width, initial-scale=1.0, maximum-scale=5.0, user-scalable=no, viewport-fit=cover"
-        />
-        <title>Remi - Igra sa kartama</title>
-        <meta http-equiv="Content-Security-Policy"
-          content="default-src 'self';
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=5.0, user-scalable=no, viewport-fit=cover"
+    />
+    <title>Remi - Igra sa kartama</title>
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self';
             img-src 'self' data: blob:;
             connect-src 'self' wss:;
             script-src 'self';
             style-src 'self' 'unsafe-inline';
             frame-ancestors 'none';
-            media-src 'self' blob:;">
-        <meta property="og:title" content="Remi - Igra sa kartama" />
-        <meta property="og:description" content="Igraj klasičnu remi igru sa prijateljima online" />
-        <meta property="og:image" content="/assets/images/preview.png" />
-        <meta property="og:url" content="https://remi.ba" />
-        <meta property="og:type" content="website" />
-        <meta name="twitter:card" content="summary_large_image" />
-        <style>
-            html,
-            body {
-                height: 100%;
-                width: 100%;
-            }
-            * {
-                margin: 0;
-                padding: 0;
-                box-sizing: border-box;
-            }
+            media-src 'self' blob:;"
+    />
+    <meta property="og:title" content="Remi - Igra sa kartama" />
+    <meta
+      property="og:description"
+      content="Igraj klasičnu remi igru sa prijateljima online"
+    />
+    <meta property="og:image" content="/assets/images/preview.png" />
+    <meta property="og:url" content="https://remi.ba" />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
 
-            body {
-                background-color: #0a0a0a;
-                font-family:
-                    -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
-                    Oxygen, Ubuntu, Cantarell, sans-serif;
-                overflow: hidden;
-            }
+    <!-- Web app / Add to Home Screen. Without these iOS saves a plain
+             bookmark that opens in the default browser with browser chrome
+             instead of a standalone fullscreen app. -->
+    <link rel="manifest" href="/manifest.json" />
+    <link rel="apple-touch-icon" href="/assets/icons/apple-touch-icon.png" />
+    <meta name="theme-color" content="#0a0a0a" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta
+      name="apple-mobile-web-app-status-bar-style"
+      content="black-translucent"
+    />
+    <meta name="apple-mobile-web-app-title" content="Remi" />
+    <style>
+      html,
+      body {
+        height: 100%;
+        width: 100%;
+      }
+      * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+      }
 
-            /* Self-hosted geometric font pairing (Outfit + DM Sans) */
-            @font-face {
-                font-family: "Outfit";
-                font-style: normal;
-                font-weight: 400;
-                font-display: swap;
-                src: url("/assets/fonts/Outfit-400.woff2") format("woff2");
-            }
-            @font-face {
-                font-family: "Outfit";
-                font-style: normal;
-                font-weight: 600;
-                font-display: swap;
-                src: url("/assets/fonts/Outfit-600.woff2") format("woff2");
-            }
-            @font-face {
-                font-family: "Outfit";
-                font-style: normal;
-                font-weight: 700;
-                font-display: swap;
-                src: url("/assets/fonts/Outfit-700.woff2") format("woff2");
-            }
-            @font-face {
-                font-family: "DM Sans";
-                font-style: normal;
-                font-weight: 400;
-                font-display: swap;
-                src: url("/assets/fonts/DMSans-400.woff2") format("woff2");
-            }
-            @font-face {
-                font-family: "DM Sans";
-                font-style: normal;
-                font-weight: 500;
-                font-display: swap;
-                src: url("/assets/fonts/DMSans-500.woff2") format("woff2");
-            }
-            @font-face {
-                font-family: "DM Sans";
-                font-style: normal;
-                font-weight: 700;
-                font-display: swap;
-                src: url("/assets/fonts/DMSans-700.woff2") format("woff2");
-            }
+      body {
+        background-color: #0a0a0a;
+        font-family:
+          -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Oxygen, Ubuntu,
+          Cantarell, sans-serif;
+        overflow: hidden;
+      }
 
-            #game-container {
-                margin: 0;
-                background: #2e8b57;
-                touch-action: none; /* Prevents the browser from intercepting game touches */
-                width: 100vw;
-                height: 100dvh;
-                overflow: hidden;
-                position: fixed;
-                top: 0;
-                left: 0;
-                /* display: flex;
+      /* Self-hosted geometric font pairing (Outfit + DM Sans) */
+      @font-face {
+        font-family: "Outfit";
+        font-style: normal;
+        font-weight: 400;
+        font-display: swap;
+        src: url("/assets/fonts/Outfit-400.woff2") format("woff2");
+      }
+      @font-face {
+        font-family: "Outfit";
+        font-style: normal;
+        font-weight: 600;
+        font-display: swap;
+        src: url("/assets/fonts/Outfit-600.woff2") format("woff2");
+      }
+      @font-face {
+        font-family: "Outfit";
+        font-style: normal;
+        font-weight: 700;
+        font-display: swap;
+        src: url("/assets/fonts/Outfit-700.woff2") format("woff2");
+      }
+      @font-face {
+        font-family: "DM Sans";
+        font-style: normal;
+        font-weight: 400;
+        font-display: swap;
+        src: url("/assets/fonts/DMSans-400.woff2") format("woff2");
+      }
+      @font-face {
+        font-family: "DM Sans";
+        font-style: normal;
+        font-weight: 500;
+        font-display: swap;
+        src: url("/assets/fonts/DMSans-500.woff2") format("woff2");
+      }
+      @font-face {
+        font-family: "DM Sans";
+        font-style: normal;
+        font-weight: 700;
+        font-display: swap;
+        src: url("/assets/fonts/DMSans-700.woff2") format("woff2");
+      }
+
+      #game-container {
+        margin: 0;
+        background: #2e8b57;
+        touch-action: none; /* Prevents the browser from intercepting game touches */
+        width: 100vw;
+        height: 100dvh;
+        overflow: hidden;
+        position: fixed;
+        top: 0;
+        left: 0;
+        /* display: flex;
                 justify-content: center;
                 align-items: center; */
-            }
+      }
 
-            input,
-            textarea {
-                touch-action: auto !important;
-                -webkit-user-select: text !important;
-                user-select: text !important;
-            }
-            /* Style for DOM input elements */
-            input {
-                outline: none;
-                font-family: inherit;
-            }
+      input,
+      textarea {
+        touch-action: auto !important;
+        -webkit-user-select: text !important;
+        user-select: text !important;
+      }
+      /* Style for DOM input elements */
+      input {
+        outline: none;
+        font-family: inherit;
+      }
 
-            input:focus {
-                border-color: #4caf50 !important;
-                box-shadow: 0 0 8px rgba(76, 175, 80, 0.5);
-            }
-            #loading-overlay {
-                position: fixed;
-                inset: 0;
-                background: #0a0a0a;
-                display: flex;
-                flex-direction: column;
-                align-items: center;
-                justify-content: center;
-                z-index: 9999;
-                transition: opacity 0.4s ease;
-                color: white;
-                font-family: inherit;
-                font-size: 18px;
-                gap: 16px;
-            }
+      input:focus {
+        border-color: #4caf50 !important;
+        box-shadow: 0 0 8px rgba(76, 175, 80, 0.5);
+      }
+      #loading-overlay {
+        position: fixed;
+        inset: 0;
+        background: #0a0a0a;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        z-index: 9999;
+        transition: opacity 0.4s ease;
+        color: white;
+        font-family: inherit;
+        font-size: 18px;
+        gap: 16px;
+      }
 
-            #loading-overlay.hidden {
-                opacity: 0;
-                pointer-events: none;
-            }
+      #loading-overlay.hidden {
+        opacity: 0;
+        pointer-events: none;
+      }
 
-            .spinner {
-                width: 44px;
-                height: 44px;
-                border: 4px solid rgba(255, 255, 255, 0.15);
-                border-top-color: #4caf50;
-                border-radius: 50%;
-                animation: spin 0.8s linear infinite;
-            }
+      .spinner {
+        width: 44px;
+        height: 44px;
+        border: 4px solid rgba(255, 255, 255, 0.15);
+        border-top-color: #4caf50;
+        border-radius: 50%;
+        animation: spin 0.8s linear infinite;
+      }
 
-            @keyframes spin {
-                to {
-                    transform: rotate(360deg);
-                }
-            }
-            /* ── Rules Overlay ──────────────────────────────────────────────── */
-            #rules-overlay {
-              position: absolute;
-              inset: 0;
-              background: rgba(0, 0, 0, 0.75);
-              backdrop-filter: blur(6px);
-              -webkit-backdrop-filter: blur(6px);
-              display: flex;
-              align-items: center;
-              justify-content: center;
-              z-index: 9998;
-              opacity: 1;
-              transition: opacity 0.25s ease;
-            }
+      @keyframes spin {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+      /* ── Rules Overlay ──────────────────────────────────────────────── */
+      #rules-overlay {
+        position: absolute;
+        inset: 0;
+        background: rgba(0, 0, 0, 0.75);
+        backdrop-filter: blur(6px);
+        -webkit-backdrop-filter: blur(6px);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        z-index: 9998;
+        opacity: 1;
+        transition: opacity 0.25s ease;
+      }
 
-            #rules-overlay.hidden {
-              opacity: 0;
-              pointer-events: none;
-            }
+      #rules-overlay.hidden {
+        opacity: 0;
+        pointer-events: none;
+      }
 
-            #rules-modal {
-              position: relative;
-              background: #1a1a1a;
-              border: 2px solid #4caf50;
-              border-radius: 16px;
-              width: min(720px, 90vw);
-              max-height: min(700px, 80vh);
-              display: flex;
-              flex-direction: column;
-              box-shadow: 0 16px 48px rgba(0, 0, 0, 0.5);
-            }
+      #rules-modal {
+        position: relative;
+        background: #1a1a1a;
+        border: 2px solid #4caf50;
+        border-radius: 16px;
+        width: min(720px, 90vw);
+        max-height: min(700px, 80vh);
+        display: flex;
+        flex-direction: column;
+        box-shadow: 0 16px 48px rgba(0, 0, 0, 0.5);
+      }
 
-            #rules-close-btn {
-              position: absolute;
-              top: 12px;
-              right: 16px;
-              width: 36px;
-              height: 36px;
-              border: none;
-              border-radius: 50%;
-              background: rgba(255, 255, 255, 0.08);
-              color: #aaa;
-              font-size: 24px;
-              line-height: 36px;
-              text-align: center;
-              cursor: pointer;
-              z-index: 1;
-              transition: background 0.15s, color 0.15s;
-              padding: 0;
-            }
-            #rules-scroll img.guide-img {
-              display: block;
-              width: 100%;
-              max-width: 480px;
-              height: auto;
-              margin: 14px auto;
-              border-radius: 10px;
-              box-shadow: 0 4px 20px rgba(0, 0, 0, 0.35);
-            }
+      #rules-close-btn {
+        position: absolute;
+        top: 12px;
+        right: 16px;
+        width: 36px;
+        height: 36px;
+        border: none;
+        border-radius: 50%;
+        background: rgba(255, 255, 255, 0.08);
+        color: #aaa;
+        font-size: 24px;
+        line-height: 36px;
+        text-align: center;
+        cursor: pointer;
+        z-index: 1;
+        transition:
+          background 0.15s,
+          color 0.15s;
+        padding: 0;
+      }
+      #rules-scroll img.guide-img {
+        display: block;
+        width: 100%;
+        max-width: 480px;
+        height: auto;
+        margin: 14px auto;
+        border-radius: 12px;
+        box-shadow: 0 4px 20px rgba(0, 0, 0, 0.35);
+      }
 
-            #rules-close-btn:hover {
-              background: rgba(255, 255, 255, 0.18);
-              color: #fff;
-            }
+      #rules-close-btn:hover {
+        background: rgba(255, 255, 255, 0.18);
+        color: #fff;
+      }
 
-            #rules-scroll {
-              padding: 36px 40px 40px;
-              overflow-y: auto;
-              overscroll-behavior: contain;
-              scroll-behavior: smooth;
-              -webkit-overflow-scrolling: touch;
-            }
+      #rules-scroll {
+        padding: 36px 40px 40px;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        scroll-behavior: smooth;
+        -webkit-overflow-scrolling: touch;
+      }
 
-            #rules-scroll h1 {
-              font-family: "Outfit", "Arial", sans-serif;
-              font-size: 28px;
-              font-weight: 700;
-              color: #ffffff;
-              margin: 0 0 20px;
-            }
+      #rules-scroll h1 {
+        font-family: "Outfit", "Arial", sans-serif;
+        font-size: 28px;
+        font-weight: 700;
+        color: #ffffff;
+        margin: 0 0 20px;
+      }
 
-            #rules-scroll h2 {
-              font-family: "Outfit", "Arial", sans-serif;
-              font-size: 22px;
-              font-weight: 700;
-              color: #ffffff;
-              margin: 24px 0 10px;
-            }
+      #rules-scroll h2 {
+        font-family: "Outfit", "Arial", sans-serif;
+        font-size: 22px;
+        font-weight: 700;
+        color: #ffffff;
+        margin: 24px 0 10px;
+      }
 
-            #rules-scroll h3 {
-              font-family: "Outfit", "Arial", sans-serif;
-              font-size: 18px;
-              font-weight: 600;
-              color: #dddddd;
-              margin: 16px 0 8px;
-            }
+      #rules-scroll h3 {
+        font-family: "Outfit", "Arial", sans-serif;
+        font-size: 18px;
+        font-weight: 600;
+        color: #dddddd;
+        margin: 16px 0 8px;
+      }
 
-            #rules-scroll p {
-              font-family: "DM Sans", "Arial", sans-serif;
-              font-size: 15px;
-              line-height: 1.6;
-              color: #bbbbbb;
-              margin: 0 0 10px;
-            }
+      #rules-scroll p {
+        font-family: "DM Sans", "Arial", sans-serif;
+        font-size: 15px;
+        line-height: 1.6;
+        color: #bbbbbb;
+        margin: 0 0 10px;
+      }
 
-            #rules-scroll ul {
-              margin: 6px 0 12px;
-              padding-left: 20px;
-            }
+      #rules-scroll ul {
+        margin: 6px 0 12px;
+        padding-left: 20px;
+      }
 
-            #rules-scroll li {
-              font-family: "DM Sans", "Arial", sans-serif;
-              font-size: 15px;
-              line-height: 1.6;
-              color: #bbbbbb;
-              margin-bottom: 4px;
-            }
+      #rules-scroll li {
+        font-family: "DM Sans", "Arial", sans-serif;
+        font-size: 15px;
+        line-height: 1.6;
+        color: #bbbbbb;
+        margin-bottom: 4px;
+      }
 
-            #rules-scroll hr {
-              border: none;
-              border-top: 1px solid rgba(76, 175, 80, 0.25);
-              margin: 20px 0;
-            }
+      #rules-scroll hr {
+        border: none;
+        border-top: 1px solid rgba(76, 175, 80, 0.25);
+        margin: 20px 0;
+      }
 
-            #rules-scroll strong {
-              color: #ffffff;
-            }
+      #rules-scroll strong {
+        color: #ffffff;
+      }
 
-            #rules-scroll em {
-              color: #999999;
-            }
+      #rules-scroll em {
+        color: #b9bec9;
+      }
 
-            /* Scrollbar styling */
-            #rules-scroll::-webkit-scrollbar {
-              width: 6px;
-            }
+      /* Scrollbar styling */
+      #rules-scroll::-webkit-scrollbar {
+        width: 6px;
+      }
 
-            #rules-scroll::-webkit-scrollbar-track {
-              background: transparent;
-            }
+      #rules-scroll::-webkit-scrollbar-track {
+        background: transparent;
+      }
 
-            #rules-scroll::-webkit-scrollbar-thumb {
-              background: rgba(255, 255, 255, 0.12);
-              border-radius: 3px;
-            }
+      #rules-scroll::-webkit-scrollbar-thumb {
+        background: rgba(255, 255, 255, 0.12);
+        border-radius: 3px;
+      }
 
-            #rules-scroll::-webkit-scrollbar-thumb:hover {
-              background: rgba(255, 255, 255, 0.2);
-            }
-        </style>
-    </head>
-    <body>
-        <div id="loading-overlay">
-            <div class="spinner"></div>
+      #rules-scroll::-webkit-scrollbar-thumb:hover {
+        background: rgba(255, 255, 255, 0.2);
+      }
+    </style>
+  </head>
+  <body>
+    <div id="loading-overlay">
+      <div class="spinner"></div>
+    </div>
+    <div id="game-container">
+      <div id="rules-overlay" class="hidden">
+        <div id="rules-modal">
+          <button id="rules-close-btn" aria-label="Close">×</button>
+          <div id="rules-scroll">
+            <h1>📖 Pravila igre Remi</h1>
+
+            <h2>Dobrodošli u Remi! 🃏</h2>
+            <p>
+              Remi je zabavna i dinamična društvena igra sa kartama u kojoj je
+              glavni cilj da se oslobodiš svih karata iz ruke prije ostalih.
+              Igra se u više krugova, a pobjednik je onaj ko na kraju cijele
+              partije sakupi <strong>najmanje bodova</strong> (da, u ovoj igri
+              želiš da budeš u minusu!).
+            </p>
+            <p>Igra je prilagođena za <strong>2 do 10 igrača</strong>.</p>
+
+            <hr />
+
+            <h2>🎴 Karte i priprema za igru</h2>
+            <p>
+              Zavisno od broja igrača koristi se više standardnih špilova od 54
+              karte pomiješanih zajedno:
+            </p>
+            <ul>
+              <li><strong>2–4 igrača</strong> — 2 špila (108 karata)</li>
+              <li><strong>5–8 igrača</strong> — 3 špila (162 karte)</li>
+              <li><strong>9–10 igrača</strong> — 4 špila (216 karata)</li>
+            </ul>
+            <p>
+              Na početku svako dobija <strong>14 karata</strong>. Jedna karta se
+              izvlači sa vrha špila i okreće licem nagore — to je
+              <strong>završna(remi) karta</strong>.
+            </p>
+
+            <h3>Vrijednost karata za bodovanje</h3>
+            <ul>
+              <li>
+                Karte sa brojevima (2–10): vrijede onoliko koliki je broj.
+              </li>
+              <li>
+                As, Žandar, Dama, Kralj: svaka vrijedi
+                <strong>10 bodova</strong>.
+              </li>
+              <li>
+                Džokeri (divlje karte): vrijede koliko vrijedi i karta koju
+                mijenjaju, ali <strong>25 bodova</strong> ako ti ostanu u ruci
+                na kraju kruga!
+              </li>
+            </ul>
+
+            <hr />
+
+            <h2>🔄 Tvoj potez: Tri jednostavna koraka</h2>
+
+            <h3>1. Vučenje karte (obavezno)</h3>
+            <p>Moraš uzeti tačno jednu kartu. Biraš odakle:</p>
+            <ul>
+              <li><strong>Glavni špil (lijevo)</strong> — uvijek dostupno.</li>
+              <li>
+                <strong>Gomila za otpad (desno)</strong> — samo ako je prošao
+                prvi krug i ako tu kartu namjeravaš
+                <strong>odmah iskoristiti</strong> da izbaciš karte.
+              </li>
+              <li>
+                <strong>Završna(remi) karta (sredina)</strong> — bonus karta sa
+                stola, samo ako se još nisi otvorio, imaš tačno 14 karata i
+                planiraš odmah završiti rundu.
+              </li>
+            </ul>
+            <img
+              class="guide-img"
+              src="/assets/images/guide/spil.png"
+              alt="Primjer spila da vuces kartu, izbacis kartu i u sredini remi karta"
+            />
+
+            <h3>2. Spuštanje karata (opciono)</h3>
+            <p>
+              Ako je prošao prvi krug i ispunjavaš uslove, možeš da spustiš nove
+              grupe, dodaš karte u postojeće grupe (svoje ili tuđe) ili
+              zamijeniš Džokera pravom kartom ukoliko si se vec otvorio.
+            </p>
+
+            <h3>3. Bacanje karte (obavezno)</h3>
+            <p>
+              Na kraju poteza
+              <strong>moraš baciti tačno jednu kartu</strong> licem nagore na
+              gomilu za otpad. Ako ti je to posljednja karta — završio si krug!
+            </p>
+
+            <hr />
+
+            <h2>🧩 Šta možeš da spustiš na sto?</h2>
+            <p>
+              Karte spuštaš u grupama koje moraju imati
+              <strong>najmanje 3 karte</strong>:
+            </p>
+
+            <h3>1. Set (isti rang, različiti znakovi)</h3>
+            <p>
+              Tri ili četiri karte istog broja/slova, svaka različitog znaka.
+              Maksimalno jedan Džoker po setu.
+            </p>
+            <p><em>Primjer: 3♥ 3♠ 3♣ ili Q♦ 🃏 Q♣</em></p>
+            <img
+              class="guide-img"
+              src="/assets/images/guide/set.png"
+              alt="Primjer seta: tri sedmice u različitim znakovima"
+            />
+            <img
+              class="guide-img"
+              src="/assets/images/guide/joker.png"
+              alt="Primjer seta: 2 dame i dzoker"
+            />
+
+            <h3>2. Kenta ili niz (uzastopne karte u istom znaku)</h3>
+            <p>
+              Karte koje idu po redu (npr. 5, 6, 7) u istom znaku. As može biti
+              nizak (1-2-3) ili visok (Q-K-A). Dva Džokera ne smiju stajati
+              jedan do drugog.
+            </p>
+            <p><em>Primjer: J♣ Q♣ K♣ ili 3♣ 4♣ 🃏 6♣</em></p>
+            <img
+              class="guide-img"
+              src="/assets/images/guide/niz.png"
+              alt="Primjer niza: zandar, dama i kralj"
+            />
+
+            <hr />
+
+            <h2>🚀 Pravilo od 51 poena: Kako se otvoriti?</h2>
+            <p>Ne možeš spuštati dok se ne <strong>otvoriš</strong>:</p>
+            <ul>
+              <li>
+                Ukupna vrijednost prvog spuštanja mora biti
+                <strong>najmanje 51 poen</strong>.
+              </li>
+              <li>
+                Nakon otvaranja, u svim narednim potezima te runde nema
+                minimuma!
+              </li>
+            </ul>
+            <img
+              class="guide-img"
+              src="/assets/images/guide/otvaranje.png"
+              alt="Primjer kako se otvara"
+            />
+            <p>
+              🔥 <strong>Specijalni trik – "Remi":</strong> Ako se otvoriš i u
+              istom potezu baciš posljednju kartu (bez dodavanja u tuđe grupe),
+              napravio si Remi! To ti donosi ogroman bonus, a protivnicima
+              duplira kaznu!
+            </p>
+
+            <hr />
+
+            <h2>👀 Kako vidjeti tuđe karte na stolu</h2>
+            <p>
+              Tokom igre, ikonice igrača se nalaze na
+              <strong>desnoj strani</strong> ekrana. Klikni na ikonicu bilo
+              kojeg igrača da vidiš njegove grupe karata:
+            </p>
+            <ul>
+              <li>
+                <strong>Zelena tačka</strong> ispod ikonice znači da se taj
+                igrač već otvorio (ima karte na stolu).
+              </li>
+              <li>
+                Klikni na ikonicu — njegove grupe će se prikazati u
+                <strong>gornjem dijelu</strong> ekrana.
+              </li>
+              <li>
+                Kada gledaš tuđe karte, <strong>mala ikonica</strong> karata će
+                se pojaviti pored imena tog igrača.
+              </li>
+              <li>
+                Klikni <strong>ponovo</strong> na istu ikonicu da sakriješ
+                njegove grupe.
+              </li>
+              <li>
+                Klikni na <strong>drugog igrača</strong> da umjesto toga vidiš
+                njegove karte.
+              </li>
+              <li>
+                Ako igrač <strong>nema zelenu tačku</strong>, još se nije
+                otvorio — klik na njega će prikazati poruku da nema karata na
+                stolu.
+              </li>
+            </ul>
+            <img
+              class="guide-img"
+              src="/assets/images/guide/drugi-igraci.png"
+              alt="Kako vidjeti tudje karte"
+            />
+            <hr />
+
+            <h2>🏆 Kraj runde i bodovanje</h2>
+
+            <h3>Bodovi za pobjednika (minus bodovi = odlično!):</h3>
+            <ul>
+              <li>Obična pobjeda: <strong>–40 bodova</strong></li>
+              <li>
+                Pobjeda uz završnu(remi) kartu: <strong>–140 bodova</strong>
+              </li>
+            </ul>
+
+            <h3>Kazneni bodovi za gubitnike:</h3>
+            <ul>
+              <li>Nisi se otvorio: <strong>+100 bodova</strong></li>
+              <li>
+                Otvorio si se: sabiraju se vrijednosti karata u ruci
+                (brojevi→vrijednost, slike→10, Džoker→25)
+              </li>
+            </ul>
+            <p>
+              ⚠️ Ako je pobjednik koristio završnu(remi) kartu,
+              <strong>svi kazneni bodovi se dupliraju</strong>!
+            </p>
+            <p>
+              Partija se igra kroz
+              <strong>unaprijed odredjen broj rundi</strong>. Najmanji ukupni
+              zbir na kraju = šampion!
+            </p>
+
+            <hr />
+
+            <h2>💡 Brzi savjeti za početnike</h2>
+            <ul>
+              <li>
+                <strong>Ne čuvaj Džokere u ruci!</strong> Vrijede 25 kaznenih
+                bodova. Iskoristi ih rano.
+              </li>
+              <li>
+                <strong>Riješi se teških karata.</strong> Slike (J, Q, K) i
+                Asevi nose po 10 bodova. Baci ih ako ne možeš da se otvoriš.
+              </li>
+              <li>
+                <strong>Brzina ispred savršenstva.</strong> Bolje završiti rundu
+                brzo za –50 nego čekati idealnu kombinaciju i rizikovati +100
+                kazne.
+              </li>
+            </ul>
+          </div>
         </div>
-        <div id="game-container">
-            <div id="rules-overlay" class="hidden">
-              <div id="rules-modal">
-                <button id="rules-close-btn" aria-label="Close">×</button>
-                <div id="rules-scroll">
-                  <h1>📖 Pravila igre Remi</h1>
+      </div>
+    </div>
 
-                  <h2>Dobrodošli u Remi! 🃏</h2>
-                  <p>Remi je zabavna i dinamična društvena igra sa kartama u kojoj je glavni cilj da se oslobodiš svih karata iz ruke prije ostalih. Igra se u više krugova, a pobjednik je onaj ko na kraju cijele partije sakupi <strong>najmanje bodova</strong> (da, u ovoj igri želiš da budeš u minusu!).</p>
-                  <p>Igra je prilagođena za <strong>2 do 10 igrača</strong>.</p>
-
-                  <hr>
-
-                  <h2>🎴 Karte i priprema za igru</h2>
-                  <p>Zavisno od broja igrača koristi se više standardnih špilova od 54 karte pomiješanih zajedno:</p>
-                  <ul>
-                    <li><strong>2–4 igrača</strong> — 2 špila (108 karata)</li>
-                    <li><strong>5–8 igrača</strong> — 3 špila (162 karte)</li>
-                    <li><strong>9–10 igrača</strong> — 4 špila (216 karata)</li>
-                  </ul>
-                  <p>Na početku svako dobija <strong>14 karata</strong>. Jedna karta se izvlači sa vrha špila i okreće licem nagore — to je <strong>završna(remi) karta</strong>.</p>
-
-                  <h3>Vrijednost karata za bodovanje</h3>
-                  <ul>
-                    <li>Karte sa brojevima (2–10): vrijede onoliko koliki je broj.</li>
-                    <li>As, Žandar, Dama, Kralj: svaka vrijedi <strong>10 bodova</strong>.</li>
-                    <li>Džokeri (divlje karte): vrijede koliko vrijedi i karta koju mijenjaju, ali <strong>25 bodova</strong> ako ti ostanu u ruci na kraju kruga!</li>
-                  </ul>
-
-                  <hr>
-
-                  <h2>🔄 Tvoj potez: Tri jednostavna koraka</h2>
-
-                  <h3>1. Vučenje karte (obavezno)</h3>
-                  <p>Moraš uzeti tačno jednu kartu. Biraš odakle:</p>
-                  <ul>
-                    <li><strong>Glavni špil (lijevo)</strong> — uvijek dostupno.</li>
-                    <li><strong>Gomila za otpad (desno)</strong> — samo ako je prošao prvi krug i ako tu kartu namjeravaš <strong>odmah iskoristiti</strong> da izbaciš karte.</li>
-                    <li><strong>Završna(remi) karta (sredina)</strong> — bonus karta sa stola, samo ako se još nisi otvorio, imaš tačno 14 karata i planiraš odmah završiti rundu.</li>
-                  </ul>
-                  <img class="guide-img" src="/assets/images/guide/spil.png"
-                       alt="Primjer spila da vuces kartu, izbacis kartu i u sredini remi karta">
-
-                  <h3>2. Spuštanje karata (opciono)</h3>
-                  <p>Ako je prošao prvi krug i ispunjavaš uslove, možeš da spustiš nove grupe, dodaš karte u postojeće grupe (svoje ili tuđe) ili zamijeniš Džokera pravom kartom ukoliko si se vec otvorio.</p>
-
-                  <h3>3. Bacanje karte (obavezno)</h3>
-                  <p>Na kraju poteza <strong>moraš baciti tačno jednu kartu</strong> licem nagore na gomilu za otpad. Ako ti je to posljednja karta — završio si krug!</p>
-
-                  <hr>
-
-                  <h2>🧩 Šta možeš da spustiš na sto?</h2>
-                  <p>Karte spuštaš u grupama koje moraju imati <strong>najmanje 3 karte</strong>:</p>
-
-                  <h3>1. Set (isti rang, različiti znakovi)</h3>
-                  <p>Tri ili četiri karte istog broja/slova, svaka različitog znaka. Maksimalno jedan Džoker po setu.</p>
-                  <p><em>Primjer: 3♥ 3♠ 3♣  ili Q♦ 🃏 Q♣</em></p>
-                  <img class="guide-img" src="/assets/images/guide/set.png"
-                       alt="Primjer seta: tri sedmice u različitim znakovima">
-                  <img class="guide-img" src="/assets/images/guide/joker.png"
-                       alt="Primjer seta: 2 dame i dzoker">
-
-                  <h3>2. Kenta ili niz (uzastopne karte u istom znaku)</h3>
-                  <p>Karte koje idu po redu (npr. 5, 6, 7) u istom znaku. As može biti nizak (1-2-3) ili visok (Q-K-A). Dva Džokera ne smiju stajati jedan do drugog.</p>
-                  <p><em>Primjer: J♣ Q♣ K♣ ili  3♣ 4♣ 🃏 6♣</em></p>
-                  <img class="guide-img" src="/assets/images/guide/niz.png"
-                       alt="Primjer niza: zandar, dama i kralj">
-
-                  <hr>
-
-                  <h2>🚀 Pravilo od 51 poena: Kako se otvoriti?</h2>
-                  <p>Ne možeš spuštati dok se ne <strong>otvoriš</strong>:</p>
-                  <ul>
-                    <li>Ukupna vrijednost prvog spuštanja mora biti <strong>najmanje 51 poen</strong>.</li>
-                    <li>Nakon otvaranja, u svim narednim potezima te runde nema minimuma!</li>
-                  </ul>
-                  <img class="guide-img" src="/assets/images/guide/otvaranje.png"
-                       alt="Primjer kako se otvara">
-                  <p>🔥 <strong>Specijalni trik – "Remi":</strong> Ako se otvoriš i u istom potezu baciš posljednju kartu (bez dodavanja u tuđe grupe), napravio si Remi! To ti donosi ogroman bonus, a protivnicima duplira kaznu!</p>
-
-                  <hr>
-
-                  <h2>👀 Kako vidjeti tuđe karte na stolu</h2>
-                  <p>Tokom igre, ikonice igrača se nalaze na <strong>desnoj strani</strong> ekrana. Klikni na ikonicu bilo kojeg igrača da vidiš njegove grupe karata:</p>
-                  <ul>
-                    <li><strong>Zelena tačka</strong> ispod ikonice znači da se taj igrač već otvorio (ima karte na stolu).</li>
-                    <li>Klikni na ikonicu — njegove grupe će se prikazati u <strong>gornjem dijelu</strong> ekrana.</li>
-                    <li>Kada gledaš tuđe karte, <strong>mala ikonica</strong> karata će se pojaviti pored imena tog igrača.</li>
-                    <li>Klikni <strong>ponovo</strong> na istu ikonicu da sakriješ njegove grupe.</li>
-                    <li>Klikni na <strong>drugog igrača</strong> da umjesto toga vidiš njegove karte.</li>
-                    <li>Ako igrač <strong>nema zelenu tačku</strong>, još se nije otvorio — klik na njega će prikazati poruku da nema karata na stolu.</li>
-                  </ul>
-                  <img class="guide-img" src="/assets/images/guide/drugi-igraci.png"
-                       alt="Kako vidjeti tudje karte">
-                  <hr>
-
-                  <h2>🏆 Kraj runde i bodovanje</h2>
-
-                  <h3>Bodovi za pobjednika (minus bodovi = odlično!):</h3>
-                  <ul>
-                    <li>Obična pobjeda: <strong>–40 bodova</strong></li>
-                    <li>Pobjeda uz završnu(remi) kartu: <strong>–140 bodova</strong></li>
-                  </ul>
-
-                  <h3>Kazneni bodovi za gubitnike:</h3>
-                  <ul>
-                    <li>Nisi se otvorio: <strong>+100 bodova</strong></li>
-                    <li>Otvorio si se: sabiraju se vrijednosti karata u ruci (brojevi→vrijednost, slike→10, Džoker→25)</li>
-                  </ul>
-                  <p>⚠️ Ako je pobjednik koristio završnu(remi) kartu, <strong>svi kazneni bodovi se dupliraju</strong>!</p>
-                  <p>Partija se igra kroz <strong>unaprijed odredjen broj rundi</strong>. Najmanji ukupni zbir na kraju = šampion!</p>
-
-                  <hr>
-
-                  <h2>💡 Brzi savjeti za početnike</h2>
-                  <ul>
-                    <li><strong>Ne čuvaj Džokere u ruci!</strong> Vrijede 25 kaznenih bodova. Iskoristi ih rano.</li>
-                    <li><strong>Riješi se teških karata.</strong> Slike (J, Q, K) i Asevi nose po 10 bodova. Baci ih ako ne možeš da se otvoriš.</li>
-                    <li><strong>Brzina ispred savršenstva.</strong> Bolje završiti rundu brzo za –50 nego čekati idealnu kombinaciju i rizikovati +100 kazne.</li>
-                  </ul>
-                </div>
-              </div>
-            </div>
-        </div>
-
-        <script type="module" src="/main.ts"></script>
-    </body>
+    <script type="module" src="/main.ts"></script>
+  </body>
 </html>

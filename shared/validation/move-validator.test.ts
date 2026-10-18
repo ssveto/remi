@@ -61,50 +61,95 @@ describe("MoveValidator.canDrawFromDiscard – first cycle", () => {
 });
 
 describe("MoveValidator.canLayMelds – opening requirement", () => {
-  test("player not opened – melds sum to exactly 51 → allowed", () => {
+  // canLayMelds requires hand data (else MISSING_HAND_DATA) and forbids laying
+  // every card in hand, so each hand carries a spare card.
+  const spare = card("CLUB", 2);
+
+  test("player not opened – melds totalling at least 51 → allowed", () => {
+    const tenSet = [card("SPADE", 10), card("HEART", 10), card("CLUB", 10)]; // 30
+    const nineRun = [
+      card("DIAMOND", 7),
+      card("DIAMOND", 8),
+      card("DIAMOND", 9),
+    ]; // 24
+    const hand = [...tenSet, ...nineRun, spare];
     const state = createTestState({
       phase: "MELD",
       players: [
-        { id: "p1", name: "Alice", handSize: 10, hasOpened: false, melds: [] },
+        {
+          id: "p1",
+          name: "Alice",
+          handSize: hand.length,
+          hasOpened: false,
+          melds: [],
+          hand,
+        },
       ],
     });
-    const melds: CardData[][] = [
-      [card("SPADE", 10), card("HEART", 10), card("CLUB", 10)], // set of 10s = 30 points
-      [card("DIAMOND", 7), card("DIAMOND", 8), card("DIAMOND", 9)], // run 7-8-9 = 24 points
-    ]; // total = 54 >= 51
-    const result = MoveValidator.canLayMelds("p1", melds, state, 51);
 
-    expect(result.valid).toBe(true);
+    expect(
+      MoveValidator.canLayMelds("p1", [tenSet, nineRun], state, 51).valid,
+    ).toBe(true);
   });
 
-  test("player not opened – melds sum to 50 → rejected", () => {
+  test("player not opened – melds below 51 → rejected", () => {
+    const tenSet = [card("SPADE", 10), card("HEART", 10), card("CLUB", 10)]; // 30
+    const sixRun = [card("DIAMOND", 4), card("DIAMOND", 5), card("DIAMOND", 6)]; // 15
+    const hand = [...tenSet, ...sixRun, spare];
     const state = createTestState({
       phase: "MELD",
       players: [
-        { id: "p1", name: "Alice", hasOpened: false, handSize: 10, melds: [] },
+        {
+          id: "p1",
+          name: "Alice",
+          handSize: hand.length,
+          hasOpened: false,
+          melds: [],
+          hand,
+        },
       ],
     });
-    const melds: CardData[][] = [
-      [card("SPADE", 10), card("HEART", 10), card("CLUB", 10)], // 30 points
-      [card("DIAMOND", 4), card("DIAMOND", 5), card("DIAMOND", 6)], // 15 points = 45
-    ];
-    const result = MoveValidator.canLayMelds("p1", melds, state, 51);
+
+    const result = MoveValidator.canLayMelds("p1", [tenSet, sixRun], state, 51);
     expect(result.valid).toBe(false);
     expect(result.errorCode).toBe("INSUFFICIENT_POINTS");
   });
 
   test("player already opened – no point requirement", () => {
+    const run = [card("HEART", 2), card("HEART", 3), card("HEART", 4)]; // 9 points
+    const hand = [...run, spare];
     const state = createTestState({
       phase: "MELD",
       players: [
-        { id: "p1", name: "Alice", hasOpened: true, handSize: 10, melds: [] },
+        {
+          id: "p1",
+          name: "Alice",
+          handSize: hand.length,
+          hasOpened: true,
+          melds: [],
+          hand,
+        },
       ],
     });
-    const melds: CardData[][] = [
-      [card("HEART", 2), card("HEART", 3), card("HEART", 4)],
-    ]; // only 9 points
-    const result = MoveValidator.canLayMelds("p1", melds, state, 51);
-    expect(result.valid).toBe(true);
+
+    expect(MoveValidator.canLayMelds("p1", [run], state, 51).valid).toBe(true);
+  });
+
+  test("missing hand data is rejected rather than assumed valid", () => {
+    const state = createTestState({
+      phase: "MELD",
+      players: [
+        { id: "p1", name: "Alice", handSize: 3, hasOpened: true, melds: [] },
+      ],
+    });
+    const result = MoveValidator.canLayMelds(
+      "p1",
+      [[card("HEART", 2), card("HEART", 3), card("HEART", 4)]],
+      state,
+      51,
+    );
+    expect(result.valid).toBe(false);
+    expect(result.errorCode).toBe("MISSING_HAND_DATA");
   });
 });
 
@@ -214,6 +259,7 @@ describe("MoveValidator.canAddToMeld – multiplayer rules", () => {
 describe("MoveValidator.canGoOut", () => {
   test("valid: opened and hand has exactly 1 card", () => {
     const state = createTestState({
+      phase: GamePhase.MELD,
       players: [
         {
           id: "p1",
@@ -230,6 +276,7 @@ describe("MoveValidator.canGoOut", () => {
 
   test("invalid: not opened", () => {
     const state = createTestState({
+      phase: GamePhase.MELD,
       players: [
         { id: "p1", name: "Alice", handSize: 1, hasOpened: false, melds: [] },
       ],
@@ -241,6 +288,7 @@ describe("MoveValidator.canGoOut", () => {
 
   test("invalid: hand size > 1", () => {
     const state = createTestState({
+      phase: GamePhase.MELD,
       players: [
         { id: "p1", name: "Alice", handSize: 2, hasOpened: true, melds: [] },
       ],

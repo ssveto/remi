@@ -9,6 +9,7 @@ export interface UndoSnapshot {
   finishingCard: Card | null;
   discardCard: Card | null;
   drewFromDiscard: boolean;
+  playersHaveOpened: boolean[];
 }
 
 export class SinglePlayerUndo {
@@ -16,12 +17,13 @@ export class SinglePlayerUndo {
 
   saveSnapshot(remi: Remi): void {
     this.snapshot = {
-      hand: remi.getPlayerHand(0).map(c => c),      // shallow copy (cards are immutable during turn)
-      melds: remi.getPlayerMelds(0).map(m => m.map(c => c)),
+      hand: remi.getPlayerHand(0).map((c) => c), // shallow copy (cards are immutable during turn)
+      melds: remi.getPlayerMelds(0).map((m) => m.map((c) => c)),
       phase: remi.getPhase(),
       finishingCard: remi.getFinishingCard(),
-      discardCard: null,    // set separately after draw
+      discardCard: null, // set separately after draw
       drewFromDiscard: false,
+      playersHaveOpened: remi.getState().playersHaveOpened,
     };
   }
 

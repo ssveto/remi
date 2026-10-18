@@ -1,26 +1,75 @@
 // client/scenes/lobby-scene.ts
 import * as Phaser from "phaser";
-import { SCENE_KEYS } from "./common";
+import { SCENE_KEYS, COLORS } from "./common";
 import { NetworkManager } from "../lib/network-manager";
 import { SocketEvent, ChatMessage } from "../../shared/types/socket-events";
+import type {
+  CreateRoomResponse,
+  ErrorResponse,
+  GameStateUpdate,
+  JoinRoomResponse,
+  PlayerJoinedData,
+  PlayerLeftData,
+  RoomListEntry,
+  RoomState,
+} from "../../shared/types/socket-events";
 import { LayoutManager, LayoutMetrics } from "../lib/layout-manager";
 import { GAME_CONFIG } from "@shared/index";
 import { ChatWheel } from "../lib/chat-wheel";
 import { ChatMessageDisplay } from "../lib/chat-message-display";
 import { FONT_FAMILIES } from "../lib/fonts";
 import { fetchCurrentUser } from "../lib/auth";
-import { GameScene } from "./game-scene";
+import { GameScene, type GameSceneLaunchData } from "./game-scene";
 import { UIHelpers } from "../lib/ui-helpers";
 import { X509Certificate } from "crypto";
 import { VoiceClipManager } from "../lib/voice-manager";
+import {
+  createThemeBackground,
+  type ThemeBackground,
+} from "../lib/theme-background";
+import { uiColors } from "../lib/palette";
 
+/**
+ * A row in the waiting-room player list. Both room-state players and
+ * game-state players are rendered here; the latter carry no host/bot flags,
+ * so those are optional.
+ */
+type LobbyListPlayer = {
+  id: string;
+  name: string;
+  isConnected: boolean;
+  isHost?: boolean;
+  isBot?: boolean;
+};
+
+/** Minimal replies for the add/remove-bot requests. */
+interface BotActionResponse {
+  success?: boolean;
+  error?: string;
+}
+
+/** Tag applied to the room buttons/text so the group can be swept on refresh. */
+interface RoomButtonTag {
+  isRoomButton: true;
+}
+
+/** Narrow a group child to the room-button tag without reaching through `any`. */
+function isRoomButtonTag(
+  obj: unknown,
+): obj is Phaser.GameObjects.GameObject & RoomButtonTag {
+  return (
+    typeof obj === "object" &&
+    obj !== null &&
+    "isRoomButton" in obj &&
+    (obj as { isRoomButton?: unknown }).isRoomButton === true
+  );
+}
 
 // ============================================================================
 // CONFIGURATION - Edit these to customize appearance and layout
 // ============================================================================
 
 const CONFIG = {
-
   // Typography
   fonts: {
     title: { size: "48px", family: FONT_FAMILIES.heading, style: "bold" },
@@ -37,28 +86,15 @@ const CONFIG = {
     },
   },
 
-  // Colors
-  colors: {
-    text: {
-      primary: "#ffffff",
-      secondary: "#cccccc",
-      accent: "#FFD700", // Gold for room codes
-      success: "#4CAF50",
-      error: "#f44336",
-    },
-    buttons: {
-      create: "#4CAF50", // Green
-      join: "#2196F3", // Blue
-      browse: "#9C27B0", // Purple
-      back: "#757575", // Gray
-      start: "#4CAF50", // Green
-    },
+  // Colors — read live from the active theme so the lobby follows it.
+  get colors() {
+    return uiColors();
   },
 
   // Animation timings (ms)
   animation: {
     hoverScale: 100,
-    messageFade: 2000,
+    messageFade: 5000,
     sceneTransition: 1000,
   },
 };
@@ -112,7 +148,7 @@ export class LobbyScene extends Phaser.Scene {
   private playerListRemoveButtons: Phaser.GameObjects.Container[] = [];
   // State-specific references
   private playerListTexts: Phaser.GameObjects.Text[] = [];
-  private lastPlayers: any[] | null = null;
+  private lastPlayers: LobbyListPlayer[] | null = null;
   private selectedRounds: number = GAME_CONFIG.MIN_PLAYERS;
   private roundsLabel!: Phaser.GameObjects.Text;
   private roundsText!: Phaser.GameObjects.Text;
@@ -126,6 +162,10 @@ export class LobbyScene extends Phaser.Scene {
   private chatWheel: ChatWheel | null = null;
   private voiceManager: VoiceClipManager | null = null;
   private chatMessageDisplay: ChatMessageDisplay | null = null;
+  private floatingMessage: Phaser.GameObjects.Container | null = null;
+
+  /** Shared themed backdrop. */
+  private themeBg!: ThemeBackground;
 
   constructor() {
     super({ key: SCENE_KEYS.LOBBY });
@@ -146,6 +186,8 @@ export class LobbyScene extends Phaser.Scene {
       return;
     }
     this.metrics = metrics;
+    this.themeBg = createThemeBackground(this);
+    this.themeBg.resize(metrics.visibleArea);
     this.createUIGroups();
     this.createPersistentUI();
     this.setupNetworkListeners();
@@ -169,6 +211,7 @@ export class LobbyScene extends Phaser.Scene {
       if (!this.scene.isActive()) return;
       if (this.isInputFocused) return; // keyboard is open — never rebuild
       this.metrics = this.layoutManager.resize(gameSize.width, gameSize.height);
+      this.themeBg.resize(this.metrics.visibleArea);
       this.rebuildCurrentState();
     };
 
@@ -328,7 +371,7 @@ export class LobbyScene extends Phaser.Scene {
       this.transitionTo(LobbyState.MAIN_MENU);
     }
   }
-  private async startGameScene(data: any): Promise<void> {
+  private async startGameScene(data: GameSceneLaunchData): Promise<void> {
     if (this.isTransitioningToGame) return; // already transitioning, ignore
     if (this.scene.isActive(SCENE_KEYS.GAME)) {
       // Game scene already running — just refresh state via the existing handler
@@ -466,10 +509,15 @@ export class LobbyScene extends Phaser.Scene {
       GAME_CONFIG.PLAYER_NAME_MAX_LENGTH,
       CONFIG.colors.buttons.create,
     );
-    fetchCurrentUser().then(user => {
+    fetchCurrentUser().then((user) => {
       if (user?.displayName) {
-        const el = document.getElementById("playerNameInput") as HTMLInputElement;
-        if (el) { el.value = user.displayName; el.readOnly = true; }
+        const el = document.getElementById(
+          "playerNameInput",
+        ) as HTMLInputElement;
+        if (el) {
+          el.value = user.displayName;
+          el.readOnly = true;
+        }
       }
     });
     this.addToGroup(group, inputContainer);
@@ -582,7 +630,6 @@ export class LobbyScene extends Phaser.Scene {
       "Ime:",
     );
 
-
     this.addToGroup(group, nameLabel);
 
     //const nameInputY = layout.currentY + 40 * this.metrics.uiScale;
@@ -594,10 +641,15 @@ export class LobbyScene extends Phaser.Scene {
       GAME_CONFIG.PLAYER_NAME_MAX_LENGTH,
       CONFIG.colors.buttons.join,
     );
-    fetchCurrentUser().then(user => {
+    fetchCurrentUser().then((user) => {
       if (user?.displayName) {
-        const el = document.getElementById("playerNameJoinInput") as HTMLInputElement;
-        if (el) { el.value = user.displayName; el.readOnly = true; }
+        const el = document.getElementById(
+          "playerNameJoinInput",
+        ) as HTMLInputElement;
+        if (el) {
+          el.value = user.displayName;
+          el.readOnly = true;
+        }
       }
     });
     this.addToGroup(group, nameInput);
@@ -794,7 +846,7 @@ export class LobbyScene extends Phaser.Scene {
       roundsX - arrowOffset,
       roundsY + 20,
       "←",
-      "#4CAF50",
+      CONFIG.colors.buttons.start,
       arrowRadius * 2,
       arrowRadius * 2,
       { circle: true },
@@ -806,7 +858,7 @@ export class LobbyScene extends Phaser.Scene {
       roundsX + arrowOffset,
       roundsY + 20,
       "→",
-      "#4CAF50",
+      CONFIG.colors.buttons.start,
       arrowRadius * 2,
       arrowRadius * 2,
       { circle: true },
@@ -828,7 +880,9 @@ export class LobbyScene extends Phaser.Scene {
     const playerId = this.networkManager.getPlayerId();
     this.voiceManager?.destroy();
     this.voiceManager =
-      roomId && playerId ? new VoiceClipManager(this.networkManager, roomId, playerId) : null;
+      roomId && playerId
+        ? new VoiceClipManager(this.networkManager, roomId, playerId)
+        : null;
 
     this.chatWheel = new ChatWheel(
       this,
@@ -838,8 +892,12 @@ export class LobbyScene extends Phaser.Scene {
       WAITING_ROOM_CHAT_OPTIONS,
       () => this.voiceManager?.startTalking(),
       () => this.voiceManager?.stopTalking(),
-      () => { this.voiceManager?.prepare(); },
-      () => { this.voiceManager?.release(); },
+      () => {
+        this.voiceManager?.prepare();
+      },
+      () => {
+        this.voiceManager?.release();
+      },
     );
     this.chatMessageDisplay = new ChatMessageDisplay(
       this,
@@ -856,7 +914,7 @@ export class LobbyScene extends Phaser.Scene {
     this.chatMessageDisplay?.addMessage(playerName, message, isMe);
   }
 
-  private updatePlayerList(players: any[]): void {
+  private updatePlayerList(players: LobbyListPlayer[]): void {
     if (this.currentState !== LobbyState.WAITING_ROOM) return;
 
     const { safeZone } = this.metrics;
@@ -905,7 +963,7 @@ export class LobbyScene extends Phaser.Scene {
           safeZone.centerX + 150 * this.metrics.uiScale,
           yPos,
           "❌",
-          "#f44336",
+          CONFIG.colors.text.error,
           Math.round(50 * this.metrics.uiScale),
           Math.round(50 * this.metrics.uiScale),
         );
@@ -980,10 +1038,15 @@ export class LobbyScene extends Phaser.Scene {
       20,
       CONFIG.colors.buttons.browse,
     );
-    fetchCurrentUser().then(user => {
+    fetchCurrentUser().then((user) => {
       if (user?.displayName) {
-        const el = document.getElementById("publicPlayerNameInput") as HTMLInputElement;
-        if (el) { el.value = user.displayName; el.readOnly = true; }
+        const el = document.getElementById(
+          "publicPlayerNameInput",
+        ) as HTMLInputElement;
+        if (el) {
+          el.value = user.displayName;
+          el.readOnly = true;
+        }
       }
     });
     this.addToGroup(group, inputContainer);
@@ -1004,26 +1067,29 @@ export class LobbyScene extends Phaser.Scene {
   // ==========================================================================
 
   private setupNetworkListeners(): void {
-    this.networkManager.on(SocketEvent.ROOM_CREATED, (data: any) => {
-      if (this.sessionRestoreTimeoutId) {
-        this.sessionRestoreTimeoutId.remove();
-        this.sessionRestoreTimeoutId = null;
-      }
-      console.log("🔥 Lobby scene received ROOM_CREATED", data);
-      if (!data || !data.roomId) {
-        console.error("Invalid room created data", data);
-        return;
-      }
-      this.currentRoomId = data.roomId;
-      console.log("Calling transitionTo WAITING_ROOM...");
-      try {
-        this.transitionTo(LobbyState.WAITING_ROOM);
-        console.log("Transition completed");
-      } catch (err) {
-        console.error("Transition failed", err);
-        this.showMessage("Failed to enter waiting room: " + err);
-      }
-    });
+    this.networkManager.on(
+      SocketEvent.ROOM_CREATED,
+      (data: CreateRoomResponse) => {
+        if (this.sessionRestoreTimeoutId) {
+          this.sessionRestoreTimeoutId.remove();
+          this.sessionRestoreTimeoutId = null;
+        }
+        console.log("🔥 Lobby scene received ROOM_CREATED", data);
+        if (!data || !data.roomId) {
+          console.error("Invalid room created data", data);
+          return;
+        }
+        this.currentRoomId = data.roomId;
+        console.log("Calling transitionTo WAITING_ROOM...");
+        try {
+          this.transitionTo(LobbyState.WAITING_ROOM);
+          console.log("Transition completed");
+        } catch (err) {
+          console.error("Transition failed", err);
+          this.showMessage("Failed to enter waiting room: " + err);
+        }
+      },
+    );
 
     this.networkManager.on("reconnected", () => {
       if (this.currentState === LobbyState.WAITING_ROOM) {
@@ -1034,23 +1100,26 @@ export class LobbyScene extends Phaser.Scene {
       }
     });
 
-    this.networkManager.on(SocketEvent.ROOM_JOINED, (data: any) => {
-      if (this.sessionRestoreTimeoutId) {
-        this.sessionRestoreTimeoutId.remove();
-        this.sessionRestoreTimeoutId = null;
-      }
-      if (!this.scene.isActive()) return;
-      console.log("ROOM_JOINED received at state:", this.currentState, data);
-      console.log("Room joined/rejoined:", data.roomId);
-      this.currentRoomId = data.roomId;
-      this.transitionTo(LobbyState.WAITING_ROOM);
-      this.networkManager.getGameState();
-      if (this.currentState !== LobbyState.WAITING_ROOM) {
-        this.showLoadingMessage("Checking game status...");
-      }
-    });
+    this.networkManager.on(
+      SocketEvent.ROOM_JOINED,
+      (data: JoinRoomResponse) => {
+        if (this.sessionRestoreTimeoutId) {
+          this.sessionRestoreTimeoutId.remove();
+          this.sessionRestoreTimeoutId = null;
+        }
+        if (!this.scene.isActive()) return;
+        console.log("ROOM_JOINED received at state:", this.currentState, data);
+        console.log("Room joined/rejoined:", data.roomId);
+        this.currentRoomId = data.roomId ?? null;
+        this.transitionTo(LobbyState.WAITING_ROOM);
+        this.networkManager.getGameState();
+        if (this.currentState !== LobbyState.WAITING_ROOM) {
+          this.showLoadingMessage("Checking game status...");
+        }
+      },
+    );
 
-    this.networkManager.on(SocketEvent.ROOM_UPDATED, (roomState: any) => {
+    this.networkManager.on(SocketEvent.ROOM_UPDATED, (roomState: RoomState) => {
       console.log("Room updated:", roomState);
 
       // If we're in the waiting room AND the game has already started -> go to game
@@ -1071,12 +1140,15 @@ export class LobbyScene extends Phaser.Scene {
       this.updatePlayerList(roomState.players);
     });
 
-    this.networkManager.on(SocketEvent.PLAYER_JOINED, (data: any) => {
-      console.log("Player joined:", data.playerName);
-      this.showMessage(`${data.playerName} joined!`, 2000);
-    });
+    this.networkManager.on(
+      SocketEvent.PLAYER_JOINED,
+      (data: PlayerJoinedData) => {
+        console.log("Player joined:", data.playerName);
+        this.showMessage(`${data.playerName} joined!`, 2000);
+      },
+    );
 
-    this.networkManager.on(SocketEvent.PLAYER_LEFT, (data: any) => {
+    this.networkManager.on(SocketEvent.PLAYER_LEFT, (data: PlayerLeftData) => {
       console.log("Player left:", data.playerId);
       if (data.disconnected) {
         this.showMessage(`${data.playerName || "A player"} disconnected`, 3000);
@@ -1106,7 +1178,7 @@ export class LobbyScene extends Phaser.Scene {
       });
     });
 
-    this.networkManager.on(SocketEvent.ERROR, (error: any) => {
+    this.networkManager.on(SocketEvent.ERROR, (error: ErrorResponse) => {
       console.error("❌ Server error received in lobby:", error);
 
       // If we were trying to restore a stale session and the server rejected it:
@@ -1128,40 +1200,43 @@ export class LobbyScene extends Phaser.Scene {
       }
     });
 
-    this.networkManager.on(SocketEvent.ROOM_LIST, (rooms: any[]) => {
+    this.networkManager.on(SocketEvent.ROOM_LIST, (rooms: RoomListEntry[]) => {
       this.updatePublicRoomsList(rooms);
     });
 
-    this.networkManager.on(SocketEvent.GAME_STATE_UPDATE, (state: any) => {
-      console.log("GAME_STATE_UPDATE received:", {
-        currentRound: state.currentRound,
-        currentPlayerId: state.currentPlayerId,
-        phase: state.phase,
-      });
-      const isLive =
-        (state.currentRound != null && state.currentRound > 0) ||
-        !!state.currentPlayerId ||
-        state.phase === "DRAW" ||
-        state.phase === "MELD" ||
-        state.phase === "DISCARD";
-
-      if (isLive && this.currentRoomId) {
-        this.startGameScene({
-          isMultiplayer: true,
-          networkManager: this.networkManager,
-          roomId: this.currentRoomId,
+    this.networkManager.on(
+      SocketEvent.GAME_STATE_UPDATE,
+      (state: GameStateUpdate) => {
+        console.log("GAME_STATE_UPDATE received:", {
+          currentRound: state.currentRound,
+          currentPlayerId: state.currentPlayerId,
+          phase: state.phase,
         });
-        return;
-      }
+        const isLive =
+          (state.currentRound != null && state.currentRound > 0) ||
+          !!state.currentPlayerId ||
+          state.phase === "DRAW" ||
+          state.phase === "MELD" ||
+          state.phase === "DISCARD";
 
-      // Game hasn't started yet — land in waiting room
-      if (this.currentState !== LobbyState.WAITING_ROOM) {
-        this.transitionTo(LobbyState.WAITING_ROOM);
-      }
+        if (isLive && this.currentRoomId) {
+          this.startGameScene({
+            isMultiplayer: true,
+            networkManager: this.networkManager,
+            roomId: this.currentRoomId,
+          });
+          return;
+        }
 
-      if (state.players) this.lastPlayers = state.players;
-      this.updatePlayerList(state.players);
-    });
+        // Game hasn't started yet — land in waiting room
+        if (this.currentState !== LobbyState.WAITING_ROOM) {
+          this.transitionTo(LobbyState.WAITING_ROOM);
+        }
+
+        if (state.players) this.lastPlayers = state.players;
+        this.updatePlayerList(state.players);
+      },
+    );
   }
 
   private checkForExistingSession(): void {
@@ -1228,7 +1303,7 @@ export class LobbyScene extends Phaser.Scene {
         playerId: this.networkManager.getPlayerId(),
         botName: undefined,
       },
-      (response: any) => {
+      (response: BotActionResponse) => {
         if (response?.success) {
           this.showMessage("Bot added!");
         } else {
@@ -1247,7 +1322,7 @@ export class LobbyScene extends Phaser.Scene {
         roomId,
         botId,
       },
-      (response: any) => {
+      (response: BotActionResponse) => {
         if (response?.success) {
           this.showMessage("Bot removed");
         } else {
@@ -1283,9 +1358,6 @@ export class LobbyScene extends Phaser.Scene {
     );
   }
 
-
-
-
   private createLabel(
     x: number,
     y: number,
@@ -1301,7 +1373,7 @@ export class LobbyScene extends Phaser.Scene {
       .setOrigin(0.5);
   }
 
-  private updatePublicRoomsList(rooms: any[]): void {
+  private updatePublicRoomsList(rooms: RoomListEntry[]): void {
     if (this.currentState !== LobbyState.PUBLIC_ROOMS) return;
 
     const { safeZone } = this.metrics;
@@ -1311,7 +1383,7 @@ export class LobbyScene extends Phaser.Scene {
       .get(group)
       ?.getChildren()
       .forEach((child) => {
-        if ((child as any).isRoomButton) {
+        if (isRoomButtonTag(child)) {
           child.destroy();
         }
       });
@@ -1326,7 +1398,7 @@ export class LobbyScene extends Phaser.Scene {
         })
         .setOrigin(0.5);
       this.addToGroup(group, noRooms);
-      (noRooms as any).isRoomButton = true;
+      Object.assign(noRooms, { isRoomButton: true });
       return;
     }
 
@@ -1340,7 +1412,7 @@ export class LobbyScene extends Phaser.Scene {
         `${room.hostName} (${room.playerCount}/${room.maxPlayers})`,
         CONFIG.colors.buttons.join,
         Math.round(300 * this.metrics.uiScale),
-          Math.round(50 * this.metrics.uiScale),
+        Math.round(50 * this.metrics.uiScale),
       );
 
       roomBtn.on("pointerup", () => {
@@ -1357,7 +1429,7 @@ export class LobbyScene extends Phaser.Scene {
         this.networkManager.joinRoom(room.id, playerName);
       });
 
-      (roomBtn as any).isRoomButton = true;
+      Object.assign(roomBtn, { isRoomButton: true });
       this.addToGroup(group, roomBtn);
     });
   }
@@ -1412,7 +1484,7 @@ export class LobbyScene extends Phaser.Scene {
              autocorrect="off"
              autocapitalize="off"
              spellcheck="false"
-             ${options.readonly ? 'readonly' : ''}
+             ${options.readonly ? "readonly" : ""}
              style="${style}">
     `);
     // Track focus before keyboard/resize fires
@@ -1446,35 +1518,35 @@ export class LobbyScene extends Phaser.Scene {
     duration: number = CONFIG.animation.messageFade,
   ): void {
     if (!this.scene.isActive()) return;
+    if (!this.metrics?.safeZone) return;
     const messagesGroup = this.uiGroups.get("messages");
     if (!messagesGroup || !messagesGroup.active) return;
 
-    const fontConfig = this.getScaledFont(CONFIG.fonts.label, this.metrics);
-    const message = this.add
-      .text(
-        this.metrics.safeZone.centerX,
-        this.metrics.safeZone.bottom - 30,
-        text,
-        {
-          fontSize: fontConfig.fontSize,
-          fontFamily: fontConfig.fontFamily,
-          color: CONFIG.colors.text.primary,
-          backgroundColor: "#000000",
-          padding: { x: 20, y: 10 },
-        },
-      )
-      .setOrigin(0.5)
-      .setDepth(1000);
+    // One message at a time: replace the previous label instead of stacking.
+    if (this.floatingMessage) {
+      this.tweens.killTweensOf(this.floatingMessage);
+      this.floatingMessage.destroy();
+      this.floatingMessage = null;
+    }
+
+    const fontConfig = this.getScaledFont(CONFIG.fonts.heading, this.metrics);
+    const message = UIHelpers.showFloatingMessage(
+      this,
+      text,
+      this.metrics.safeZone.centerX,
+      this.metrics.safeZone.bottom - 45,
+      {
+        accent: COLORS.SUCCESS,
+        fontSize: fontConfig.fontSize,
+        maxWidth: Math.min(900, Math.round(this.metrics.safeZone.width * 0.85)),
+        duration,
+      },
+    );
 
     this.addToGroup("messages", message);
-
-    this.tweens.add({
-      targets: message,
-      alpha: 0,
-      y: message.y - 30,
-      duration,
-      ease: "Power2",
-      onComplete: () => message.destroy(),
+    this.floatingMessage = message;
+    message.once(Phaser.GameObjects.Events.DESTROY, () => {
+      if (this.floatingMessage === message) this.floatingMessage = null;
     });
   }
 
@@ -1553,7 +1625,7 @@ export class LobbyScene extends Phaser.Scene {
     this.chatWheel?.destroy();
     this.chatWheel = null;
     this.voiceManager?.destroy();
-        this.voiceManager = null;
+    this.voiceManager = null;
     this.chatMessageDisplay?.destroy();
     this.chatMessageDisplay = null;
     // 5. Deep-destroy all UI groups and their underlying children
@@ -1568,6 +1640,7 @@ export class LobbyScene extends Phaser.Scene {
     this.children.removeAll(true);
 
     // 7. Clear local object state references
+    this.floatingMessage = null;
     this.playerListTexts = [];
     this.startButton = null;
     this.roomCodeText = null;

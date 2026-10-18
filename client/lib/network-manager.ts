@@ -5,18 +5,29 @@ import {
   SocketEvent,
   VoiceClipBroadcastData,
   CreateRoomRequest,
+  CreateRoomResponse,
   JoinRoomRequest,
+  JoinRoomResponse,
   DrawCardRequest,
   DiscardCardRequest,
   LayMeldsRequest,
   GameStateUpdate,
   MyHandUpdatePayload,
+  GameStateDelta,
   ErrorResponse,
   RoomState,
+  RoomListEntry,
+  PlayerJoinedData,
+  PlayerLeftData,
+  PlayerReconnectedData,
+  MeldPhaseSkippedData,
+  CardAddedToMeldData,
+  UndoConfirmedData,
   GameOverData,
   ChatMessageRequest,
   ChatMessage,
   InfoMessage,
+  ServerToClientEvents,
   GAME_CONFIG,
 } from "../../shared/";
 import {
@@ -27,13 +38,59 @@ import {
 } from "../../shared/types/socket-events";
 import { getJwtExpiry, refreshAccessToken } from "./auth";
 
-const debug = (import.meta as any).env?.DEV
+const debug = import.meta.env?.DEV
   ? (...args: unknown[]) => console.log(...args)
   : () => {};
 
 // =============================================================================
 // NETWORK MANAGER
 // =============================================================================
+
+/**
+ * Lifecycle state exposed to the UI so it can render an online/offline banner
+ * instead of silently freezing or ejecting the player to the menu.
+ *
+ * - `offline`      the browser reports no network (or the user went offline)
+ * - `reconnecting` the socket dropped and is actively retrying
+ * - `connected`    the socket handshake completed
+ * - `disconnected` not connected and not currently retrying
+ */
+export type ConnectionStatus =
+  "connected" | "disconnected" | "reconnecting" | "offline";
+
+export interface ConnectionState {
+  status: ConnectionStatus;
+  /** 1-based reconnect attempt number, when known. */
+  attempt?: number;
+}
+
+/**
+ * Argument list delivered per `NetworkManager` event. The forwarded server
+ * events come straight from the shared {@link ServerToClientEvents} contract;
+ * the local lifecycle events are added on top. Values are tuples (not single
+ * payloads) because some events (VOICE_CLIP) carry more than one argument.
+ */
+export interface NetworkManagerEventMap extends ServerToClientEvents {
+  // Local lifecycle events, synthesised by the manager itself.
+  connected: [];
+  connect_error: [error: Error];
+  disconnected: [reason: string];
+  reconnected: [];
+  reconnecting: [attemptNumber: number];
+  reconnect_failed: [];
+  connection_state: [state: ConnectionState];
+}
+
+type NetworkEventKey = keyof NetworkManagerEventMap;
+
+/**
+ * Argument tuple for an event key. Known events resolve to their declared
+ * tuple; anything else falls back to `unknown[]` so the manager stays
+ * compatible with the loosely-typed base `EventEmitter`.
+ */
+type NetworkEventArgs<K extends string | symbol> = K extends NetworkEventKey
+  ? NetworkManagerEventMap[K]
+  : unknown[];
 
 export class NetworkManager extends EventEmitter {
   private socket: Socket | null = null;
@@ -43,11 +100,39 @@ export class NetworkManager extends EventEmitter {
   private playerName: string | null = localStorage.getItem("playerName");
   private isConnected: boolean = false;
   private reconnectAttempts: number = 0;
+  // Tracks the OS/browser connectivity flag independently of the socket so a
+  // "you are offline" banner can appear before socket.io even notices.
+  private browserOnline: boolean =
+    typeof navigator === "undefined" || navigator.onLine !== false;
+  private windowEventsBound: boolean = false;
+  private readonly onBrowserOnline = () => this.handleBrowserOnline();
+  private readonly onBrowserOffline = () => this.handleBrowserOffline();
   private lastGameState: GameStateUpdate | null = null;
   private lastMyHand: CardData[] = [];
   private lastDrewFinishingCard: boolean = false;
 
-  emit(event: string | symbol, ...args: any[]): boolean {
+  on<K extends string | symbol>(
+    event: K,
+    fn: (...args: NetworkEventArgs<K>) => void,
+    context?: unknown,
+  ): this {
+    super.on(event, fn, context);
+    return this;
+  }
+
+  off<K extends string | symbol>(
+    event: K,
+    fn?: (...args: NetworkEventArgs<K>) => void,
+    context?: unknown,
+  ): this {
+    super.off(event, fn, context);
+    return this;
+  }
+
+  emit<K extends string | symbol>(
+    event: K,
+    ...args: NetworkEventArgs<K>
+  ): boolean {
     const fns = this.listeners(event);
     if (!fns.length) return false;
     for (const fn of fns) {
@@ -60,13 +145,13 @@ export class NetworkManager extends EventEmitter {
     return true;
   }
 
-  once(
-    event: string | symbol,
-    fn: (...args: any[]) => void,
-    context?: any,
+  once<K extends string | symbol>(
+    event: K,
+    fn: (...args: NetworkEventArgs<K>) => void,
+    context?: unknown,
   ): this {
-    const wrapper = (...args: any[]) => {
-      this.off(event, wrapper as any);
+    const wrapper = (...args: NetworkEventArgs<K>) => {
+      this.off(event, wrapper);
       fn.apply(context, args);
     };
     return this.on(event, wrapper, context);
@@ -87,9 +172,20 @@ export class NetworkManager extends EventEmitter {
       this.socket = null;
     }
 
+    // Browser-level connectivity is the fastest signal that we are offline.
+    // Bind once per manager; the handlers survive socket re-creation.
+    if (typeof window !== "undefined" && !this.windowEventsBound) {
+      window.addEventListener("online", this.onBrowserOnline);
+      window.addEventListener("offline", this.onBrowserOffline);
+      this.windowEventsBound = true;
+      this.browserOnline = navigator.onLine !== false;
+    }
+
     const socket = io(url, {
       reconnection: true,
-      reconnectionAttempts: 15,
+      // Keep trying well past the old 15-attempt cap; a long session should
+      // ride out a flaky network. Manual retry is available from the banner.
+      reconnectionAttempts: 100,
       reconnectionDelay: 3000,
       reconnectionDelayMax: 3000,
       timeout: 5000,
@@ -115,17 +211,16 @@ export class NetworkManager extends EventEmitter {
       }, 10000);
       // Connection events
       socket.on("connect", () => {
+        this.reconnectAttempts = 0;
+        this.isConnected = true;
+        this.emitConnectionState("connected");
         if (!settled) {
           settled = true;
           clearTimeout(timeout);
-          this.isConnected = true;
-          this.reconnectAttempts = 0;
           this.emit("connected"); // only on first connect
           resolve();
         } else {
           // subsequent reconnects — let socket.io.on("reconnect") handle it
-          this.isConnected = true;
-          this.reconnectAttempts = 0;
         }
       });
 
@@ -133,6 +228,12 @@ export class NetworkManager extends EventEmitter {
         console.error("❌ Connection error:", error);
         this.isConnected = false;
         this.emit("connect_error", error);
+        // Authentication rejections (expired/rotated token) surface here too;
+        // report reconnecting so the banner can offer a manual retry.
+        this.emitConnectionState(
+          this.browserOnline ? "reconnecting" : "offline",
+          this.reconnectAttempts || undefined,
+        );
         if (!settled) {
           settled = true;
           clearTimeout(timeout);
@@ -144,28 +245,90 @@ export class NetworkManager extends EventEmitter {
         debug("🔌 Disconnected:", reason);
         this.isConnected = false;
         this.emit("disconnected", reason);
+        this.emitConnectionState(
+          this.browserOnline ? "reconnecting" : "offline",
+        );
       });
 
       socket.io.on("reconnect", (attemptNumber: number) => {
         debug(`🔄 Reconnected after ${attemptNumber} attempts`);
+        this.reconnectAttempts = 0;
         this.emit("reconnected");
+        this.emitConnectionState("connected");
       });
 
       socket.io.on("reconnect_attempt", (attemptNumber: number) => {
         this.reconnectAttempts = attemptNumber;
         debug(`🔄 Reconnection attempt ${attemptNumber}`);
         this.emit("reconnecting", attemptNumber);
+        this.emitConnectionState("reconnecting", attemptNumber);
       });
 
       socket.io.on("reconnect_failed", () => {
         console.error("❌ Reconnection failed");
-
+        // Deliberately keep the socket alive: the UI shows a banner with a
+        // Retry button rather than ejecting the player to the menu.
         this.emit("reconnect_failed");
+        this.emitConnectionState(
+          this.browserOnline ? "disconnected" : "offline",
+        );
       });
 
       // Set up all game event listeners
       this.setupEventListeners();
     });
+  }
+
+  /**
+   * Emit the structured connection state consumed by the UI banner.
+   */
+  private emitConnectionState(
+    status: ConnectionStatus,
+    attempt?: number,
+  ): void {
+    const state: ConnectionState = { status, attempt };
+    this.emit("connection_state", state);
+  }
+
+  private handleBrowserOnline(): void {
+    this.browserOnline = true;
+    debug("🌐 Browser online");
+    const socket = this.socket;
+    if (socket && !socket.connected) {
+      this.reconnectAttempts = 0;
+      this.emit("reconnecting", 0);
+      this.emitConnectionState("reconnecting", 0);
+      // Force an immediate attempt instead of waiting out the backoff.
+      socket.connect();
+    } else if (socket) {
+      this.emitConnectionState("connected");
+    }
+  }
+
+  private handleBrowserOffline(): void {
+    this.browserOnline = false;
+    debug("📴 Browser offline");
+    this.isConnected = false;
+    this.emitConnectionState("offline");
+  }
+
+  /**
+   * Force an immediate reconnection attempt. Safe to call from a Retry button;
+   * no-ops when already connected or torn down.
+   */
+  retryConnection(): void {
+    if (!this.socket || this.socket.connected) return;
+    this.reconnectAttempts = 0;
+    this.browserOnline =
+      typeof navigator === "undefined" || navigator.onLine !== false;
+    this.emitConnectionState(
+      this.browserOnline ? "reconnecting" : "offline",
+      0,
+    );
+    if (this.browserOnline) {
+      this.emit("reconnecting", 0);
+      this.socket.connect();
+    }
   }
 
   /**
@@ -175,19 +338,19 @@ export class NetworkManager extends EventEmitter {
     if (!this.socket) return;
 
     // Room events
-    this.socket.on(SocketEvent.ROOM_CREATED, (data) => {
+    this.socket.on(SocketEvent.ROOM_CREATED, (data: CreateRoomResponse) => {
       debug("🎮 Room created:", data);
-      this.roomId = data.roomId;
-      this.playerId = data.playerId;
-      localStorage.setItem("currentRoomId", data.roomId);
-      localStorage.setItem("playerId", data.playerId);
+      this.roomId = data.roomId ?? null;
+      this.playerId = data.playerId ?? null;
+      if (data.roomId) localStorage.setItem("currentRoomId", data.roomId);
+      if (data.playerId) localStorage.setItem("playerId", data.playerId);
       if (this.playerName) localStorage.setItem("playerName", this.playerName);
       localStorage.setItem("sessionToken", data.sessionToken || "");
       this.sessionToken = data.sessionToken || "";
       this.emit(SocketEvent.ROOM_CREATED, data);
     });
 
-    this.socket.on(SocketEvent.ROOM_JOINED, (data) => {
+    this.socket.on(SocketEvent.ROOM_JOINED, (data: JoinRoomResponse) => {
       debug("👥 [ROOM_JOINED] received", {
         roomId: data.roomId,
         playerId: data.playerId,
@@ -195,11 +358,11 @@ export class NetworkManager extends EventEmitter {
         previousPlayerId: this.playerId,
         previousRoomId: this.roomId,
       });
-      this.roomId = data.roomId;
-      this.playerId = data.playerId;
+      this.roomId = data.roomId ?? null;
+      this.playerId = data.playerId ?? null;
       localStorage.setItem("sessionToken", data.sessionToken || "");
-      localStorage.setItem("currentRoomId", data.roomId);
-      localStorage.setItem("playerId", data.playerId);
+      if (data.roomId) localStorage.setItem("currentRoomId", data.roomId);
+      if (data.playerId) localStorage.setItem("playerId", data.playerId);
       if (this.playerName) localStorage.setItem("playerName", this.playerName);
       this.sessionToken = data.sessionToken || "";
       this.emit(SocketEvent.ROOM_JOINED, data);
@@ -210,23 +373,26 @@ export class NetworkManager extends EventEmitter {
       this.emit(SocketEvent.ROOM_UPDATED, roomState);
     });
 
-    this.socket.on(SocketEvent.PLAYER_JOINED, (data) => {
+    this.socket.on(SocketEvent.PLAYER_JOINED, (data: PlayerJoinedData) => {
       debug("👤 Player joined:", data);
       this.emit(SocketEvent.PLAYER_JOINED, data);
     });
 
-    this.socket.on(SocketEvent.PLAYER_LEFT, (data) => {
+    this.socket.on(SocketEvent.PLAYER_LEFT, (data: PlayerLeftData) => {
       debug("👋 Player left:", data);
       this.emit(SocketEvent.PLAYER_LEFT, data);
     });
 
     // Player reconnection event
-    this.socket.on(SocketEvent.PLAYER_RECONNECTED, (data) => {
-      debug("🔄 Player reconnected:", data);
-      this.emit(SocketEvent.PLAYER_RECONNECTED, data);
-    });
+    this.socket.on(
+      SocketEvent.PLAYER_RECONNECTED,
+      (data: PlayerReconnectedData) => {
+        debug("🔄 Player reconnected:", data);
+        this.emit(SocketEvent.PLAYER_RECONNECTED, data);
+      },
+    );
 
-    this.socket.on(SocketEvent.ROOM_LIST, (rooms: any[]) => {
+    this.socket.on(SocketEvent.ROOM_LIST, (rooms: RoomListEntry[]) => {
       debug("📋 Public rooms received:", rooms);
       this.emit(SocketEvent.ROOM_LIST, rooms);
     });
@@ -236,28 +402,41 @@ export class NetworkManager extends EventEmitter {
       this.emit(SocketEvent.GAME_STARTED);
     });
 
-    this.socket.on(SocketEvent.PREDICTION_REVEAL, (data: PredictionRevealData) => {
-      this.emit(SocketEvent.PREDICTION_REVEAL, data);
-    });
+    this.socket.on(
+      SocketEvent.PREDICTION_REVEAL,
+      (data: PredictionRevealData) => {
+        this.emit(SocketEvent.PREDICTION_REVEAL, data);
+      },
+    );
 
     // Game state events
     this.socket.on(SocketEvent.GAME_STATE_UPDATE, (state: GameStateUpdate) => {
       if (state.myHand === undefined && this.lastMyHand.length > 0) {
-          state.myHand = this.lastMyHand;
-          state.drewFinishingCard = state.drewFinishingCard ?? this.lastDrewFinishingCard;
-        }
-        this.lastGameState = state;
-        this.emit(SocketEvent.GAME_STATE_UPDATE, state);
+        state.myHand = this.lastMyHand;
+        state.drewFinishingCard =
+          state.drewFinishingCard ?? this.lastDrewFinishingCard;
+      }
+      this.lastGameState = state;
+      this.emit(SocketEvent.GAME_STATE_UPDATE, state);
     });
 
-    this.socket.on(SocketEvent.MY_HAND_UPDATE, (payload: MyHandUpdatePayload) => {
-      this.lastMyHand = payload.myHand;
-      this.lastDrewFinishingCard = payload.drewFinishingCard;
-      if (this.lastGameState) {
-        this.lastGameState.myHand = payload.myHand;
-        this.lastGameState.drewFinishingCard = payload.drewFinishingCard;
-      }
-      this.emit(SocketEvent.MY_HAND_UPDATE, payload);
+    this.socket.on(
+      SocketEvent.MY_HAND_UPDATE,
+      (payload: MyHandUpdatePayload) => {
+        this.lastMyHand = payload.myHand;
+        this.lastDrewFinishingCard = payload.drewFinishingCard;
+        if (this.lastGameState) {
+          this.lastGameState.myHand = payload.myHand;
+          this.lastGameState.drewFinishingCard = payload.drewFinishingCard;
+        }
+        this.emit(SocketEvent.MY_HAND_UPDATE, payload);
+      },
+    );
+
+    // Lightweight mid-turn patch. Deliberately does not touch lastGameState:
+    // that cache holds full snapshots and stays valid for reconnect/resync.
+    this.socket.on(SocketEvent.GAME_STATE_DELTA, (delta: GameStateDelta) => {
+      this.emit(SocketEvent.GAME_STATE_DELTA, delta);
     });
 
     this.socket.on(SocketEvent.ROUND_STARTED, (data: RoundStartedData) => {
@@ -271,16 +450,22 @@ export class NetworkManager extends EventEmitter {
     });
 
     // Meld phase skipped event
-    this.socket.on(SocketEvent.MELD_PHASE_SKIPPED, (data) => {
-      debug("⏭️ Meld phase skipped");
-      this.emit(SocketEvent.MELD_PHASE_SKIPPED, data);
-    });
+    this.socket.on(
+      SocketEvent.MELD_PHASE_SKIPPED,
+      (data: MeldPhaseSkippedData) => {
+        debug("⏭️ Meld phase skipped");
+        this.emit(SocketEvent.MELD_PHASE_SKIPPED, data);
+      },
+    );
 
     // Card added to meld event
-    this.socket.on(SocketEvent.CARD_ADDED_TO_MELD, (data) => {
-      debug("➕ Card added to meld");
-      this.emit(SocketEvent.CARD_ADDED_TO_MELD, data);
-    });
+    this.socket.on(
+      SocketEvent.CARD_ADDED_TO_MELD,
+      (data: CardAddedToMeldData) => {
+        debug("➕ Card added to meld");
+        this.emit(SocketEvent.CARD_ADDED_TO_MELD, data);
+      },
+    );
 
     this.socket.on(SocketEvent.GAME_OVER, (data: GameOverData) => {
       debug("🏆 Game over:", data);
@@ -293,9 +478,12 @@ export class NetworkManager extends EventEmitter {
     });
 
     // Voice clip event
-    this.socket.on(SocketEvent.VOICE_CLIP, (data: VoiceClipBroadcastData, buffer: ArrayBuffer) => {
-      this.emit(SocketEvent.VOICE_CLIP, data, buffer);
-    });
+    this.socket.on(
+      SocketEvent.VOICE_CLIP,
+      (data: VoiceClipBroadcastData, buffer: ArrayBuffer) => {
+        this.emit(SocketEvent.VOICE_CLIP, data, buffer);
+      },
+    );
 
     // Error and info
     this.socket.on(SocketEvent.ERROR, (error: ErrorResponse) => {
@@ -649,10 +837,10 @@ export class NetworkManager extends EventEmitter {
     return true;
   }
 
-  public emitToServer(
+  public emitToServer<T = unknown>(
     event: string,
-    data?: any,
-    callback?: (response: any) => void,
+    data?: unknown,
+    callback?: (response: T) => void,
   ): boolean {
     if (this.socket?.connected) {
       this.socket.emit(event, data, callback);
@@ -663,17 +851,17 @@ export class NetworkManager extends EventEmitter {
   }
 
   public emitBinaryToServer(
-      event: string,
-      metadata: any,
-      buffer: ArrayBuffer,
-    ): boolean {
-      if (this.socket?.connected) {
-        this.socket.emit(event, metadata, buffer);
-        return true;
-      }
-      console.error(`Cannot emit ${event}: socket not connected`);
-      return false;
+    event: string,
+    metadata: unknown,
+    buffer: ArrayBuffer,
+  ): boolean {
+    if (this.socket?.connected) {
+      this.socket.emit(event, metadata, buffer);
+      return true;
     }
+    console.error(`Cannot emit ${event}: socket not connected`);
+    return false;
+  }
   /**
    * Disconnect from the server
    */
@@ -695,6 +883,14 @@ export class NetworkManager extends EventEmitter {
     this.sessionToken = null;
     this.isConnected = false;
     this.lastGameState = null;
+    this.lastMyHand = [];
+    this.lastDrewFinishingCard = false;
+
+    if (typeof window !== "undefined" && this.windowEventsBound) {
+      window.removeEventListener("online", this.onBrowserOnline);
+      window.removeEventListener("offline", this.onBrowserOffline);
+      this.windowEventsBound = false;
+    }
   }
 
   // =============================================================================
@@ -722,7 +918,8 @@ export class NetworkManager extends EventEmitter {
     return this.roomId !== null;
   }
 
-  getConnectionStatus(): "connected" | "disconnected" | "reconnecting" {
+  getConnectionStatus(): ConnectionStatus {
+    if (!this.browserOnline) return "offline";
     if (this.isConnected) return "connected";
     if (this.reconnectAttempts > 0) return "reconnecting";
     return "disconnected";

@@ -4,7 +4,7 @@ import path from "node:path";
 import fs from "node:fs";
 import type { AITaskData, AIWorkerResult } from "./ai-task-data";
 import logger from "../utils/logger";
-import { CardData } from "../../../shared/index";
+import { CardData, getCardPoints } from "../../../shared/index";
 
 let _availableParallelism: (() => number) | undefined;
 try {
@@ -14,6 +14,11 @@ try {
 }
 
 const AI_TIMEOUT_MS = 5_000;
+// A task that is queued but never picked up (saturated or wedged pool) must not
+// wait forever — otherwise the owning room's turn never completes.
+const AI_QUEUE_TIMEOUT_MS = 30_000;
+// Hard cap so a burst cannot grow the in-memory queue without bound.
+const MAX_QUEUE_LENGTH = 1_000;
 
 interface QueueItem {
   task: AITaskData;
@@ -21,6 +26,7 @@ interface QueueItem {
   reject: (reason: unknown) => void;
   retriesLeft: number;
   timeoutMs: number;
+  queueTimer?: NodeJS.Timeout;
 }
 
 interface ActiveTask {
@@ -43,7 +49,15 @@ export class AIWorkerPool {
   private destroyed = false;
 
   constructor(maxWorkers?: number) {
-    this.poolSize = maxWorkers ?? Math.max(1, (_availableParallelism?.() ?? cpus().length) - 1);
+    // Auto (0/undefined) caps at 4 workers: each worker is limited to 256 MB
+    // old-gen, so a large host would otherwise spawn cpus-1 workers and can
+    // consume gigabytes. Pin AI_WORKER_POOL_SIZE to override.
+    this.poolSize =
+      maxWorkers ??
+      Math.min(
+        4,
+        Math.max(1, (_availableParallelism?.() ?? cpus().length) - 1),
+      );
   }
 
   async initialize(): Promise<void> {
@@ -58,9 +72,18 @@ export class AIWorkerPool {
 
   exec(
     task: AITaskData,
-    options?: { timeout?: number; retries?: number },
+    options?: { timeout?: number; retries?: number; queueTimeout?: number },
   ): Promise<AIWorkerResult> {
     return new Promise<AIWorkerResult>((resolve, reject) => {
+      if (this.destroyed) {
+        reject(new Error("Pool is shut down"));
+        return;
+      }
+      if (this.queue.length >= MAX_QUEUE_LENGTH) {
+        reject(new Error("AI task queue is full"));
+        return;
+      }
+
       const item: QueueItem = {
         task,
         resolve,
@@ -68,6 +91,25 @@ export class AIWorkerPool {
         retriesLeft: options?.retries ?? 1,
         timeoutMs: options?.timeout ?? AI_TIMEOUT_MS,
       };
+
+      // Starvation guard: if no worker picks this up in time, fail the task so
+      // the caller can recover instead of hanging the room's turn forever.
+      item.queueTimer = setTimeout(() => {
+        const idx = this.queue.indexOf(item);
+        if (idx !== -1) {
+          this.queue.splice(idx, 1);
+          logger.warn(
+            {
+              playerIndex: task.playerIndex,
+              type: task.type,
+              taskId: task.taskId,
+            },
+            "AI task starved in queue — rejecting",
+          );
+          reject(new Error("AI task queue wait timed out"));
+        }
+      }, options?.queueTimeout ?? AI_QUEUE_TIMEOUT_MS);
+
       this.queue.push(item);
       this.processQueue();
     });
@@ -81,6 +123,7 @@ export class AIWorkerPool {
     }
     this.activeTasks.clear();
     for (const item of this.queue) {
+      if (item.queueTimer) clearTimeout(item.queueTimer);
       item.reject(new Error("Pool shutting down"));
     }
     this.queue = [];
@@ -138,7 +181,7 @@ export class AIWorkerPool {
       this.activeTasks.delete(worker);
       clearTimeout(active.timer);
 
-      if ("error" in msg && (msg as any).error === true) {
+      if ("error" in msg && msg.error === true) {
         // Fix #2: recycle worker to idle FIRST, then handle failure.
         this.idleSet.add(worker);
         this.idleWorkers.push(worker);
@@ -204,8 +247,14 @@ export class AIWorkerPool {
     }
 
     if (active.retriesLeft > 0) {
-      const retryTask: AITaskData = { ...active.taskData, taskId: active.taskId };
-      this.exec(retryTask, { retries: active.retriesLeft - 1, timeout: active.timeoutMs })
+      const retryTask: AITaskData = {
+        ...active.taskData,
+        taskId: active.taskId,
+      };
+      this.exec(retryTask, {
+        retries: active.retriesLeft - 1,
+        timeout: active.timeoutMs,
+      })
         .then(active.resolve)
         .catch(() => this.useFallback(active, "retry-exhausted"));
     } else {
@@ -231,19 +280,15 @@ export class AIWorkerPool {
     const pool = nonJokers.length > 0 ? nonJokers : candidates;
     const handList = pool.length > 0 ? pool : hand;
 
-    // CardData points: J/Q/K/A = 10, numeric = value, joker = 25.
-    const points = (c: CardData): number => {
-      if (c.suit === "JOKER_RED" || c.suit === "JOKER_BLACK") return 25;
-      if (c.value === 1) return 10;
-      if (c.value >= 2 && c.value <= 10) return c.value;
-      if (c.value >= 11 && c.value <= 14) return 10;
-      return 0;
-    };
+    // CardData points via the shared rule (J/Q/K/A = 10, numeric = value,
+    // joker = 25) so the fallback cannot drift from the AI engine.
+    const points = (c: CardData): number => getCardPoints(c);
 
     // Highest-value card. Sort deterministically by id as tiebreaker.
-    const highest = [...handList].sort(
-      (a, b) => points(b) - points(a) || a.id.localeCompare(b.id),
-    )[0] || null;
+    const highest =
+      [...handList].sort(
+        (a, b) => points(b) - points(a) || a.id.localeCompare(b.id),
+      )[0] || null;
 
     active.resolve({
       taskId: active.taskId,
@@ -262,6 +307,11 @@ export class AIWorkerPool {
       const worker = this.idleWorkers.pop()!;
       this.idleSet.delete(worker);
       const item = this.queue.shift()!;
+
+      if (item.queueTimer) {
+        clearTimeout(item.queueTimer);
+        item.queueTimer = undefined;
+      }
 
       const timer = setTimeout(() => {
         const active = this.activeTasks.get(worker);
@@ -321,6 +371,27 @@ export class AIWorkerPool {
 
   // TEST-ONLY
 
-  idleCountForTest(): number { return this.idleWorkers.length; }
-  workerCountForTest(): number { return this.workers.length; }
+  idleCountForTest(): number {
+    return this.idleWorkers.length;
+  }
+  workerCountForTest(): number {
+    return this.workers.length;
+  }
+
+  // Observability (see the /metrics endpoint).
+
+  /** Tasks waiting for a free worker. */
+  queueDepth(): number {
+    return this.queue.length;
+  }
+
+  /** Tasks currently running on a worker. */
+  activeCount(): number {
+    return this.activeTasks.size;
+  }
+
+  /** Workers currently idle. */
+  idleCount(): number {
+    return this.idleWorkers.length;
+  }
 }

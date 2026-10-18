@@ -1,8 +1,22 @@
 // server/src/game/RemiGameStateAdapter.ts
 import { ServerGameState } from "../models/ServerGameState";
 import { Card } from "../../../shared/AI/card";
+import type { CardData } from "../../../shared/types/card-data.types";
 import { ValidationBridge } from "../../../shared/validation/validation-bridge";
+import { GamePhase } from "../../../shared";
+import type { GameStateSnapshot } from "../../../shared/AI/game-event";
 import logger from "../utils/logger";
+
+/** Shape returned by {@link RemiGameStateAdapter.validateMelds}. */
+export interface MeldValidationView {
+  validMelds: Card[][];
+  invalidCards: Card[];
+  totalScore: number;
+  meldScores: number[];
+  meetsOpenRequirement: boolean;
+  minimumNeeded: number;
+  hasOpened: boolean;
+}
 
 /**
  * Adapter that makes ServerGameState look like the shared Remi class.
@@ -19,7 +33,10 @@ export class RemiGameStateAdapter {
     return id;
   }
 
-  validateMelds(playerIndex: number, selectedCards: Card[]): any {
+  validateMelds(
+    playerIndex: number,
+    selectedCards: Card[],
+  ): MeldValidationView {
     const hasOpened = this.hasPlayerOpened(playerIndex);
     // Use the shared validation bridge
     const result = ValidationBridge.validateMelds(selectedCards, hasOpened, 51);
@@ -89,21 +106,13 @@ export class RemiGameStateAdapter {
   }
 
   undoLastDrawFromDiscard(playerIndex: number): boolean {
-      const state = this.gameState as any;
-      if (!state.drewFromDiscard || state.discardCardDrawnId === null) return false;
-
-      const playerId = this.getPlayerId(playerIndex);
-      const hand = state.getPlayerHand(playerId);
-      const cardId = state.discardCardDrawnId;
-      const idx = hand.findIndex((c: any) => c.id === cardId);
-      if (idx === -1) return false;
-
-      const [card] = hand.splice(idx, 1);
-      state.discardPile.push(card);
-      state.drewFromDiscard = false;
-      state.discardCardDrawnId = null;
-      return true;
-    }
+    // Delegate to the authoritative undo. It restores hand/melds/discard from
+    // the pre-draw snapshot and draws a replacement from the deck; the previous
+    // re-implementation only pushed the drawn card back and left the player a
+    // card short, so the two could silently drift.
+    return this.gameState.undoSpecialDraw(this.getPlayerId(playerIndex))
+      .success;
+  }
 
   skipMeld(playerIndex: number): boolean {
     const result = this.gameState.skipMeld(this.getPlayerId(playerIndex));
@@ -114,42 +123,43 @@ export class RemiGameStateAdapter {
     const playerId = this.getPlayerId(playerIndex);
     const handData = this.gameState.ai.getPlayerHand(playerId);
 
-    return handData.map((c: any) => new Card(c.suit, c.value, false, c.id));
+    return handData.map(
+      (c: CardData) => new Card(c.suit, c.value, false, c.id),
+    );
   }
 
   getPlayerMelds(playerIndex: number): Card[][] {
     const playerId = this.getPlayerId(playerIndex);
     const meldsData = this.gameState.ai.getPlayerMelds(playerId);
     logger.debug({ playerIndex, meldCount: meldsData.length });
-    return meldsData.map((meld: any[]) =>
-      meld.map((c: any) => new Card(c.suit, c.value, false, c.id)),
+    return meldsData.map((meld: CardData[]) =>
+      meld.map((c: CardData) => new Card(c.suit, c.value, false, c.id)),
     );
   }
 
   hasPlayerOpened(playerIndex: number): boolean {
     const playerId = this.getPlayerId(playerIndex);
-    const state = (this.gameState as any).getState?.(playerId);
+    const state = this.gameState.getState(playerId);
 
-    const player = state?.players?.find((p: any) => p.id === playerId);
+    const player = state.players.find((p) => p.id === playerId);
     return player?.hasOpened ?? false;
   }
 
   getCurrentPlayer(): number {
-    // Find index of current playerId in playerOrder
-    const currentPlayerId = (this.gameState as any).currentPlayerId;
-    if (currentPlayerId) {
-      return this.playerOrder.indexOf(currentPlayerId);
-    }
+    // The authoritative turn index lives on ServerGameState; read it directly
+    // instead of probing for a non-existent `currentPlayerId` field.
     return this.gameState.ai.getCurrentPlayerIndex();
   }
 
-  getPhase(): string {
+  getPhase(): GamePhase {
     return this.gameState.ai.getCurrentPhase();
   }
 
   getDiscardPile(): Card[] {
     const discardData = this.gameState.ai.getDiscardPile();
-    return discardData.map((c: any) => new Card(c.suit, c.value, false, c.id));
+    return discardData.map(
+      (c: CardData) => new Card(c.suit, c.value, false, c.id),
+    );
   }
 
   getFinishingCard(): Card | null {
@@ -158,17 +168,19 @@ export class RemiGameStateAdapter {
   }
 
   hasDrawnFinishingCard(): boolean {
-    return (this.gameState as any).finishingCardDrawn ?? false;
+    return this.gameState.ai.hasDrawnFinishingCard();
   }
 
   peekDeckCard(): Card | null {
-    const pile = (this.gameState as any).drawPile;
-    if (!pile || pile.length === 0) return null;
-    const top = pile[pile.length - 1];
-    return new Card(top.suit, top.value, top.isFaceUp, top.id);
+    const top = this.gameState.ai.peekDeckCard();
+    return top ? new Card(top.suit, top.value, top.isFaceUp, top.id) : null;
   }
 
-  getState(): any {
+  hasPendingJokerBonus(): boolean {
+    return this.gameState.ai.jokerDiscardPending();
+  }
+
+  getState(): GameStateSnapshot {
     const handSizes = this.playerOrder.map(
       (playerId, idx) => this.getPlayerHand(idx).length,
     );
@@ -178,6 +190,7 @@ export class RemiGameStateAdapter {
       topDiscardCard:
         this.getDiscardPile()[this.getDiscardPile().length - 1] || null,
       drawPileSize: this.gameState.ai.getDrawPileSize(),
+      discardPileSize: this.getDiscardPile().length,
       playersHaveOpened: this.playerOrder.map((_, idx) =>
         this.hasPlayerOpened(idx),
       ),
@@ -199,45 +212,21 @@ export class RemiGameStateAdapter {
   }
 
   forceDiscardPhase(playerIndex: number): void {
-    const state = this.gameState as any;
-    if (state && state.phase !== "DISCARD") {
-      state.phase = "DISCARD";
+    if (this.gameState.ai.getCurrentPhase() !== GamePhase.DISCARD) {
+      this.gameState.ai.forcePhase(GamePhase.DISCARD);
       logger.warn({ playerIndex }, "Adapter forced DISCARD phase");
     }
   }
 
   forceMeldPhase(playerIndex: number): void {
-    const state = this.gameState as any;
-    if (state && state.phase !== "MELD") {
-      state.phase = "MELD";
+    if (this.gameState.ai.getCurrentPhase() !== GamePhase.MELD) {
+      this.gameState.ai.forcePhase(GamePhase.MELD);
       logger.warn({ playerIndex }, "Adapter forced MELD phase");
     }
   }
 
-  forceNextTurn(): void {
-    const state = this.gameState as any;
-    if (!state) return;
-
-    if (typeof state.nextTurn === "function") {
-      state.nextTurn();
-      logger.warn(
-        { playerIndex: state.playerIndex },
-        "Adapter forced nextTurn",
-      );
-    } else if (typeof state.currentPlayerIndex === "number") {
-      // Fallback: Manually cycle the player index index with defensive array length constraints
-      state.drewFromDiscard = false;
-      state.discardCardDrawnId = null;
-      const currentIdx = state.currentPlayerIndex;
-      const totalPlayers = Array.isArray(state.playerOrder)
-        ? state.playerOrder.length
-        : 2;
-
-      state.currentPlayerIndex = (currentIdx + 1) % (totalPlayers || 2);
-      logger.warn(
-        { playerIndex: state.currentPlayerIndex, newIndex: state.currentIdx },
-        "Adapter hard-modified currentPlayerIndex",
-      );
-    }
+  forceNextTurn(reason?: string): void {
+    logger.warn({ reason: reason ?? "unspecified" }, "Adapter forced nextTurn");
+    this.gameState.ai.forceNextTurn();
   }
 }

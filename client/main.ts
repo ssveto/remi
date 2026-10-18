@@ -1,19 +1,37 @@
 // client/main.ts
 import * as Phaser from "phaser";
 import { MenuScene } from "./scenes/menu-scene";
+import { ensureTheme, getActivePalette, hex, mix } from "./lib/palette";
+import { refreshColors } from "./scenes/common";
 
 import { PreloadScene } from "./scenes/preload-scene";
 
 import { UIScene } from "./scenes/UIScene";
 
+// Pick the random theme for this session before anything reads a colour.
+ensureTheme();
+refreshColors();
 
-setTimeout(() => document.getElementById("loading-overlay")?.classList.add("hidden"), 10000);
+setTimeout(
+  () => document.getElementById("loading-overlay")?.classList.add("hidden"),
+  10000,
+);
 
 const config: Phaser.Types.Core.GameConfig = {
   type: Phaser.WEBGL,
-  backgroundColor: "#2E8B57",
+  backgroundColor: hex(
+    mix(getActivePalette().base, getActivePalette().primary, 0.03),
+  ),
   dom: { createContainer: true },
   scene: [PreloadScene, MenuScene, UIScene],
+  // The game is 2D cards rendered from an atlas with LINEAR filtering already
+  // configured; full-scene MSAA buys nothing here and costs fill rate.
+  antialias: false,
+  roundPixels: true,
+  powerPreference: "high-performance",
+  // Cap the loop at 60fps: the game is turn-based and 120/144Hz displays only
+  // burn GPU/CPU re-rendering identical frames.
+  fps: { target: 60, limit: 60 },
   input: {
     activePointers: 3,
     touch: true,
@@ -28,10 +46,6 @@ const config: Phaser.Types.Core.GameConfig = {
     mode: Phaser.Scale.ENVELOP,
     fullscreenTarget: "game-container",
     expandParent: true,
-  },
-  physics: {
-    default: "arcade",
-    arcade: { debug: false },
   },
 };
 
@@ -131,7 +145,7 @@ try {
 } catch {
   // Some WebViews expose screen.orientation but throw on addEventListener — ignore
 }
-(window as any).onGameAssetsLoaded = () => {
+window.onGameAssetsLoaded = () => {
   removeLoadingOverlay();
 };
-(window as any).game = game;
+window.game = game;

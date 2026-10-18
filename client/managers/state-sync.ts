@@ -1,7 +1,7 @@
 // client/managers/state-sync.ts
 import type {
   GameStateUpdate,
-  CardData
+  CardData,
 } from "../../shared/types/socket-events";
 
 import { Card } from "../lib/card";
@@ -32,14 +32,12 @@ export class StateSync {
     return serverCards.map((card) => this.serverCardToClient(card));
   }
 
-
   /**
    * Check if it's my turn
    */
   static isMyTurn(gameState: GameStateUpdate, myPlayerId: string): boolean {
     return gameState.currentPlayerId === myPlayerId;
   }
-
 }
 
 /**

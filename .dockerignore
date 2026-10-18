@@ -1,0 +1,13 @@
+**/node_modules
+**/dist
+**/coverage
+.git
+.github
+*.log
+logs-check
+server/logs
+server/uploads
+server/.env
+client/.env
+client/.wrangler
+preview

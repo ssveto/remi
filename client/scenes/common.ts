@@ -1,4 +1,5 @@
 // client/scenes/common.ts
+import { darken, getActivePalette } from "../lib/palette";
 
 /**
  * Scene keys for all game scenes
@@ -23,12 +24,15 @@ export const ASSET_KEYS = {
   MIC: "mic-icon",
 } as const;
 
-
 export const CARD_WIDTH = 50;
 export const CARD_HEIGHT = 70;
 
 /**
  * Color palette
+ *
+ * These tokens are the flat view of the active theme (see lib/palette.ts).
+ * They start on the default palette and are refreshed by `refreshColors()`
+ * whenever the theme changes, so scenes can keep reading `COLORS.X` as before.
  */
 export const COLORS = {
   PRIMARY: 0x4caf50,
@@ -37,9 +41,32 @@ export const COLORS = {
   WARNING: 0xffc107,
   ERROR: 0xf44336,
   BACKGROUND: 0x1a1a1a,
+  /** Table felt — background only. Never use as an interactive/tint color. */
+  FELT: 0x2e8b57,
+  /** Neutral raised surfaces (panels, tables, toasts). */
+  SURFACE: 0x16161c,
+  SURFACE_ALT: 0x1f1f28,
   TEXT: 0xffffff,
-  TEXT_SECONDARY: 0xcccccc,
-} as const;
+  TEXT_SECONDARY: 0xc7ccd6,
+  TEXT_FAINT: 0x8a8f98,
+};
+
+/** Pull every flat token from the active theme. Call after a theme change. */
+export function refreshColors(): void {
+  const p = getActivePalette();
+  COLORS.PRIMARY = p.primary;
+  COLORS.SECONDARY = p.secondary;
+  COLORS.SUCCESS = p.success;
+  COLORS.WARNING = p.warning;
+  COLORS.ERROR = p.error;
+  COLORS.BACKGROUND = p.base;
+  COLORS.FELT = darken(p.primary, 0.55);
+  COLORS.SURFACE = p.surface;
+  COLORS.SURFACE_ALT = p.surfaceAlt;
+  COLORS.TEXT = p.text;
+  COLORS.TEXT_SECONDARY = p.textSecondary;
+  COLORS.TEXT_FAINT = p.textFaint;
+}
 
 /**
  * Z-depth layers
