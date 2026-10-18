@@ -24,10 +24,6 @@ const config: Phaser.Types.Core.GameConfig = {
   ),
   dom: { createContainer: true },
   scene: [PreloadScene, MenuScene, UIScene],
-  // The game is 2D cards rendered from an atlas with LINEAR filtering already
-  // configured; full-scene MSAA buys nothing here and costs fill rate.
-  antialias: false,
-  roundPixels: true,
   powerPreference: "high-performance",
   // Cap the loop at 60fps: the game is turn-based and 120/144Hz displays only
   // burn GPU/CPU re-rendering identical frames.

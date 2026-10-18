@@ -5,7 +5,6 @@ import { GAME_CONFIG } from "@shared/index";
 import { FONT_FAMILIES } from "../lib/fonts";
 import { GameScene } from "./game-scene";
 import { UIHelpers } from "../lib/ui-helpers";
-import type { UIButtonContainer } from "../lib/ui-helpers";
 import {
   createThemeBackground,
   type ThemeBackground,
@@ -31,10 +30,13 @@ export class SinglePlayerSetupScene extends Phaser.Scene {
   private roundsLeftArrow!: Phaser.GameObjects.Container;
   private roundsRightArrow!: Phaser.GameObjects.Container;
 
+  // Compact checkbox-style row: a drawn box + tick + label, all tappable.
+  private predictionRow!: Phaser.GameObjects.Container;
+  private predictionBox!: Phaser.GameObjects.Graphics;
+  private predictionCheck!: Phaser.GameObjects.Text;
   private predictionLabel!: Phaser.GameObjects.Text;
-  private predictionText!: Phaser.GameObjects.Text;
-  private predictionLeftArrow!: UIButtonContainer;
-  private predictionRightArrow!: UIButtonContainer;
+  private predictionHit!: Phaser.GameObjects.Zone;
+  private predictionBoxSize: number = 0;
 
   private startBtn!: Phaser.GameObjects.Container;
   private backBtn!: Phaser.GameObjects.Container;
@@ -193,29 +195,8 @@ export class SinglePlayerSetupScene extends Phaser.Scene {
     updArrow(this.roundsLeftArrow, safe.centerX - arrowOffset, sectionY2 + 20);
     updArrow(this.roundsRightArrow, safe.centerX + arrowOffset, sectionY2 + 20);
 
-    // 4. Prediction Section
-    updText(
-      this.predictionLabel,
-      safe.centerX,
-      sectionY3 - labelOffset,
-      fontSize.normal,
-    );
-    updText(
-      this.predictionText,
-      safe.centerX,
-      sectionY3 + valueOffset,
-      fontSize.normal,
-    );
-    updArrow(
-      this.predictionLeftArrow,
-      safe.centerX - arrowOffset,
-      sectionY3 + 20,
-    );
-    updArrow(
-      this.predictionRightArrow,
-      safe.centerX + arrowOffset,
-      sectionY3 + 20,
-    );
+    // 4. Prediction Section — a compact, checkbox-style toggle
+    this.layoutPrediction(safe.centerX, sectionY3, fontSize.small);
 
     // 5. Buttons (Re-use logic from MenuScene or do manually)
 
@@ -324,54 +305,100 @@ export class SinglePlayerSetupScene extends Phaser.Scene {
   }
 
   private createPredictionSelection(): void {
-    this.predictionLabel = this.add.text(0, 0, "POGODI RUNDU:", {
-      fontFamily: FONT_FAMILIES.data,
-      color: this.CONFIG.colors.text,
-    });
-    this.predictionLabel.setOrigin(0.5);
+    this.predictionRow = this.add.container(0, 0);
 
-    this.predictionText = this.add.text(0, 0, this.predictionValueLabel(), {
-      fontFamily: FONT_FAMILIES.data,
-      color: this.CONFIG.colors.accent,
-      fontStyle: "bold",
-    });
-    this.predictionText.setOrigin(0.5);
+    this.predictionBox = this.add.graphics();
 
-    const radius = this.layoutManager.getMetrics().gap * 0.8;
-    this.predictionLeftArrow = UIHelpers.createButton(
-      this,
-      0,
-      0,
-      "←",
-      this.CONFIG.colors.primary,
-      radius * 2,
-      radius * 2,
-      { circle: true, disabled: !this.selectedPrediction },
+    this.predictionCheck = this.add
+      .text(0, 0, "✓", {
+        fontFamily: FONT_FAMILIES.data,
+        color: this.CONFIG.colors.accent,
+        fontStyle: "bold",
+      })
+      .setOrigin(0.5);
+
+    this.predictionLabel = this.add
+      .text(0, 0, "POGODI RUNDU", {
+        fontFamily: FONT_FAMILIES.data,
+        color: this.CONFIG.colors.text,
+      })
+      .setOrigin(0, 0.5);
+
+    // A transparent zone over the whole row makes box *and* label tappable.
+    this.predictionHit = this.add
+      .zone(0, 0, 10, 10)
+      .setInteractive({ useHandCursor: true });
+    this.predictionHit.on("pointerup", () =>
+      this.setPrediction(!this.selectedPrediction),
     );
-    this.predictionLeftArrow.on("pointerup", () => this.setPrediction(false));
 
-    this.predictionRightArrow = UIHelpers.createButton(
-      this,
-      0,
-      0,
-      "→",
-      this.CONFIG.colors.primary,
-      radius * 2,
-      radius * 2,
-      { circle: true, disabled: this.selectedPrediction },
-    );
-    this.predictionRightArrow.on("pointerup", () => this.setPrediction(true));
+    this.predictionRow.add([
+      this.predictionBox,
+      this.predictionCheck,
+      this.predictionLabel,
+      this.predictionHit,
+    ]);
   }
 
-  private predictionValueLabel(): string {
-    return this.selectedPrediction ? "DA" : "NE";
+  /** Size and centre the compact prediction checkbox row. */
+  private layoutPrediction(cx: number, cy: number, fontSize: number): void {
+    this.predictionRow.setPosition(cx, cy);
+    this.predictionLabel.setFontSize(fontSize);
+
+    const boxSize = Math.round(fontSize * 0.95);
+    const gap = Math.round(fontSize * 0.45);
+    const totalWidth = boxSize + gap + this.predictionLabel.width;
+    const left = -totalWidth / 2;
+    const boxX = left + boxSize / 2;
+
+    this.predictionBoxSize = boxSize;
+    this.predictionBox.setPosition(boxX, 0);
+    this.predictionCheck
+      .setPosition(boxX, 0)
+      .setFontSize(Math.round(boxSize * 0.7));
+    this.predictionLabel.setPosition(left + boxSize + gap, 0);
+    this.predictionHit.setSize(
+      totalWidth + 28,
+      Math.max(boxSize, this.predictionLabel.height) + 20,
+    );
+
+    this.drawPredictionBox();
+  }
+
+  private drawPredictionBox(): void {
+    const size = this.predictionBoxSize;
+    if (size <= 0) return;
+
+    const on = this.selectedPrediction;
+    const p = getActivePalette();
+    const radius = Math.max(4, Math.round(size * 0.22));
+
+    this.predictionBox.clear();
+    this.predictionBox.fillStyle(on ? p.gold : p.surfaceAlt, on ? 0.22 : 0.75);
+    this.predictionBox.fillRoundedRect(
+      -size / 2,
+      -size / 2,
+      size,
+      size,
+      radius,
+    );
+    this.predictionBox.lineStyle(2, on ? p.gold : p.textFaint, 0.95);
+    this.predictionBox.strokeRoundedRect(
+      -size / 2,
+      -size / 2,
+      size,
+      size,
+      radius,
+    );
+
+    this.predictionCheck.setVisible(on);
+    this.predictionLabel.setAlpha(on ? 1 : 0.55);
   }
 
   private setPrediction(value: boolean): void {
+    if (this.selectedPrediction === value) return;
     this.selectedPrediction = value;
-    this.predictionText.setText(this.predictionValueLabel());
-    this.predictionLeftArrow.setDisabled(value);
-    this.predictionRightArrow.setDisabled(!value);
+    this.drawPredictionBox();
   }
 
   private createActionButtons(): void {

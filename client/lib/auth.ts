@@ -16,17 +16,37 @@ export function setAccessToken(token: string): void {
   localStorage.setItem("accessToken", token);
 }
 
-export function getJwtExpiry(token: string): number | null {
+function decodeJwtPayload(token: string): Record<string, unknown> | null {
   try {
     const payloadBase64 = token.split(".")[1];
     if (!payloadBase64) return null;
     const base64 = payloadBase64.replace(/-/g, "+").replace(/_/g, "/");
     const json = atob(base64);
-    const payload = JSON.parse(json);
-    return typeof payload.exp === "number" ? payload.exp : null;
+    return JSON.parse(json) as Record<string, unknown>;
   } catch {
     return null;
   }
+}
+
+export function getJwtExpiry(token: string): number | null {
+  const payload = decodeJwtPayload(token);
+  return typeof payload?.exp === "number" ? payload.exp : null;
+}
+
+/**
+ * Best-effort synchronous avatar URL for the signed-in player.
+ *
+ * Reads the `avatarUrl` claim from the stored access token (re-signed by the
+ * server on login/upload/delete), falling back to the value cached by the
+ * settings screen. Used by scenes that render the player icon before an async
+ * `/api/auth/me` fetch would resolve.
+ */
+export function getCachedAvatarUrl(): string | undefined {
+  const token = getAccessToken();
+  const payload = token ? decodeJwtPayload(token) : null;
+  const claim = payload?.avatarUrl;
+  if (typeof claim === "string" && claim) return claim;
+  return localStorage.getItem("remi.avatarUrl") ?? undefined;
 }
 
 function authHeaders(isStateChange: boolean): Record<string, string> {

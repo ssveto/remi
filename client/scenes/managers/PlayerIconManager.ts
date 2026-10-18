@@ -1268,7 +1268,10 @@ export class PlayerIconManager {
       )
       .setName(`avatar_img_${player.id}`);
     const circleIdx = icon.container.getIndex(icon.circle);
-    icon.container.addAt(img, circleIdx);
+    // Container children render lowest index first, so insert just above the
+    // circle. Inserting at circleIdx would put the avatar behind the opaque
+    // circle and hide it.
+    icon.container.addAt(img, circleIdx + 1);
   }
 
   /**

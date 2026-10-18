@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, jest } from "@jest/globals";
 import {
   authFetch,
   deleteAvatar,
+  getCachedAvatarUrl,
   getJwtExpiry,
   refreshAccessToken,
   updateDisplayName,
@@ -122,6 +123,34 @@ describe("getJwtExpiry", () => {
     expect(getJwtExpiry("not-a-jwt")).toBeNull();
     expect(getJwtExpiry(token({ sub: "player-1" }))).toBeNull();
     expect(getJwtExpiry(token({ exp: "soon" }))).toBeNull();
+  });
+});
+
+describe("getCachedAvatarUrl", () => {
+  const token = (payload: unknown) =>
+    `header.${Buffer.from(JSON.stringify(payload)).toString("base64")}.sig`;
+
+  it("reads the avatarUrl claim from the stored access token", () => {
+    localStorage.setItem(
+      "accessToken",
+      token({ avatarUrl: "/uploads/avatars/avatar_p1.webp?t=1" }),
+    );
+
+    expect(getCachedAvatarUrl()).toBe("/uploads/avatars/avatar_p1.webp?t=1");
+  });
+
+  it("falls back to the locally cached avatar when there is no token claim", () => {
+    localStorage.setItem("accessToken", token({ playerId: "p1" }));
+    localStorage.setItem(
+      "remi.avatarUrl",
+      "/uploads/avatars/avatar_p1.webp?t=2",
+    );
+
+    expect(getCachedAvatarUrl()).toBe("/uploads/avatars/avatar_p1.webp?t=2");
+  });
+
+  it("returns undefined when no avatar is cached anywhere", () => {
+    expect(getCachedAvatarUrl()).toBeUndefined();
   });
 });
 

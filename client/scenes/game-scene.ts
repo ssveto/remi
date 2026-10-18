@@ -12,7 +12,7 @@ import { UIHelpers } from "../lib/ui-helpers";
 import { hex } from "../lib/palette";
 import { AIDifficulty } from "../lib/ai-player";
 import { ChatWheel } from "../lib/chat-wheel";
-import { fetchChatWheel } from "../lib/auth";
+import { fetchChatWheel, getCachedAvatarUrl } from "../lib/auth";
 import { ChatMessageDisplay } from "../lib/chat-message-display";
 import {
   CardData,
@@ -1591,6 +1591,9 @@ export class GameScene extends Phaser.Scene {
           isBot: i != 0,
           score: cumulativeScore, // Use cumulative score, not hand penalty
           predictionStreak: this.singlePlayerHandler.getPredictionStreak(i),
+          // Single-player has no server game state, so use the signed-in
+          // player's cached avatar for "Ti".
+          avatarUrl: i === 0 ? getCachedAvatarUrl() : undefined,
         });
       }
       return players;
