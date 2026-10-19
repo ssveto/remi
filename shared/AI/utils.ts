@@ -7,7 +7,3 @@ export function shuffleArray<T>(array: T[]): void {
     array[j] = temp;
   }
 }
-
-// Card base sizes (the ones at 1:1 scale when gameWidth == DESIGN_WIDTH)
-export const BASE_CARD_WIDTH = 109.5;
-export const BASE_CARD_HEIGHT = 156;

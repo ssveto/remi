@@ -3,6 +3,7 @@ import { Card } from "../AI/card";
 import { CardData, cardsToCardData } from "../types/card-data.types";
 import { MeldValidator } from "./meld-validator";
 import type { MeldValidationResult } from "../types/game-state.types";
+import { GAME_CONFIG } from "../constants/game-config";
 
 export class ValidationBridge {
   /**
@@ -89,7 +90,7 @@ export class ValidationBridge {
   static validateMelds(
     cards: Card[],
     hasOpened: boolean,
-    openingRequirement: number = 51,
+    openingRequirement: number = GAME_CONFIG.OPENING_REQUIREMENT,
   ): MeldValidationResult {
     const cardData = cardsToCardData(cards);
     const result = MeldValidator.validateMelds(

@@ -3,7 +3,11 @@
 // validateEnv used to call process.exit(1) directly, which made every branch
 // untestable. It now returns the error list; these tests pin the branches and
 // guarantee the process is never terminated from inside the validator.
-import { validateEnv, type EnvValidationInput } from "./env";
+import {
+  resolveDevAuthEnabled,
+  validateEnv,
+  type EnvValidationInput,
+} from "./env";
 
 function validEnv(
   overrides: Partial<EnvValidationInput> = {},
@@ -24,6 +28,24 @@ function validEnv(
     ...overrides,
   };
 }
+
+describe("resolveDevAuthEnabled", () => {
+  it("is off by default, as in .env.example", () => {
+    expect(resolveDevAuthEnabled("development", undefined)).toBe(false);
+    expect(resolveDevAuthEnabled("development", "false")).toBe(false);
+  });
+
+  it("can be enabled explicitly outside production", () => {
+    expect(resolveDevAuthEnabled("development", "true")).toBe(true);
+    expect(resolveDevAuthEnabled("test", "true")).toBe(true);
+  });
+
+  it("is always off in production, whatever .env says", () => {
+    expect(resolveDevAuthEnabled("production", "true")).toBe(false);
+    expect(resolveDevAuthEnabled("production", "false")).toBe(false);
+    expect(resolveDevAuthEnabled("production", undefined)).toBe(false);
+  });
+});
 
 describe("validateEnv", () => {
   it("returns no errors for a valid development config", () => {
@@ -125,6 +147,19 @@ describe("validateEnv", () => {
     expect(validateEnv(validEnv({ VOICE_CLIP_MAX_SECONDS: 31 }))).toContain(
       "VOICE_CLIP_MAX_SECONDS must be between 1 and 30",
     );
+  });
+
+  it("does not make the dev login flag a fatal validation error", () => {
+    // Production is handled by resolveDevAuthEnabled (forced off), not by
+    // refusing to boot: a stale flag must not take the server down.
+    expect(
+      validateEnv(
+        validEnv({
+          NODE_ENV: "production",
+          DATABASE_URL: "postgresql://u:p@h/db?sslmode=require",
+        }),
+      ),
+    ).toEqual([]);
   });
 
   it("accumulates every error rather than short-circuiting", () => {

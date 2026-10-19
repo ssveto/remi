@@ -6,14 +6,20 @@ import {
   COLORS,
   DEPTHS,
   ASSET_KEYS,
+  ASSET_EVENTS,
   GAME_CONSTANTS,
 } from "./common";
 import { UIHelpers } from "../lib/ui-helpers";
 import { hex } from "../lib/palette";
 import { AIDifficulty } from "../lib/ai-player";
-import { ChatWheel } from "../lib/chat-wheel";
+import { createChatWheel, type ChatWheel } from "../lib/chat-wheel-dom";
 import { fetchChatWheel, getCachedAvatarUrl } from "../lib/auth";
-import { ChatMessageDisplay } from "../lib/chat-message-display";
+import {
+  createChatMessages,
+  type ChatMessages,
+} from "../lib/chat-messages-dom";
+import { returnToLobby } from "../lib/lobby-bridge";
+import { requestMenu } from "../lib/game-bridge";
 import {
   CardData,
   GamePhase,
@@ -36,7 +42,6 @@ import {
 import { SinglePlayerHandler, MultiplayerHandler } from "./handlers";
 
 import { LayoutManager, LayoutMetrics } from "../lib/layout-manager";
-import { BASE_CARD_HEIGHT, BASE_CARD_WIDTH } from "../lib/utils";
 import { VoiceClipManager } from "../lib/voice-manager";
 import {
   createThemeBackground,
@@ -137,17 +142,21 @@ export class GameScene extends Phaser.Scene {
   private standingsTitleText: Phaser.GameObjects.Text | null = null;
   private scoreDisplayShown: boolean = false;
   private standingsListContainer: Phaser.GameObjects.Container | null = null;
-  // Reused standings rows. Rebuilt only when the roster size changes; otherwise
-  // updated in place (setText/setColor/setFontStyle) to avoid per-broadcast
+  // Reused standings rows, split into a rank column and a body column so the
+  // medals/numbers and the names line up vertically. Rebuilt only when the
+  // roster size changes; otherwise updated in place to avoid per-broadcast
   // destroy+recreate churn.
-  private standingsRows: Phaser.GameObjects.Text[] = [];
+  private standingsRows: Array<{
+    rank: Phaser.GameObjects.Text;
+    body: Phaser.GameObjects.Text;
+  }> = [];
   private finishingCardFlashTween: Phaser.Tweens.Tween | null = null;
   private finishingCardFlashTimer: Phaser.Time.TimerEvent | null = null;
   private connectionOverlay: Phaser.GameObjects.Container | null = null;
   private floatingMessage: Phaser.GameObjects.Container | null = null;
   private chatWheel: ChatWheel | null = null;
   private voiceManager: VoiceClipManager | null = null;
-  private chatMessageDisplay: ChatMessageDisplay | null = null;
+  private chatMessageDisplay: ChatMessages | null = null;
   private roundEndBanner?: Phaser.GameObjects.Text;
   private predictWinContainer: Phaser.GameObjects.Container | null = null;
   private predictionUIClosed: boolean = false;
@@ -211,16 +220,16 @@ export class GameScene extends Phaser.Scene {
     this.input.dragDistanceThreshold = 10;
     this.createUI();
 
-    if (this.isMultiplayer) {
-      const cardTexture = this.textures.get(ASSET_KEYS.CARDS);
-      if (!cardTexture) {
-        this.showMessage("Loading cards...", 500);
-        this.textures.once("ready", () => this.setupMultiplayerMode());
-      } else {
-        this.setupMultiplayerMode();
-      }
+    // The card atlas loads in the background (CardPreloadScene) so it never
+    // blocks the menu. If it is still in flight, wait for the completion event
+    // instead of building cards against the missing texture.
+    if (!this.textures.exists(ASSET_KEYS.CARDS)) {
+      this.showMessage("Loading cards...", 500);
+      this.game.events.once(ASSET_EVENTS.CARD_ATLAS_READY, () => {
+        if (this.scene.isActive()) this.setupGameMode();
+      });
     } else {
-      this.setupSinglePlayerMode();
+      this.setupGameMode();
     }
 
     this.createScoreDisplay();
@@ -229,6 +238,14 @@ export class GameScene extends Phaser.Scene {
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, this.shutdown, this);
     // Listen for resize events
     this.scale.on("resize", this.updateLayout, this);
+  }
+
+  private setupGameMode(): void {
+    if (this.isMultiplayer) {
+      this.setupMultiplayerMode();
+    } else {
+      this.setupSinglePlayerMode();
+    }
   }
 
   shutdown(): void {
@@ -411,11 +428,8 @@ export class GameScene extends Phaser.Scene {
 
     const safeZone = this.currentMetrics.safeZone;
     const networkManager = this.networkManager; // ← capture narrowed value
-    this.chatMessageDisplay = new ChatMessageDisplay(
-      this,
-      safeZone.centerX,
-      safeZone.centerY + safeZone.height * 0.1,
-    );
+    // Plain DOM overlays: they sit above the canvas and need no repositioning.
+    this.chatMessageDisplay = createChatMessages();
     const roomId = networkManager.getRoomId();
     const playerId = networkManager.getPlayerId();
     this.voiceManager =
@@ -425,21 +439,16 @@ export class GameScene extends Phaser.Scene {
     this.playerIconManager.setVoiceManager(this.voiceManager);
     fetchChatWheel().then((messages) => {
       if (!this.scene.isActive()) return;
-      this.chatWheel = new ChatWheel(
-        this,
-        safeZone.right - safeZone.width * 0.1,
-        safeZone.bottom - safeZone.height * 0.3,
+      this.chatWheel = createChatWheel(
         networkManager,
         messages.length === 6 && messages.every((m) => m.trim().length > 0)
           ? messages
           : undefined,
-        () => this.voiceManager?.startTalking(),
-        () => this.voiceManager?.stopTalking(),
-        () => {
-          this.voiceManager?.prepare();
-        },
-        () => {
-          this.voiceManager?.release();
+        {
+          onStartTalking: () => this.voiceManager?.startTalking(),
+          onStopTalking: () => this.voiceManager?.stopTalking(),
+          onWheelOpen: () => this.voiceManager?.prepare(),
+          onWheelClose: () => this.voiceManager?.release(),
         },
       );
     });
@@ -479,7 +488,10 @@ export class GameScene extends Phaser.Scene {
           safeZone.centerX - safeZone.width * 0.2 + i * 2,
           safeZone.centerY - safeZone.height * 0.05,
         );
-        sprite.setDisplaySize(BASE_CARD_WIDTH, BASE_CARD_HEIGHT);
+        sprite.setDisplaySize(
+          this.currentMetrics.cardWidth,
+          this.currentMetrics.cardHeight,
+        );
       });
     }
     if (this.drawZone) {
@@ -487,21 +499,14 @@ export class GameScene extends Phaser.Scene {
         safeZone.centerX - safeZone.width * 0.2,
         safeZone.centerY - safeZone.height * 0.05,
       );
-      this.drawZone.setDisplaySize(BASE_CARD_WIDTH * 2, BASE_CARD_HEIGHT * 1.5);
+      this.drawZone.setDisplaySize(
+        this.currentMetrics.cardWidth * 2,
+        this.currentMetrics.cardHeight * 1.5,
+      );
     }
 
-    if (this.chatWheel) {
-      this.chatWheel.setPosition(
-        safeZone.right - safeZone.width * 0.1,
-        safeZone.bottom - safeZone.height * 0.3,
-      );
-    }
-    if (this.chatMessageDisplay) {
-      this.chatMessageDisplay.setPosition(
-        safeZone.centerX - 120,
-        safeZone.centerY + safeZone.height * 0.05,
-      );
-    }
+    // The chat wheel and message stack are DOM overlays anchored to the
+    // viewport, so a canvas resize does not move them.
 
     // B. Update Discard Pile (if applicable)
     if (this.discardPileSprite) {
@@ -1010,28 +1015,40 @@ export class GameScene extends Phaser.Scene {
     const standings = this.getCurrentStandings();
     const rowHeight = 32;
 
-    // Rebuild the row pool only when the player count changes.
+    // Rebuild the row pool only when the player count changes. Each row is two
+    // texts: a right-aligned rank label, and a body (name · points) carrying the
+    // original two-space gap, so the names line up in a fixed column.
     if (this.standingsRows.length !== standings.length) {
-      this.standingsRows.forEach((row) => row.destroy());
+      this.standingsRows.forEach((row) => {
+        row.rank.destroy();
+        row.body.destroy();
+      });
       this.standingsRows = [];
       for (let i = 0; i < standings.length; i++) {
-        const row = this.add
+        const rank = this.add
           .text(0, 0, "", {
             fontSize: m.fontSize.small,
             fontFamily: FONT_FAMILIES.data,
             color: "#E6E6E6",
           })
-          .setOrigin(0.5, 0)
+          .setOrigin(1, 0)
           .setShadow(0, 2, "rgba(0,0,0,0.6)", 4, false, true);
-        this.standingsListContainer.add(row);
-        this.standingsRows.push(row);
+        const body = this.add
+          .text(0, 0, "", {
+            fontSize: m.fontSize.small,
+            fontFamily: FONT_FAMILIES.data,
+            color: "#E6E6E6",
+          })
+          .setOrigin(0, 0)
+          .setShadow(0, 2, "rgba(0,0,0,0.6)", 4, false, true);
+        this.standingsListContainer.add([rank, body]);
+        this.standingsRows.push({ rank, body });
       }
     }
 
     standings.forEach((player, index) => {
       const row = this.standingsRows[index];
       if (!row) return;
-      const yPos = index * rowHeight;
       const place = index + 1;
 
       const rankLabel =
@@ -1049,10 +1066,28 @@ export class GameScene extends Phaser.Scene {
           ? hex(COLORS.WARNING)
           : "#E6E6E6";
 
-      row.setText(`${rankLabel}  ${player.name} · ${player.totalScore} pts`);
-      row.setPosition(0, yPos);
-      row.setColor(color);
-      row.setFontStyle(player.isMe ? "bold" : "normal");
+      // The two leading spaces keep the same rank→name gap as before.
+      row.rank.setText(rankLabel);
+      row.body.setText(`  ${player.name} · ${player.totalScore} pts`);
+      row.rank.setColor(color);
+      row.body.setColor(color);
+      row.rank.setFontStyle(player.isMe ? "bold" : "normal");
+      row.body.setFontStyle(player.isMe ? "bold" : "normal");
+    });
+
+    // Widen the rank column to the widest label, then pin the rank (right edge)
+    // and the name (left edge, via the body text) to it so both columns line up.
+    const rankColWidth = this.standingsRows.reduce(
+      (max, row) => Math.max(max, row.rank.width),
+      0,
+    );
+
+    const leftOffset = 50;
+
+    this.standingsRows.forEach((row, index) => {
+      const yPos = index * rowHeight;
+      row.rank.setPosition(rankColWidth - leftOffset, yPos);
+      row.body.setPosition(rankColWidth - leftOffset, yPos);
     });
   }
 
@@ -1112,8 +1147,8 @@ export class GameScene extends Phaser.Scene {
       .zone(
         safeZone.centerX - safeZone.width * 0.2,
         safeZone.centerY - safeZone.height * 0.05,
-        BASE_CARD_WIDTH * 2,
-        BASE_CARD_HEIGHT * 1.5,
+        this.currentMetrics.cardWidth * 2,
+        this.currentMetrics.cardHeight * 1.5,
       )
       .setInteractive({ useHandCursor: true })
       .setOrigin(0.5, 0.5);
@@ -1624,7 +1659,7 @@ export class GameScene extends Phaser.Scene {
           await this.multiplayerHandler?.leaveRoom();
           this.multiplayerHandler?.disconnect();
           this.scene.stop(SCENE_KEYS.GAME);
-          this.scene.start(SCENE_KEYS.MENU);
+          requestMenu();
         },
         color: COLORS.ERROR,
       },
@@ -1707,7 +1742,7 @@ export class GameScene extends Phaser.Scene {
             this.multiplayerHandler?.disconnect();
           }
           this.scene.stop(SCENE_KEYS.GAME);
-          this.scene.start(SCENE_KEYS.MENU);
+          requestMenu();
         },
         color: COLORS.PRIMARY,
       },
@@ -1720,10 +1755,9 @@ export class GameScene extends Phaser.Scene {
           if (this.isMultiplayer) {
             const networkManager = this.networkManager;
             networkManager!.clearGameState();
+            // The lobby is DOM now; the bridge reopens it with this socket.
             this.scene.stop(SCENE_KEYS.GAME);
-            this.scene.start(SCENE_KEYS.LOBBY, {
-              networkManager: networkManager!,
-            });
+            returnToLobby(networkManager!, networkManager!.getRoomId());
           } else {
             this.singlePlayerHandler?.destroy();
             // Clean up old visual state before starting new game

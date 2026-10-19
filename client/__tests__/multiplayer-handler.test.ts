@@ -34,10 +34,12 @@ jest.unstable_mockModule("../scenes/managers", () => ({
 }));
 
 let MultiplayerHandler: typeof import("../scenes/handlers/MultiplayerHandler").MultiplayerHandler;
+let ErrorCode: typeof import("../../shared").ErrorCode;
 
 beforeAll(async () => {
   ({ MultiplayerHandler } =
     await import("../scenes/handlers/MultiplayerHandler"));
+  ({ ErrorCode } = await import("../../shared"));
 });
 
 const DISCARD_DURATION = 150;
@@ -84,6 +86,7 @@ function makeHarness() {
     },
     meldManager: {
       updateFromServerState: jest.fn(),
+      updatePlayerFromServerState: jest.fn(),
       refreshMeldViewIfOpen: jest.fn(),
       showOpponentMelds: jest.fn(),
     },
@@ -272,7 +275,18 @@ describe("MultiplayerHandler", () => {
       // The local hand survives a public delta.
       expect(state.myHand).toHaveLength(2);
 
-      expect(h.gameScene.meldManager.updateFromServerState).toHaveBeenCalled();
+      // A delta only carries the acting player's melds, so only that player's
+      // visuals are rebuilt — not the whole table.
+      expect(
+        h.gameScene.meldManager.updatePlayerFromServerState,
+      ).toHaveBeenCalledWith(
+        1,
+        delta.changedPlayer.melds,
+        expect.any(Function),
+      );
+      expect(
+        h.gameScene.meldManager.updateFromServerState,
+      ).not.toHaveBeenCalled();
       expect(h.gameScene.updateScores).toHaveBeenCalled();
       // player-2 just opened -> meld view + indicator flash.
       expect(h.gameScene.meldManager.showOpponentMelds).toHaveBeenCalledWith(
@@ -295,8 +309,45 @@ describe("MultiplayerHandler", () => {
         }),
       ).not.toThrow();
       expect(
-        h.gameScene.meldManager.updateFromServerState,
+        h.gameScene.meldManager.updatePlayerFromServerState,
       ).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("handleError resync policy", () => {
+    beforeEach(() => {
+      h.networkManager.getGameState.mockClear();
+      h.gameScene.showMessage.mockClear();
+    });
+
+    it("does not resync when the server rejects an action", () => {
+      (h.handler as any).handleError({
+        code: ErrorCode.NOT_YOUR_TURN,
+        message: "not your turn",
+      });
+
+      // Local state is still valid; a resync would be wasted (and the endpoint
+      // is rate-limited, so rejecting in a loop could spin).
+      expect(h.networkManager.getGameState).not.toHaveBeenCalled();
+      expect(h.gameScene.showMessage).toHaveBeenCalled();
+    });
+
+    it("does not resync on a rate-limit rejection", () => {
+      (h.handler as any).handleError({
+        code: ErrorCode.RATE_LIMIT_EXCEEDED,
+        message: "slow down",
+      });
+
+      expect(h.networkManager.getGameState).not.toHaveBeenCalled();
+    });
+
+    it("resyncs when the client may be out of step", () => {
+      (h.handler as any).handleError({
+        code: ErrorCode.INVALID_GAME_STATE,
+        message: "bad state",
+      });
+
+      expect(h.networkManager.getGameState).toHaveBeenCalledTimes(1);
     });
   });
 

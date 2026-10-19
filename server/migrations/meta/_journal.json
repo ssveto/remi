@@ -57,6 +57,13 @@
       "when": 1792220966792,
       "tag": "0007_cloudy_kingpin",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1792338088879,
+      "tag": "0008_fine_cannonball",
+      "breakpoints": true
     }
   ]
 }

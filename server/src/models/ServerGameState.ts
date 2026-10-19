@@ -11,13 +11,20 @@ import {
   type GameError,
   getNumDecks,
   isJoker,
-  calculateRoundScores as scoreRound,
-  applyPredictionScoring as applyPredictionBonuses,
-  nextPredictionStreak,
-  calculateHandPenalty,
 } from "../../../shared";
 
 import logger from "../utils/logger";
+import {
+  createStandardDeck,
+  handNeedsReshuffle,
+  pickFinishingCard,
+  shuffleInPlace,
+} from "./game-state/deck";
+import {
+  applyPredictionScoringForRound,
+  calculateDeadwood,
+  scoreRoundEnd,
+} from "./game-state/scoring";
 
 // Import client-facing types
 import type {
@@ -1436,84 +1443,19 @@ export class ServerGameState {
   }
 
   private initializeDecks(): void {
-    const suits: Array<"HEART" | "DIAMOND" | "SPADE" | "CLUB"> = [
-      "HEART",
-      "DIAMOND",
-      "SPADE",
-      "CLUB",
-    ];
-
-    // Create 2 standard decks
-    for (let deck = 0; deck < this.numDecks; deck++) {
-      // Add regular cards (1-13)
-      for (const suit of suits) {
-        for (let value = 1; value <= 13; value++) {
-          this.drawPile.push({
-            id: ServerGameState.generateCardId(),
-            suit,
-            value,
-            isFaceUp: false,
-          });
-        }
-      }
-
-      // Add jokers
-      this.drawPile.push({
-        id: ServerGameState.generateCardId(),
-        suit: "JOKER_RED",
-        value: 14,
-        isFaceUp: false,
-      });
-
-      this.drawPile.push({
-        id: ServerGameState.generateCardId(),
-        suit: "JOKER_BLACK",
-        value: 14,
-        isFaceUp: false,
-      });
-    }
-
-    // Shuffle
+    this.drawPile = createStandardDeck(
+      this.numDecks,
+      ServerGameState.generateCardId,
+    );
     this.shuffleDeck();
   }
 
   private shuffleDeck(): void {
-    for (let i = this.drawPile.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [this.drawPile[i], this.drawPile[j]] = [
-        this.drawPile[j],
-        this.drawPile[i],
-      ];
-    }
+    shuffleInPlace(this.drawPile);
   }
 
   private shouldReshuffleHand(hand: CardData[]): boolean {
-    const counts = new Map<string, number>();
-    let distinctPairsCount = 0;
-
-    for (const card of hand) {
-      if (card.suit === "JOKER_RED" || card.suit === "JOKER_BLACK") continue;
-
-      const key = `${card.suit}|${card.value}`;
-      const newCount = (counts.get(key) ?? 0) + 1;
-      counts.set(key, newCount);
-
-      // CONDITION 1: A single card type appears 3 or more times
-      if (newCount >= 3) {
-        return true;
-      }
-
-      // CONDITION 2: Keep track of distinct pairs
-      // The moment a card hits exactly 2, we found another unique pair
-      if (newCount === 2) {
-        distinctPairsCount++;
-        if (distinctPairsCount >= 3) {
-          return true;
-        }
-      }
-    }
-
-    return false;
+    return handNeedsReshuffle(hand);
   }
 
   private dealInitialHands(): void {
@@ -1576,19 +1518,14 @@ export class ServerGameState {
     );
   }
   private selectFinishingCard(): void {
-    // Find a non-joker card
-    const nonJokers = this.drawPile.filter(
-      (card) => card.suit !== "JOKER_RED" && card.suit !== "JOKER_BLACK",
-    );
+    const picked = pickFinishingCard(this.drawPile);
 
-    if (nonJokers.length > 0) {
-      const randomIndex = Math.floor(Math.random() * nonJokers.length);
-      this.finishingCard = nonJokers[randomIndex];
+    if (picked) {
+      this.finishingCard = picked.card;
       this.finishingCard.isFaceUp = true; // Finishing card is visible
 
       // Remove from draw pile
-      const index = this.drawPile.indexOf(this.finishingCard);
-      this.drawPile.splice(index, 1);
+      this.drawPile.splice(picked.index, 1);
 
       logger.debug(
         {
@@ -1673,20 +1610,21 @@ export class ServerGameState {
       hands.set(playerId, this.getPlayerHand(playerId));
     }
 
-    return scoreRound(
-      this.playerOrder,
+    return scoreRoundEnd({
+      playerOrder: this.playerOrder,
       winnerId,
       hands,
-      (playerId) => this.playersOpened.has(playerId),
-      { usedFinishingCard, openedAndFinished },
-    );
+      hasOpened: (playerId) => this.playersOpened.has(playerId),
+      usedFinishingCard,
+      openedAndFinished,
+    });
   }
 
   /**
    * Calculate deadwood for a specific player
    */
   private calculatePlayerDeadwood(playerId: string): number {
-    return calculateHandPenalty(
+    return calculateDeadwood(
       this.playersOpened.has(playerId),
       this.getPlayerHand(playerId),
     );
@@ -1696,26 +1634,13 @@ export class ServerGameState {
     winnerId: string,
     roundScores: Map<string, number>,
   ): void {
-    // Stake is based on the streak *before* this round's result, so bonuses are
-    // applied first and the streak map is updated afterwards.
-    applyPredictionBonuses(
-      this.playerOrder,
+    applyPredictionScoringForRound({
+      playerOrder: this.playerOrder,
       winnerId,
       roundScores,
-      this.roundPredictions,
-      this.predictionStreaks,
-    );
-
-    for (const playerId of this.playerOrder) {
-      if (!this.roundPredictions.get(playerId)) continue;
-      this.predictionStreaks.set(
-        playerId,
-        nextPredictionStreak(
-          this.predictionStreaks.get(playerId) || 0,
-          playerId === winnerId,
-        ),
-      );
-    }
+      roundPredictions: this.roundPredictions,
+      predictionStreaks: this.predictionStreaks,
+    });
   }
 
   registerPrediction(playerId: string): {

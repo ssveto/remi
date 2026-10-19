@@ -13,10 +13,13 @@ const JWT_EXPIRY = "1h";
 const JWT_ISSUER = "remi";
 const JWT_AUDIENCE = "remi-client";
 
-export function sign(payload: AccessTokenPayload): string {
+export function sign(
+  payload: AccessTokenPayload,
+  options: { expiresInSeconds?: number } = {},
+): string {
   return jwt.sign(payload, ENV.JWT_SECRET, {
     algorithm: JWT_ALGORITHM,
-    expiresIn: JWT_EXPIRY,
+    expiresIn: options.expiresInSeconds ?? JWT_EXPIRY,
     issuer: JWT_ISSUER,
     audience: JWT_AUDIENCE,
   });

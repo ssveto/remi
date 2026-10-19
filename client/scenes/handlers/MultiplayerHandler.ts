@@ -1,4 +1,5 @@
 import * as Phaser from "phaser";
+import { requestMenu } from "../../lib/game-bridge";
 import { Card } from "../../lib/card";
 import { validateMeldSelection } from "../../lib/meld-selection";
 import { resolveErrorMessage } from "../../lib/error-messages";
@@ -41,6 +42,20 @@ import {
 // =============================================================================
 // TYPES
 // =============================================================================
+
+/**
+ * Errors after which the client may genuinely be out of step with the server,
+ * so a full state resync is worth the round trip. Everything else is the server
+ * rejecting an action (wrong turn, invalid meld, rate limit, …) where local
+ * state is still valid.
+ */
+const RESYNC_ERROR_CODES: ReadonlySet<string> = new Set([
+  ErrorCode.INVALID_GAME_STATE,
+  ErrorCode.STATE_SYNC_FAILED,
+  ErrorCode.MISSING_HAND_DATA,
+  ErrorCode.INTERNAL_SERVER_ERROR,
+  ErrorCode.UNKNOWN_ERROR,
+]);
 
 export interface MultiplayerSceneInterface {
   scale: Phaser.Scale.ScaleManager;
@@ -1025,17 +1040,6 @@ export class MultiplayerHandler {
       this.actionRejected = false;
     }
 
-    if (changes.meldsChanged && previousState) {
-      const myNewJokers = (state.myHand || []).filter((card) => {
-        const isJoker =
-          card.suit === "JOKER_RED" || card.suit === "JOKER_BLACK";
-        const wasInPrev = (previousState.myHand || []).some(
-          (c) => c.id === card.id,
-        );
-        return isJoker && !wasInPrev;
-      });
-    }
-
     if (changes.meldsChanged) {
       this.updateMelds(state);
       this.handleJokerReplacementFromServer(state, previousState);
@@ -1216,8 +1220,17 @@ export class MultiplayerHandler {
     if (delta.version !== undefined) this.lastProcessedVersion = delta.version;
     this.jokerBonusPending = delta.jokerDiscardPending ?? false;
 
-    // Re-render the parts of the board a mid-turn step can change.
-    this.updateMelds(next);
+    // Re-render the parts of the board a mid-turn step can change. A delta only
+    // carries the acting player's melds; every other player's entry in `next`
+    // is the untouched object from `prev`, so rebuilding them was pure churn
+    // (hundreds of sprite/drop-zone create+destroys on a full table).
+    if (changedIndex >= 0 && changed.melds) {
+      this.gameScene.meldManager.updatePlayerFromServerState(
+        changedIndex,
+        changed.melds,
+        (cards) => StateSync.serverCardsToClient(cards),
+      );
+    }
     this.gameScene.updateScores();
     this.gameScene.meldManager.refreshMeldViewIfOpen((pi) =>
       this.getPlayerMelds(pi),
@@ -1536,11 +1549,19 @@ export class MultiplayerHandler {
 
     if (error.code === ErrorCode.PLAYER_NOT_FOUND) {
       this.networkManager.disconnect();
-      (this.gameScene as unknown as Phaser.Scene).scene.start(SCENE_KEYS.MENU);
+      // No MenuScene exists; the shell owns the menu now.
+      (this.gameScene as unknown as Phaser.Scene).scene.stop(SCENE_KEYS.GAME);
+      requestMenu();
       return;
     }
 
-    this.networkManager.getGameState();
+    // Only resync when the client may actually be out of step. Every other
+    // error is the server rejecting an action, where local state is still
+    // valid — and `getGameState()` is itself rate-limited, so resyncing on each
+    // rejection could sustain a request loop.
+    if (RESYNC_ERROR_CODES.has(error.code)) {
+      this.networkManager.getGameState();
+    }
     this.gameScene.showMessage(resolveErrorMessage(error), 7000);
   }
 

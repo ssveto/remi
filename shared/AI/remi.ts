@@ -16,29 +16,16 @@ import { Card } from "./card";
 
 import { cardsToCardData, getCardPoints } from "../types/card-data.types"; // For conversion
 import { GAME_CONFIG, getNumDecks } from "../constants/game-config";
-import { GamePhase } from "../types/game-state.types";
+import {
+  GamePhase,
+  type MeldValidationResult,
+} from "../types/game-state.types";
 import {
   applyPredictionScoring as applyPredictionBonuses,
   nextPredictionStreak,
 } from "../scoring/round-scoring";
 
-export interface MeldValidationResult {
-  // Input
-  selectedCards: Card[];
-
-  // Analysis
-  validMelds: Card[][]; // Groups of cards that form valid melds
-  invalidCards: Card[]; // Cards that don't fit in any meld
-
-  // Scoring
-  totalScore: number;
-  meldScores: number[]; // Score for each valid meld
-
-  // Requirements
-  meetsOpenRequirement: boolean; // Can player lay these melds?
-  minimumNeeded: number; // How many more points needed to open
-  hasOpened: boolean;
-}
+export type { MeldValidationResult };
 
 export interface NewGameOptions {
   /** Enable the "guess the round" prediction bet for this game. */
@@ -451,19 +438,14 @@ export class Remi {
   ): MeldValidationResult {
     const hasOpened = this.#playersHaveOpened[playerIndex];
 
-    // Use the validator's validateMelds method
-    const result = ValidationBridge.validateMelds(selectedCards, hasOpened, 51);
-
-    return {
+    // The bridge already returns the canonical MeldValidationResult shape and
+    // maps every card back to the original instances, so no reshaping is
+    // needed here.
+    return ValidationBridge.validateMelds(
       selectedCards,
-      validMelds: result.validMelds as Card[][],
-      invalidCards: result.invalidCards as Card[],
-      totalScore: result.totalScore,
-      meldScores: result.meldScores,
-      meetsOpenRequirement: result.meetsOpenRequirement,
-      minimumNeeded: result.minimumNeeded,
       hasOpened,
-    };
+      GAME_CONFIG.OPENING_REQUIREMENT,
+    );
   }
 
   public layDownMelds(playerIndex: number, melds: Card[][]): boolean {

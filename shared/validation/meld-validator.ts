@@ -2,6 +2,7 @@
 import type { Card } from "../AI/card";
 import { isJoker, getCardPoints } from "../types/card-data.types";
 import type { MeldValidationResult } from "../types/game-state.types";
+import { GAME_CONFIG } from "../constants/game-config";
 import type { CardData } from "../types/card-data.types";
 
 /**
@@ -12,7 +13,6 @@ import type { CardData } from "../types/card-data.types";
 const REMI_SET_RULES = {
   maxCardsPerSet: 4,
   maxJokersPerSet: 1,
-  openingRequirement: 51,
 } as const;
 
 export class MeldValidator {
@@ -442,7 +442,7 @@ export class MeldValidator {
   static validateMelds(
     cards: CardData[],
     hasOpened: boolean,
-    openingRequirement: number = 51,
+    openingRequirement: number = GAME_CONFIG.OPENING_REQUIREMENT,
   ): MeldValidationResult {
     if (cards.length === 0) {
       return {

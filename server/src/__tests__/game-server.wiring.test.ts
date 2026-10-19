@@ -109,7 +109,15 @@ function createHarness() {
         socket.joined.delete(room);
       },
       emit(event: string, ...args: any[]): boolean {
-        emitted.push({ event, args });
+        // Snapshot at emit time, mirroring what Socket.IO does on the wire.
+        // Some payloads (MY_HAND_UPDATE) carry live arrays that the game
+        // mutates afterwards; storing them by reference would rewrite history.
+        const snapshot = args.map((arg) =>
+          arg && typeof arg === "object"
+            ? JSON.parse(JSON.stringify(arg))
+            : arg,
+        );
+        emitted.push({ event, args: snapshot });
         return true;
       },
       on(event: string, handler: (...args: any[]) => any): FakeSocket {
@@ -267,7 +275,7 @@ describe("GameServer real wiring: one AI-driven round", () => {
 
     while (!gameState.isRoundOver().roundOver && iterations < TURN_CAP) {
       iterations++;
-      gs.runAITurn(roomId);
+      (gs as any).roomHandlers.runAITurn(roomId);
       await waitFor(
         () =>
           processing.get(roomId) === false || gameState.isRoundOver().roundOver,
@@ -352,21 +360,32 @@ describe("GameServer real wiring: one AI-driven round", () => {
       expect(seenInBroadcasts.has(pid)).toBe(true);
     }
 
-    // The connected host received private hand updates. The last private
-    // hand size must agree with the public `handSize` the room was told, and
-    // the private version must match the public broadcast version — i.e. the
-    // per-player and room-wide views of the same broadcast agree.
+    // The connected host received private hand updates. Hand updates are only
+    // emitted when that player's own hand changed, so the last one may lag the
+    // last public broadcast — but every hand update must match the public
+    // `handSize` from the broadcast carrying the same version.
     const hostHandUpdates = host.emitted.filter(
       (e) => e.event === SocketEvent.MY_HAND_UPDATE,
     );
     expect(hostHandUpdates.length).toBeGreaterThan(0);
-    const lastHand = hostHandUpdates[hostHandUpdates.length - 1].args[0];
-    const lastUpdate = updates[updates.length - 1];
-    const hostPublic = lastUpdate.players.find(
-      (p: any) => p.id === "socket-host",
+
+    const updatesByVersion = new Map(
+      updates.map((u) => [u.version, u] as const),
     );
-    expect(hostPublic).toBeDefined();
-    expect(lastHand.myHand.length).toBe(hostPublic.handSize);
-    expect(lastHand.version).toBe(lastUpdate.version);
+    for (const entry of hostHandUpdates) {
+      const hand = entry.args[0];
+      const publicAtSameVersion = updatesByVersion.get(hand.version);
+      expect(publicAtSameVersion).toBeDefined();
+      const hostAtSameVersion = publicAtSameVersion.players.find(
+        (p: any) => p.id === "socket-host",
+      );
+      expect(hand.myHand.length).toBe(hostAtSameVersion.handSize);
+    }
+
+    // Never ahead of the public state.
+    const lastHand = hostHandUpdates[hostHandUpdates.length - 1].args[0];
+    expect(lastHand.version).toBeLessThanOrEqual(
+      updates[updates.length - 1].version,
+    );
   });
 });

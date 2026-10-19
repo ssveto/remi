@@ -4,6 +4,7 @@
 // unit tested without importing Phaser. The handler delegates here.
 import type { CardData } from "../../shared/types/card-data.types";
 import { MeldValidator } from "../../shared/validation/meld-validator";
+import { GAME_CONFIG } from "../../shared/constants/game-config";
 import type { Card } from "../../shared/AI/card";
 
 export interface MeldSelectionResult {
@@ -13,9 +14,6 @@ export interface MeldSelectionResult {
   validMelds: Card[][];
   invalidCards: Card[];
 }
-
-/** The server rejects an opening meld below this many points. */
-const OPENING_REQUIREMENT = 51;
 
 /**
  * Validate a group of selected cards, splitting them into every valid meld it
@@ -68,7 +66,8 @@ export function validateMeldSelection(
   );
 
   const isValid = validMelds.length > 0 && invalidCards.length === 0;
-  const meetsOpenRequirement = hasOpened || score >= OPENING_REQUIREMENT;
+  const meetsOpenRequirement =
+    hasOpened || score >= GAME_CONFIG.OPENING_REQUIREMENT;
 
   return {
     score,

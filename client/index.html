@@ -32,6 +32,34 @@
              instead of a standalone fullscreen app. -->
     <link rel="manifest" href="/manifest.json" />
     <link rel="apple-touch-icon" href="/assets/icons/apple-touch-icon.png" />
+
+    <!-- Only the three weights the first (menu) paint uses are preloaded, so
+         they start alongside the JS bundle instead of after it parses. The
+         other three are requested after the menu is interactive, by
+         PreloadScene; preloading them here would make them compete for
+         bandwidth on devices that may never open a game screen.
+         `crossorigin` is required for font preloads even when same-origin. -->
+    <link
+      rel="preload"
+      href="/assets/fonts/Outfit-400.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
+    <link
+      rel="preload"
+      href="/assets/fonts/Outfit-700.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
+    <link
+      rel="preload"
+      href="/assets/fonts/DMSans-400.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
     <meta name="theme-color" content="#0a0a0a" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -328,6 +356,10 @@
       <div class="spinner"></div>
     </div>
     <div id="game-container">
+      <!-- The HTML menu. Rendered before Phaser loads so the first interactive
+           frame costs ~4.6 KB of HTML instead of the 1.2 MB engine; Phaser then
+           fades in behind it as a backdrop-only scene. -->
+      <div id="menu-shell" hidden></div>
       <div id="rules-overlay" class="hidden">
         <div id="rules-modal">
           <button id="rules-close-btn" aria-label="Close">×</button>

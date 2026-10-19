@@ -1,0 +1,385 @@
+// Turn progression: AI takeover, turn-timer arming and forced-discard timeouts.
+// (moved from game-server.turn-timer / game-server.turn-diagnostics)
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  jest,
+} from "@jest/globals";
+import logger from "../../utils/logger";
+import { TimerRegistry } from "../turn/timer-registry";
+import { TurnDiagnostics } from "../turn/turn-diagnostics";
+import { TurnController } from "./turn-controller";
+import {
+  createMockGameState,
+  createMockRoomManager,
+} from "../../test-support/game-server-harness";
+
+function makeController(overrides: Record<string, unknown> = {}) {
+  const gameStates = new Map<string, never>();
+  const roomManager = createMockRoomManager();
+  const timers = new TimerRegistry();
+  const turnDiagnostics = new TurnDiagnostics();
+  const deps = {
+    gameStates,
+    roomManager: roomManager as never,
+    timers,
+    turnDiagnostics,
+    runAITurn: jest.fn(),
+    broadcastGameState: jest.fn(),
+    handleRoundEnd: jest.fn(),
+    ...overrides,
+  };
+  const controller = new TurnController(deps as never);
+  return {
+    controller,
+    gameStates,
+    roomManager,
+    timers,
+    turnDiagnostics,
+    runAITurn: deps.runAITurn,
+    broadcastGameState: deps.broadcastGameState,
+    handleRoundEnd: deps.handleRoundEnd,
+  };
+}
+
+function fakeRoom(overrides: Record<string, unknown> = {}) {
+  return {
+    getHumanConnectedPlayerCount: () => 1,
+    getPlayer: () => ({ id: "human1", isBot: false }),
+    shouldAIControlPlayer: () => false,
+    players: [],
+    ...overrides,
+  };
+}
+
+describe("TurnController.armTurnTimer", () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+  });
+  afterEach(() => {
+    jest.clearAllTimers();
+    jest.useRealTimers();
+    jest.restoreAllMocks();
+  });
+
+  const KEY = "turn_timeout_ROOM1";
+
+  it("clears a stale human timer when the turn passes to a bot", () => {
+    const h = makeController();
+    h.timers.timers.set(
+      KEY,
+      setTimeout(() => {}, 60_000),
+    );
+    expect(h.timers.timers.has(KEY)).toBe(true);
+
+    h.gameStates.set("ROOM1", {
+      playerOrderIds: ["human1", "bot1"],
+      currentPlayerIndexValue: 1,
+    } as never);
+    h.roomManager.getRoom.mockReturnValue(
+      fakeRoom({ getPlayer: () => ({ id: "bot1", isBot: true }) }),
+    );
+
+    h.controller.armTurnTimer("ROOM1");
+
+    expect(h.timers.timers.has(KEY)).toBe(false);
+  });
+
+  it("clears the stale timer when no humans are connected", () => {
+    const h = makeController();
+    h.timers.timers.set(
+      KEY,
+      setTimeout(() => {}, 60_000),
+    );
+
+    h.gameStates.set("ROOM1", {
+      playerOrderIds: ["human1"],
+      currentPlayerIndexValue: 0,
+    } as never);
+    h.roomManager.getRoom.mockReturnValue(
+      fakeRoom({ getHumanConnectedPlayerCount: () => 0 }),
+    );
+
+    h.controller.armTurnTimer("ROOM1");
+
+    expect(h.timers.timers.has(KEY)).toBe(false);
+  });
+
+  it("arms a fresh timer for a human-controlled turn", () => {
+    const h = makeController();
+    h.gameStates.set("ROOM1", {
+      playerOrderIds: ["human1", "bot1"],
+      currentPlayerIndexValue: 0,
+    } as never);
+    h.roomManager.getRoom.mockReturnValue(fakeRoom());
+
+    h.controller.armTurnTimer("ROOM1");
+
+    expect(h.timers.timers.has(KEY)).toBe(true);
+  });
+
+  it("does not arm a timer for an AI-controlled human seat", () => {
+    const h = makeController();
+    h.timers.timers.set(
+      KEY,
+      setTimeout(() => {}, 60_000),
+    );
+
+    h.gameStates.set("ROOM1", {
+      playerOrderIds: ["human1"],
+      currentPlayerIndexValue: 0,
+    } as never);
+    h.roomManager.getRoom.mockReturnValue(
+      fakeRoom({ shouldAIControlPlayer: () => true }),
+    );
+
+    h.controller.armTurnTimer("ROOM1");
+
+    expect(h.timers.timers.has(KEY)).toBe(false);
+  });
+});
+
+describe("TurnController.handleTurnTimeout diagnostics", () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+  });
+  afterEach(() => {
+    jest.clearAllTimers();
+    jest.useRealTimers();
+    jest.restoreAllMocks();
+  });
+
+  function setup(gameStateOverrides: Record<string, unknown> = {}) {
+    const h = makeController();
+    const gameState = createMockGameState({
+      isRoundOver: () => ({ roundOver: false }),
+      ...gameStateOverrides,
+    });
+    h.gameStates.set("R1", gameState as never);
+    h.roomManager.getRoom.mockReturnValue(fakeRoom());
+    return { ...h, gameState };
+  }
+
+  it("logs a diagnostic snapshot on turn timeout", () => {
+    const warn = jest
+      .spyOn(logger, "warn")
+      .mockImplementation(() => undefined as never);
+    const h = setup();
+
+    h.controller.handleTurnTimeout("R1");
+
+    const call = warn.mock.calls.find(
+      (c) => c[1] === "Turn timeout — forcing discard and advancing turn",
+    );
+    expect(call).toBeTruthy();
+    expect(call![0]).toMatchObject({
+      roomId: "R1",
+      playerId: "socket-1",
+      round: 1,
+      phase: "DRAW",
+      version: 1,
+      handSizes: { "socket-1": 5, "socket-2": 4 },
+      opened: [],
+      consecutiveTimeouts: 1,
+    });
+  });
+
+  it("escalates to ERROR after repeated timeouts for the same player/round", () => {
+    const error = jest
+      .spyOn(logger, "error")
+      .mockImplementation(() => undefined as never);
+    const h = setup();
+
+    h.controller.handleTurnTimeout("R1");
+    h.controller.handleTurnTimeout("R1");
+    h.controller.handleTurnTimeout("R1"); // threshold is 3
+
+    const call = error.mock.calls.find(
+      (c) => typeof c[1] === "string" && c[1].includes("possible stuck game"),
+    );
+    expect(call).toBeTruthy();
+    expect(
+      (call![0] as { consecutiveTimeouts: number }).consecutiveTimeouts,
+    ).toBe(3);
+  });
+
+  it("counter resets when the round changes", () => {
+    const error = jest
+      .spyOn(logger, "error")
+      .mockImplementation(() => undefined as never);
+    let round = 1;
+    const h = setup({ getCurrentRound: () => round });
+
+    h.controller.handleTurnTimeout("R1");
+    round = 2;
+    h.controller.handleTurnTimeout("R1");
+    round = 2;
+    h.controller.handleTurnTimeout("R1");
+
+    const stuckCalls = error.mock.calls.filter(
+      (c) => typeof c[1] === "string" && c[1].includes("possible stuck game"),
+    );
+    expect(stuckCalls).toHaveLength(0);
+  });
+
+  it("warns when a player is holding an empty hand mid-round", () => {
+    const warn = jest
+      .spyOn(logger, "warn")
+      .mockImplementation(() => undefined as never);
+    const h = setup({ getHandSizes: () => ({ human1: 0, bot1: 4 }) });
+
+    h.controller.handleTurnTimeout("R1");
+
+    const call = warn.mock.calls.find(
+      (c) => typeof c[1] === "string" && c[1].includes("empty hand"),
+    );
+    expect(call).toBeTruthy();
+    expect((call![0] as { emptyHands: string[] }).emptyHands).toEqual([
+      "human1",
+    ]);
+  });
+
+  it("reports state mutations since the previous timeout (progressing vs frozen)", () => {
+    const warn = jest
+      .spyOn(logger, "warn")
+      .mockImplementation(() => undefined as never);
+    let version = 7;
+    const h = setup({ getVersion: () => version });
+
+    h.controller.handleTurnTimeout("R1"); // first timeout: no previous sample
+    version = 10; // other activity (bots moved) happened in between
+    h.controller.handleTurnTimeout("R1");
+
+    const timeouts = warn.mock.calls.filter(
+      (c) => c[1] === "Turn timeout — forcing discard and advancing turn",
+    );
+    expect(
+      (timeouts[0][0] as { stateMutationsSinceLastTimeout?: number })
+        .stateMutationsSinceLastTimeout,
+    ).toBeUndefined();
+    expect(
+      (timeouts[1][0] as { stateMutationsSinceLastTimeout?: number })
+        .stateMutationsSinceLastTimeout,
+    ).toBe(3);
+    expect(
+      (timeouts[1][0] as { onlyForcedTimeoutsSinceLast?: boolean })
+        .onlyForcedTimeoutsSinceLast,
+    ).toBe(false);
+  });
+
+  it("flags a frozen table (only forced timeouts since the last)", () => {
+    const warn = jest
+      .spyOn(logger, "warn")
+      .mockImplementation(() => undefined as never);
+    const h = setup({ getVersion: () => 7 });
+
+    h.controller.handleTurnTimeout("R1");
+    h.controller.handleTurnTimeout("R1");
+
+    const timeouts = warn.mock.calls.filter(
+      (c) => c[1] === "Turn timeout — forcing discard and advancing turn",
+    );
+    expect(
+      (timeouts[1][0] as { stateMutationsSinceLastTimeout?: number })
+        .stateMutationsSinceLastTimeout,
+    ).toBe(0);
+    expect(
+      (timeouts[1][0] as { onlyForcedTimeoutsSinceLast?: boolean })
+        .onlyForcedTimeoutsSinceLast,
+    ).toBe(true);
+  });
+
+  it("broadcasts before ending the round when the timeout ends it", () => {
+    jest.spyOn(logger, "warn").mockImplementation(() => undefined as never);
+    const h = setup({
+      forceDiscardForTimeout: jest.fn().mockReturnValue({
+        success: true,
+        roundOver: true,
+        winner: "socket-1",
+      }),
+    });
+    const calls: string[] = [];
+    (h.broadcastGameState as jest.Mock).mockImplementation(() =>
+      calls.push("broadcast"),
+    );
+    (h.handleRoundEnd as jest.Mock).mockImplementation(() =>
+      calls.push("round"),
+    );
+
+    h.controller.handleTurnTimeout("R1");
+
+    expect(calls).toEqual(["broadcast", "round"]);
+    expect(h.handleRoundEnd).toHaveBeenCalledWith(
+      "R1",
+      "socket-1",
+      false,
+      false,
+    );
+    expect(h.runAITurn).not.toHaveBeenCalled();
+  });
+
+  it("hands an AI-controlled seat to the AI instead of forcing a discard", () => {
+    const h = makeController();
+    const gameState = createMockGameState({
+      isRoundOver: () => ({ roundOver: false }),
+    }) as any;
+    h.gameStates.set("R1", gameState as never);
+    h.roomManager.getRoom.mockReturnValue(
+      fakeRoom({ shouldAIControlPlayer: () => true }),
+    );
+
+    h.controller.handleTurnTimeout("R1");
+
+    expect(h.runAITurn).toHaveBeenCalledWith("R1");
+    expect(gameState.forceDiscardForTimeout).not.toHaveBeenCalled();
+  });
+});
+
+describe("TurnController.checkAndRunAITurn", () => {
+  it("runs an AI turn when the active seat is AI-controlled", () => {
+    const h = makeController();
+    h.gameStates.set("R1", {
+      playerOrderIds: ["p1"],
+      currentPlayerIndexValue: 0,
+    } as never);
+    h.roomManager.getRoom.mockReturnValue(
+      fakeRoom({ shouldAIControlPlayer: () => true }),
+    );
+
+    h.controller.checkAndRunAITurn("R1");
+
+    expect(h.runAITurn).toHaveBeenCalledWith("R1");
+  });
+
+  it("does nothing when no humans are connected", () => {
+    jest.spyOn(logger, "info").mockImplementation(() => undefined as never);
+    const h = makeController();
+    h.gameStates.set("R1", {
+      playerOrderIds: ["p1"],
+      currentPlayerIndexValue: 0,
+    } as never);
+    h.roomManager.getRoom.mockReturnValue(
+      fakeRoom({ getHumanConnectedPlayerCount: () => 0 }),
+    );
+
+    h.controller.checkAndRunAITurn("R1");
+
+    expect(h.runAITurn).not.toHaveBeenCalled();
+  });
+
+  it("does nothing when the seat belongs to a human", () => {
+    const h = makeController();
+    h.gameStates.set("R1", {
+      playerOrderIds: ["p1"],
+      currentPlayerIndexValue: 0,
+    } as never);
+    h.roomManager.getRoom.mockReturnValue(fakeRoom());
+
+    h.controller.checkAndRunAITurn("R1");
+
+    expect(h.runAITurn).not.toHaveBeenCalled();
+  });
+});

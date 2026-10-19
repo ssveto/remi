@@ -22,6 +22,34 @@ export const SERVER_ROOT: string = findServerRoot();
 dotenv.config({ path: path.resolve(SERVER_ROOT, ".env") });
 
 /**
+ * Whether the dev-only login is active.
+ *
+ * The flag comes from `.env` (copied from `.env.example`, where it defaults to
+ * false), so a fresh checkout is always off and enabling it is an explicit
+ * local edit. Production forces it off regardless of what `.env` says: the
+ * passwordless endpoint must never be reachable there.
+ */
+export function resolveDevAuthEnabled(
+  nodeEnv: string,
+  rawValue: string | undefined,
+): boolean {
+  return rawValue === "true" && nodeEnv !== "production";
+}
+
+const resolvedNodeEnv = process.env.NODE_ENV || "development";
+
+if (
+  resolvedNodeEnv === "production" &&
+  process.env.DEV_AUTH_ENABLED === "true"
+) {
+  // Deliberately not the pino logger: logger.ts imports ENV, so using it here
+  // would create a circular import. This is a boot-time warning only.
+  console.error(
+    "[env] DEV_AUTH_ENABLED=true was ignored: the dev login is disabled in production.",
+  );
+}
+
+/**
  * Environment configuration
  * All environment variables are loaded and validated here
  */
@@ -94,6 +122,20 @@ export const ENV = {
   // 0 (default) = use os.availableParallelism() (or os.cpus().length as fallback).
   // Set to a positive integer to pin the pool size (e.g. 1 for a 2-core VPS).
   AI_WORKER_POOL_SIZE: parseInt(process.env.AI_WORKER_POOL_SIZE || "0", 10),
+  // Dev-only passwordless login (POST /api/auth/dev/login). Creates real player
+  // rows so account features can be exercised without Google OAuth. False in
+  // `.env.example`, and forced off in production.
+  DEV_AUTH_ENABLED: resolveDevAuthEnabled(
+    resolvedNodeEnv,
+    process.env.DEV_AUTH_ENABLED,
+  ),
+  // Postgres pool. max is hard-capped by Postgres' own connection limit and by
+  // the fact that one process serves all rooms.
+  DATABASE_POOL_MAX: parseInt(process.env.DATABASE_POOL_MAX || "25", 10),
+  DATABASE_POOL_IDLE_TIMEOUT_MS: parseInt(
+    process.env.DATABASE_POOL_IDLE_TIMEOUT_MS || "10000",
+    10,
+  ),
   // Auth / JWT
   JWT_SECRET: process.env.JWT_SECRET || "",
   OAUTH_GOOGLE_CLIENT_ID: process.env.OAUTH_GOOGLE_CLIENT_ID || "",

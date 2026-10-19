@@ -1,0 +1,393 @@
+/* client/display-chrome.css
+ *
+ * Fullscreen button, orientation overlay and iOS install guide.
+ *
+ * Ported from `scenes/UIScene.ts`, which drew these with Phaser Graphics at a
+ * fixed 1920x1080 design size. The shapes and proportions are carried over
+ * (3px gold ring, panel fill at 0.92, radius 14, corner-bracket expand icon,
+ * rotating phone with an arc arrow), but the sizes are responsive here so the
+ * same chrome reads correctly on a phone in either orientation.
+ *
+ * Layering: the root sits above the menu (20), setup/settings/lobby (30) and
+ * the theme panel (40), so one button serves every screen. The rotate overlay
+ * is above the button, and the install guide above that. The rules modal
+ * (9998) and loading overlay (9999) stay on top, as they should.
+ */
+
+.dc {
+  position: fixed;
+  inset: 0;
+  z-index: 8000;
+  pointer-events: none;
+  font-family: "Outfit", "Arial", sans-serif;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* The chrome is mobile-only; desktop never sees it. */
+.dc[data-mobile="0"] {
+  display: none;
+}
+
+.dc [hidden] {
+  display: none !important;
+}
+
+/* --- fullscreen button ---------------------------------------------------- */
+
+.dc-fullscreen {
+  position: fixed;
+  z-index: 3;
+  top: calc(env(safe-area-inset-top, 0px) + clamp(10px, 2.2vh, 24px));
+  right: calc(env(safe-area-inset-right, 0px) + clamp(10px, 2.2vw, 28px));
+
+  pointer-events: auto;
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45em;
+  box-sizing: border-box;
+  padding: 0.5em 0.9em;
+
+  border: 2px solid var(--dc-gold, #f0b429);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--dc-panel, #1f1f28) 92%, transparent);
+  color: var(--dc-text, #ffffff);
+  font: inherit;
+  font-size: clamp(14px, 2.4vw, 22px);
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  line-height: 1;
+  white-space: nowrap;
+  text-shadow: 0 2px 4px rgba(0, 0, 0, 0.6);
+  cursor: pointer;
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--dc-gold, #f0b429) 28%, transparent),
+    0 0 18px color-mix(in srgb, var(--dc-gold, #f0b429) 24%, transparent),
+    0 6px 18px rgba(0, 0, 0, 0.45);
+  /* The gentle breathing pulse the old container tween had. */
+  animation: dc-breathe 1.8s ease-in-out infinite;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease;
+}
+
+.dc-fullscreen__icon {
+  display: inline-flex;
+  color: var(--dc-gold, #f0b429);
+}
+
+.dc-fullscreen__icon svg {
+  width: 1.35em;
+  height: 1.35em;
+  display: block;
+}
+
+.dc-fullscreen:hover,
+.dc-fullscreen:focus-visible {
+  background: color-mix(in srgb, var(--dc-panel-alt, #2a2f3a) 92%, transparent);
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--dc-gold, #f0b429) 45%, transparent),
+    0 0 22px color-mix(in srgb, var(--dc-gold, #f0b429) 35%, transparent),
+    0 8px 22px rgba(0, 0, 0, 0.5);
+}
+
+.dc-fullscreen:active {
+  transform: scale(0.95);
+  animation-play-state: paused;
+}
+
+.dc-fullscreen:focus-visible {
+  outline: 2px solid
+    color-mix(in srgb, var(--dc-gold, #f0b429) 70%, transparent);
+  outline-offset: 4px;
+}
+
+@keyframes dc-breathe {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.06);
+  }
+}
+
+/* --- arrow pointing at the button (match only) ---------------------------- */
+
+.dc-arrow {
+  position: fixed;
+  z-index: 2;
+  /* Just left of the button and below it, aimed up at it — the old scene put
+     the arrow at `bounds.centerX - 250, bounds.centerY + 100`. */
+  right: calc(env(safe-area-inset-right, 0px) + clamp(150px, 26vw, 300px));
+  top: calc(env(safe-area-inset-top, 0px) + clamp(28px, 9vh, 80px));
+  width: clamp(60px, 13vw, 130px);
+  color: var(--dc-gold, #f0b429);
+  pointer-events: none;
+  transform: rotate(-22deg);
+  filter: drop-shadow(0 3px 8px rgba(0, 0, 0, 0.55));
+}
+
+.dc-arrow svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+/* --- "press the button" hint (match only) --------------------------------- */
+
+.dc-hint {
+  position: fixed;
+  z-index: 1;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  /* Sits slightly below centre so the arrow above it has clear space. */
+  padding: clamp(40px, 14vh, 140px) 8vw clamp(16px, 6vh, 60px);
+  background: rgba(0, 0, 0, 0.8);
+  /* The button and arrow must stay clickable above this. */
+  pointer-events: none;
+}
+
+.dc-hint__text {
+  margin: 0;
+  /* The old scene drew 50px in a 1920x1080 design space, which ENVELOP scaled
+     to ~22px on a landscape phone. `vmin` tracks that ratio in both
+     orientations without ballooning on a short viewport. */
+  max-width: 62%;
+  text-align: center;
+  font-size: clamp(17px, 4.4vmin, 38px);
+  font-weight: 600;
+  line-height: 1.3;
+  color: #ffffff;
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.7);
+}
+
+/* --- rotate-device overlay ------------------------------------------------ */
+
+.dc-rotate {
+  position: fixed;
+  z-index: 10;
+  inset: 0;
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(14px, 4vh, 40px);
+  background: rgba(0, 0, 0, 0.9);
+}
+
+.dc-rotate__art {
+  position: relative;
+  width: clamp(130px, 36vw, 190px);
+  aspect-ratio: 1;
+  display: grid;
+  place-items: center;
+}
+
+.dc-rotate__arrow {
+  position: absolute;
+  inset: 0;
+  color: rgba(255, 255, 255, 0.8);
+}
+
+.dc-rotate__arrow svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.dc-rotate__phone {
+  position: relative;
+  width: 34%;
+  height: 62%;
+  box-sizing: border-box;
+  border: 4px solid var(--dc-gold, #f0b429);
+  border-radius: 12px;
+  background: var(--dc-panel, #1f1f28);
+  animation: dc-rotate-phone 2.8s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+}
+
+.dc-rotate__screen {
+  position: absolute;
+  inset: 12% 13%;
+  border-radius: 4px;
+  background: var(--dc-panel-alt, #2a2f3a);
+}
+
+/* Home indicator, which also reads as the "up" cue while rotating. */
+.dc-rotate__phone::after {
+  content: "";
+  position: absolute;
+  bottom: 5%;
+  left: 50%;
+  width: 34%;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--dc-gold, #f0b429);
+  transform: translateX(-50%);
+}
+
+.dc-rotate__text {
+  margin: 0;
+  font-size: clamp(18px, 5vw, 32px);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #ffffff;
+  text-align: center;
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.6);
+}
+
+@keyframes dc-rotate-phone {
+  0%,
+  8% {
+    transform: rotate(0deg);
+  }
+  42%,
+  58% {
+    transform: rotate(-90deg);
+  }
+  92%,
+  100% {
+    transform: rotate(0deg);
+  }
+}
+
+/* --- iOS "add to home screen" guide --------------------------------------- */
+
+.dc-install {
+  position: fixed;
+  z-index: 20;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(0, 0, 0, 0.85);
+  backdrop-filter: blur(5px);
+  -webkit-backdrop-filter: blur(5px);
+  pointer-events: auto;
+  box-sizing: border-box;
+}
+
+.dc-install__card {
+  box-sizing: border-box;
+  width: min(90vw, 580px);
+  max-height: 88dvh;
+  overflow-y: auto;
+  padding: clamp(20px, 4.5vw, 36px);
+  border: 3px solid #2196f3;
+  border-radius: 16px;
+  background: #1f1f28;
+  color: #ffffff;
+  text-align: center;
+  font-family:
+    -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.5);
+}
+
+.dc-install__title {
+  margin: 0;
+  font-size: clamp(22px, 6vw, 32px);
+  font-weight: 700;
+  color: #2196f3;
+}
+
+.dc-install__subtitle {
+  margin: 6px 0 20px;
+  font-size: clamp(14px, 3.6vw, 17px);
+  color: #9aa3b2;
+}
+
+.dc-install__intro {
+  margin: 0 0 8px;
+  font-size: clamp(16px, 4.4vw, 20px);
+  line-height: 1.4;
+  color: #c7ccd6;
+}
+
+.dc-install__intro--en {
+  margin-bottom: 26px;
+  font-size: clamp(13px, 3.4vw, 15px);
+  color: #8b93a1;
+}
+
+.dc-install__steps {
+  margin: 0 0 26px;
+  padding-left: 22px;
+  text-align: left;
+  font-size: clamp(15px, 4vw, 17px);
+  line-height: 1.5;
+}
+
+.dc-install__step {
+  margin-bottom: 18px;
+}
+
+.dc-install__icon {
+  display: inline-flex;
+  vertical-align: middle;
+}
+
+.dc-install__lines {
+  display: inline-block;
+  vertical-align: middle;
+}
+
+.dc-install__line {
+  display: block;
+  color: #ffffff;
+}
+
+.dc-install__line--en {
+  margin-top: 2px;
+  font-size: 0.85em;
+  color: #9aa3b2;
+}
+
+.dc-install__note {
+  margin: 0 0 24px;
+  font-size: clamp(14px, 3.8vw, 16px);
+  line-height: 1.4;
+  color: #f0b429;
+}
+
+.dc-install__note--en {
+  margin-top: -20px;
+  color: #c9a227;
+}
+
+.dc-install__copy,
+.dc-install__close {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 14px 24px;
+  border-radius: 8px;
+  font: inherit;
+  font-weight: 700;
+  font-size: clamp(16px, 4.4vw, 22px);
+  cursor: pointer;
+}
+
+.dc-install__copy {
+  margin-bottom: 16px;
+  border: 2px solid #2196f3;
+  background: transparent;
+  color: #2196f3;
+  font-size: clamp(15px, 4vw, 18px);
+}
+
+.dc-install__close {
+  border: none;
+  background: #2196f3;
+  color: #ffffff;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dc-fullscreen,
+  .dc-rotate__phone {
+    animation: none;
+  }
+}

@@ -4,7 +4,7 @@
   "description": "Multiplayer server for Remi card game",
   "main": "dist/server/src/index.js",
   "scripts": {
-    "dev": "tsx watch src/index.ts",
+    "dev": "NODE_ENV=development tsx watch src/index.ts",
     "build": "tsc",
     "start": "node dist/server/src/index.js",
     "test": "jest",
@@ -15,7 +15,8 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "db:studio": "drizzle-kit studio",
-    "test:db": "jest --runInBand src/db/"
+    "test:db": "jest --runInBand src/db/",
+    "db:seed:demo": "tsx scripts/seed-demo.ts"
   },
   "keywords": [
     "remi",
@@ -26,7 +27,9 @@
   "author": "",
   "license": "MIT",
   "dependencies": {
+    "@types/compression": "^1.8.1",
     "@types/multer": "^2.2.0",
+    "compression": "^1.8.2",
     "cookie": "^0.7.0",
     "cookie-parser": "^1.4.7",
     "cors": "^2.8.5",
@@ -63,7 +66,6 @@
     "@types/sharp": "^0.31.1",
     "@types/supertest": "^7.2.1",
     "@types/uuid": "^9.0.8",
-    "typescript-eslint": "^8.0.0",
     "drizzle-kit": "^0.31.10",
     "eslint": "^10.0.0",
     "jest": "^30.0.0",
@@ -71,6 +73,7 @@
     "supertest": "^7.2.2",
     "ts-jest": "^29.1.1",
     "tsx": "^4.0.0",
-    "typescript": "^5.9.3"
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.0.0"
   }
 }

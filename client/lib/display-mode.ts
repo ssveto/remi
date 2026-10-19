@@ -1,0 +1,206 @@
+// client/lib/display-mode.ts
+//
+// Fullscreen + orientation plumbing, with no Phaser in the import graph.
+//
+// This replaces what `UIScene` used to do through `scale.startFullscreen()`
+// (which is only `document.documentElement.requestFullscreen()`) and
+// `screen.orientation.lock()`. Keeping it engine-free means the same control
+// works on the menu, the setup screen, the lobby and during a match — not just
+// while a Phaser scene happens to be running.
+//
+// Two platform facts shape the API:
+//
+//   - A fullscreen request must happen inside a user gesture. Callers invoke
+//     `enterImmersive()` synchronously from the click handler, before any
+//     `await`, or the browser rejects it.
+//   - iPhones have no Fullscreen API at all, and no orientation lock on any iOS
+//     browser. `canFullscreen` is false there and the UI falls back to the
+//     "add to home screen" guidance, exactly as it did before.
+import {
+  detectInstallEnvironment,
+  type DetectionInput,
+  type InstallEnvironment,
+} from "./install-guide";
+
+export interface DisplayEnv {
+  /** Phones and tablets only — the display chrome is hidden on desktop. */
+  isMobile: boolean;
+  isIOS: boolean;
+  /** Running as an installed web app: already fullscreen, by definition. */
+  isStandalone: boolean;
+  /** Whether this browser exposes the Fullscreen API on an element. */
+  canFullscreen: boolean;
+  /** The raw install environment, reused for the iOS guidance copy. */
+  install: InstallEnvironment;
+}
+
+/**
+ * Derive the display environment from an already-detected install environment.
+ * Split out from the DOM reads so it can be unit-tested directly.
+ */
+export function detectDisplayEnv(
+  install: InstallEnvironment,
+  options: { hasFullscreenApi?: boolean } = {},
+): DisplayEnv {
+  return {
+    isMobile: install.platform !== "desktop",
+    isIOS: install.platform === "ios",
+    isStandalone: install.isStandalone,
+    canFullscreen: options.hasFullscreenApi !== false,
+    install,
+  };
+}
+
+type FullscreenDocument = Document & {
+  webkitFullscreenElement?: Element | null;
+  webkitExitFullscreen?: () => Promise<void> | void;
+};
+
+type FullscreenElement = HTMLElement & {
+  webkitRequestFullscreen?: () => Promise<void> | void;
+};
+
+type OrientationLock = {
+  lock?: (orientation: string) => Promise<void>;
+};
+
+function fullscreenElement(): Element | null {
+  const doc = document as FullscreenDocument;
+  return doc.fullscreenElement ?? doc.webkitFullscreenElement ?? null;
+}
+
+/** Is the page currently fullscreen? */
+export function isFullscreen(): boolean {
+  if (typeof document === "undefined") return false;
+  return fullscreenElement() !== null;
+}
+
+/** Portrait if the viewport is taller than it is wide. */
+export function isPortrait(): boolean {
+  if (typeof window === "undefined") return false;
+  return window.innerHeight > window.innerWidth;
+}
+
+/** Detect the runtime environment, including iOS-standalone and the API check. */
+export function readDisplayEnvironment(input?: DetectionInput): DisplayEnv {
+  const hasWindow = typeof window !== "undefined";
+  const hasNavigator = typeof navigator !== "undefined";
+  const install = detectInstallEnvironment(
+    input ?? {
+      userAgent: hasNavigator ? navigator.userAgent : "",
+      maxTouchPoints: hasNavigator ? navigator.maxTouchPoints : 0,
+      standalone: hasNavigator
+        ? (navigator as { standalone?: boolean }).standalone
+        : undefined,
+      displayModeStandalone:
+        hasWindow &&
+        typeof window.matchMedia === "function" &&
+        window.matchMedia("(display-mode: standalone)").matches,
+    },
+  );
+  return detectDisplayEnv(install, {
+    hasFullscreenApi:
+      typeof document !== "undefined" &&
+      typeof document.documentElement?.requestFullscreen === "function",
+  });
+}
+
+/**
+ * Ask the browser for landscape while fullscreen. Best effort: iOS has no
+ * lock, desktop ignores it, and Chrome only allows it when already fullscreen.
+ */
+function lockLandscape(): void {
+  try {
+    const orientation = (screen as Screen & { orientation?: OrientationLock })
+      .orientation;
+    void orientation?.lock?.("landscape").catch(() => {
+      /* unsupported or not fullscreen yet — the rotate overlay covers it */
+    });
+  } catch {
+    /* some WebViews throw instead of rejecting */
+  }
+}
+
+/**
+ * Enter fullscreen and lock to landscape.
+ *
+ * MUST be called synchronously from a click/tap handler: the request is denied
+ * once the gesture's task has ended, and the game path reaches it through an
+ * `await` (the engine booting), so the click handler itself has to call this.
+ *
+ * Fullscreen is a phone affordance here. On desktop the window is already the
+ * size the player chose, and yanking the browser fullscreen when they press
+ * "Start Game" is both surprising and hard to undo, so the guard lives here
+ * rather than at each call site — the setup screen and the lobby both call this
+ * unconditionally from their own click handlers.
+ *
+ * Returns true when a request was issued. False means the platform is not
+ * mobile, offered no Fullscreen API (iOS), or the call threw synchronously.
+ */
+export function enterImmersive(): boolean {
+  if (typeof document === "undefined") return false;
+  if (!readDisplayEnvironment().isMobile) return false;
+  if (isFullscreen()) {
+    lockLandscape();
+    return true;
+  }
+
+  const el = document.documentElement as FullscreenElement;
+  const request =
+    el.requestFullscreen?.bind(el) ?? el.webkitRequestFullscreen?.bind(el);
+  if (!request) return false;
+
+  try {
+    const result = request();
+    if (result && typeof result.then === "function") {
+      void result.then(lockLandscape).catch(() => {
+        /* denied (e.g. no gesture) — the button stays available */
+      });
+    } else {
+      lockLandscape();
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Leave fullscreen, if we are in it. */
+export function exitImmersive(): void {
+  if (typeof document === "undefined" || !isFullscreen()) return;
+  const doc = document as FullscreenDocument;
+  const exit =
+    doc.exitFullscreen?.bind(doc) ?? doc.webkitExitFullscreen?.bind(doc);
+  try {
+    void exit?.();
+  } catch {
+    /* already left */
+  }
+}
+
+/**
+ * Subscribe to every event that can change orientation or fullscreen state.
+ * Returns an unsubscribe function.
+ */
+export function onDisplayChange(handler: () => void): () => void {
+  if (typeof window === "undefined") return () => {};
+  window.addEventListener("resize", handler, { passive: true });
+  window.addEventListener("orientationchange", handler, { passive: true });
+  window.addEventListener("fullscreenchange", handler);
+  window.addEventListener("webkitfullscreenchange", handler as EventListener);
+  let media: MediaQueryList | null = null;
+  if (typeof window.matchMedia === "function") {
+    media = window.matchMedia("(display-mode: standalone)");
+    media.addEventListener("change", handler);
+  }
+  return () => {
+    window.removeEventListener("resize", handler);
+    window.removeEventListener("orientationchange", handler);
+    window.removeEventListener("fullscreenchange", handler);
+    window.removeEventListener(
+      "webkitfullscreenchange",
+      handler as EventListener,
+    );
+    media?.removeEventListener("change", handler);
+  };
+}

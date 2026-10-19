@@ -8,13 +8,25 @@ import {
   rgbaCss,
 } from "./palette";
 import { themeIdentity, type Ambience } from "./theme-identity";
-import { isMobileDevice } from "./utils";
+import { decorBudgetFactor } from "./utils";
+import {
+  BACKDROP_MOTION,
+  MOODS,
+  moodColor,
+  type MoodColorRole,
+  type MoodShape,
+  type MoodSpec,
+} from "./ambience-spec";
 
 /**
  * One backdrop for the whole game: a deep vertical gradient, a soft radial
  * glow, and a scatter of twinkling stars. The whole backdrop is tinted from
  * the active theme's palette so it stays in sync with the eye style and the
  * rest of the UI.
+ *
+ * The menu renders the same backdrop with Canvas 2D (lib/backdrop-2d.ts) so it
+ * can paint before this engine loads; both read their recipes from
+ * ambience-spec.ts.
  */
 const GRADIENT_PREFIX = "theme-bg-gradient-";
 const GLOW_PREFIX = "theme-bg-glow-";
@@ -24,182 +36,19 @@ const gradientKey = (accent: number): string =>
 const glowKey = (accent: number): string =>
   `${GLOW_PREFIX}${(accent & 0xffffff).toString(16)}`;
 
-/** Max pointer-parallax shift (design px) for a star on the nearest layer. */
-const STAR_PARALLAX = 26;
-
-/** Phones get this fraction of the requested stars, to stay cheap on mobile. */
-const MOBILE_STAR_FACTOR = 0.6;
-/** Never drop below this many stars on phones, so the field never looks bare. */
-const MOBILE_STAR_MIN = 18;
-
-/** Max pointer-parallax shift (design px) for a mood particle on the nearest layer. */
-const MOOD_PARALLAX = 18;
-
-/** Phones get this fraction of the requested mood particles, at a lower cost. */
-const MOBILE_MOOD_FACTOR = 0.55;
-/** Never drop below this many mood particles, so the mood never reads as broken. */
-const MOBILE_MOOD_MIN = 8;
-
-/** Which accent role a mood particle's colour is mixed from. */
-type MoodColorRole = "accent" | "white" | "warm" | "cool";
-/** How a mood particle is drawn. */
-type MoodShape = "dot" | "ring" | "glyph" | "streak" | "cloud" | "petal";
-
-/** Motion + look of one ambience kind. */
-interface MoodSpec {
-  /** Base particle count (reduced on phones). */
-  count: number;
-  /** Dot radius range in design px. */
-  radius: [number, number];
-  /** Normalized velocity — fractions of the area cycled per second. */
-  vx: [number, number];
-  vy: [number, number];
-  /** Horizontal / vertical sway amplitude (design px) and its frequency range. */
-  sway: number;
-  swayY: number;
-  swaySpeed: [number, number];
-  /** Edges the particle wraps across: "y" keeps its column, "xy" is toroidal. */
-  wrap: "y" | "xy";
-  shape: MoodShape;
-  fill: MoodColorRole;
-  /** Per-particle alpha range. */
-  alpha: [number, number];
-  /** Flicker the alpha like a live spark. */
-  twinkle: boolean;
-}
+const STAR_PARALLAX = BACKDROP_MOTION.starParallax;
+const GLOW_ALPHA_MIN = BACKDROP_MOTION.glowAlphaMin;
+const GLOW_ALPHA_MAX = BACKDROP_MOTION.glowAlphaMax;
+const GLOW_CYCLE_MS = BACKDROP_MOTION.glowCycleMs;
+const STAR_COUNT_MIN = BACKDROP_MOTION.starCountMin;
+const MOOD_PARALLAX = BACKDROP_MOTION.moodParallax;
+const MOOD_COUNT_MIN = BACKDROP_MOTION.moodCountMin;
 
 /**
- * One recipe per ambience. Everything stays transform-only (position / alpha),
- * so the mood layer is cheap next to the star field it shares the backdrop with.
+ * Mood particle recipes and the shared motion constants live in
+ * `ambience-spec.ts`, so the Canvas 2D menu backdrop and this Phaser
+ * renderer cannot drift apart.
  */
-const MOODS: Record<Ambience, MoodSpec> = {
-  embers: {
-    count: 46,
-    radius: [1.3, 3],
-    vx: [-0.012, 0.012],
-    vy: [-0.12, -0.05],
-    sway: 7,
-    swayY: 4,
-    swaySpeed: [0.4, 1.1],
-    wrap: "y",
-    shape: "dot",
-    fill: "warm",
-    alpha: [0.45, 1],
-    twinkle: true,
-  },
-  snow: {
-    count: 60,
-    radius: [1.2, 2.6],
-    vx: [-0.018, 0.018],
-    vy: [0.03, 0.08],
-    sway: 16,
-    swayY: 3,
-    swaySpeed: [0.3, 0.8],
-    wrap: "y",
-    shape: "dot",
-    fill: "white",
-    alpha: [0.5, 0.95],
-    twinkle: true,
-  },
-  glyphs: {
-    count: 40,
-    radius: [1.4, 2],
-    vx: [0, 0],
-    vy: [0.14, 0.32],
-    sway: 0,
-    swayY: 0,
-    swaySpeed: [0.6, 0.6],
-    wrap: "y",
-    shape: "glyph",
-    fill: "accent",
-    alpha: [0.3, 0.75],
-    twinkle: true,
-  },
-  fireflies: {
-    count: 26,
-    radius: [1.6, 3],
-    vx: [-0.02, 0.02],
-    vy: [-0.02, 0.02],
-    sway: 12,
-    swayY: 10,
-    swaySpeed: [0.5, 1.3],
-    wrap: "xy",
-    shape: "dot",
-    fill: "accent",
-    alpha: [0.35, 1],
-    twinkle: true,
-  },
-  comets: {
-    count: 14,
-    radius: [1.6, 2.6],
-    vx: [0.06, 0.14],
-    vy: [0.03, 0.07],
-    sway: 0,
-    swayY: 0,
-    swaySpeed: [0.6, 0.6],
-    wrap: "xy",
-    shape: "streak",
-    fill: "accent",
-    alpha: [0.3, 0.85],
-    twinkle: false,
-  },
-  bubbles: {
-    count: 28,
-    radius: [2.5, 6.5],
-    vx: [-0.008, 0.008],
-    vy: [-0.05, -0.02],
-    sway: 10,
-    swayY: 2,
-    swaySpeed: [0.4, 1],
-    wrap: "y",
-    shape: "ring",
-    fill: "cool",
-    alpha: [0.22, 0.55],
-    twinkle: false,
-  },
-  clouds: {
-    count: 16,
-    radius: [10, 22],
-    vx: [0.008, 0.022],
-    vy: [-0.002, 0.002],
-    sway: 10,
-    swayY: 5,
-    swaySpeed: [0.15, 0.4],
-    wrap: "xy",
-    shape: "cloud",
-    fill: "white",
-    alpha: [0.08, 0.2],
-    twinkle: false,
-  },
-  petals: {
-    count: 34,
-    radius: [2.2, 4],
-    vx: [-0.03, 0.03],
-    vy: [0.04, 0.1],
-    sway: 22,
-    swayY: 6,
-    swaySpeed: [0.4, 1],
-    wrap: "y",
-    shape: "petal",
-    fill: "warm",
-    alpha: [0.4, 0.85],
-    twinkle: false,
-  },
-};
-
-/** Resolve a mood particle's colour from the live theme accent. */
-function moodColor(role: MoodColorRole, accent: number): number {
-  switch (role) {
-    case "white":
-      return mix(0xffffff, accent, 0.22);
-    case "warm":
-      return mix(0xff9a3c, accent, 0.35);
-    case "cool":
-      return mix(0x9fe8ff, accent, 0.4);
-    default:
-      return accent;
-  }
-}
 
 /** One live mood particle (transform-only — position + alpha each frame). */
 interface MoodParticle {
@@ -237,6 +86,11 @@ interface StarState {
   ampY: number;
   /** Parallax factor (0..1) — nearer stars shift more with the pointer. */
   depth: number;
+  /** Twinkle alpha range, angular speed (rad/s) and phase offset. */
+  alphaLow: number;
+  alphaHigh: number;
+  twinkleSpeed: number;
+  twinklePhase: number;
 }
 
 /** Matches LayoutMetrics.visibleArea. */
@@ -337,10 +191,6 @@ export function createThemeBackground(
     ...options.depths,
   };
 
-  // Every tween this backdrop spawns, so destroy() can stop them — otherwise a
-  // live rebuild (e.g. toggling the ambience module) would leak the old ones.
-  const tweens: Phaser.Tweens.Tween[] = [];
-
   ensureTextures(scene, baseColor, accent);
   scene.cameras.main.setBackgroundColor(hex(mix(baseColor, accent, 0.07)));
 
@@ -351,21 +201,12 @@ export function createThemeBackground(
 
   let glow: Phaser.GameObjects.Image | null = null;
   if (options.glow !== false) {
+    // Alpha is animated in `update`, not by a tween (see GLOW_* constants).
     glow = scene.add
       .image(0, 0, glowKey(accent))
       .setOrigin(0.5)
       .setDepth(depths.glow)
-      .setAlpha(0.7);
-    tweens.push(
-      scene.tweens.add({
-        targets: glow,
-        alpha: { from: 0.5, to: 0.85 },
-        duration: 4200,
-        yoyo: true,
-        repeat: -1,
-        ease: "Sine.easeInOut",
-      }),
-    );
+      .setAlpha((GLOW_ALPHA_MIN + GLOW_ALPHA_MAX) / 2);
   }
 
   const starColor = mix(0xffffff, accent, 0.3);
@@ -374,14 +215,17 @@ export function createThemeBackground(
   // alpha change instead of touching every tweened star.
   const starLayer = scene.add.container(0, 0).setDepth(depths.stars);
   const requestedStars = options.stars ?? 54;
-  // Phones get a reduced field — still readable, at a lower cost. The floor
-  // keeps the sparser in-game backdrop (30) from looking empty.
-  const starCount = isMobileDevice()
-    ? Math.max(MOBILE_STAR_MIN, Math.round(requestedStars * MOBILE_STAR_FACTOR))
-    : requestedStars;
+  // Decorative density follows measured capability (phones *and* weak desktop
+  // hardware), not just the user agent. The floor keeps the sparser in-game
+  // backdrop (30) from looking empty.
+  const budget = decorBudgetFactor();
+  const starCount = Math.max(
+    Math.round(STAR_COUNT_MIN * budget),
+    Math.round(requestedStars * budget),
+  );
   for (let i = 0; i < starCount; i++) {
     // NB: the 5th arg is the *shape fill* alpha, not the GameObject alpha.
-    // It must be > 0 or `scene.tweens`' alpha animation multiplies to nothing
+    // It must be > 0 or the per-frame twinkle in `update` scales to nothing
     // (the stars would stay invisible).
     const star = scene.add.circle(
       0,
@@ -391,6 +235,17 @@ export function createThemeBackground(
       1,
     );
     starLayer.add(star);
+    // Twinkle is computed in `update` rather than by a per-star infinite tween:
+    // the update loop already walks every star each frame, and dozens of
+    // never-ending tweens are pure idle CPU. The old tween's random `delay`
+    // becomes a phase offset, so the field still twinkles out of step — and
+    // without the old artefact where a star sat at full alpha during its delay
+    // and then jumped down to its start value.
+    const alphaLow = Phaser.Math.FloatBetween(0.2, 0.45);
+    const alphaHigh = Phaser.Math.FloatBetween(0.55, 1);
+    const twinkleDurationMs = Phaser.Math.Between(1400, 3200);
+    const twinkleSpeed = Math.PI / (twinkleDurationMs / 1000);
+    star.setAlpha(alphaLow);
     stars.push({
       star,
       nx: Math.random(),
@@ -400,21 +255,11 @@ export function createThemeBackground(
       ampX: Phaser.Math.FloatBetween(6, 20),
       ampY: Phaser.Math.FloatBetween(5, 15),
       depth: Phaser.Math.FloatBetween(0.3, 1),
+      alphaLow,
+      alphaHigh,
+      twinkleSpeed,
+      twinklePhase: Phaser.Math.FloatBetween(0, Math.PI * 2),
     });
-    tweens.push(
-      scene.tweens.add({
-        targets: star,
-        alpha: {
-          from: Phaser.Math.FloatBetween(0.2, 0.45),
-          to: Phaser.Math.FloatBetween(0.55, 1),
-        },
-        duration: Phaser.Math.Between(1400, 3200),
-        yoyo: true,
-        repeat: -1,
-        delay: Phaser.Math.Between(0, 2200),
-        ease: "Sine.easeInOut",
-      }),
-    );
   }
   // Fade the field out as the backdrop goes light, so it doesn't wash out.
   starLayer.setAlpha(1 - getLightModeAmount() * 0.9);
@@ -436,9 +281,10 @@ export function createThemeBackground(
   const spec: MoodSpec | undefined = moodKind ? MOODS[moodKind] : undefined;
   if (spec) {
     const specColor = moodColor(spec.fill, accent);
-    const moodCount = isMobileDevice()
-      ? Math.max(MOBILE_MOOD_MIN, Math.round(spec.count * MOBILE_MOOD_FACTOR))
-      : spec.count;
+    const moodCount = Math.max(
+      Math.round(MOOD_COUNT_MIN * budget),
+      Math.round(spec.count * budget),
+    );
     for (let i = 0; i < moodCount; i++) {
       const r = Phaser.Math.FloatBetween(spec.radius[0], spec.radius[1]);
       let obj: Phaser.GameObjects.GameObject;
@@ -518,16 +364,32 @@ export function createThemeBackground(
     parallaxTarget.y = Phaser.Math.Clamp(pointer.y / cam.height, 0, 1) * 2 - 1;
   };
 
+  const glowCycleSpeed = (Math.PI * 2) / (GLOW_CYCLE_MS / 1000);
+
   const update = (time: number, delta: number): void => {
-    const a = area.current;
-    if (!a) return;
     // Ease toward the pointer so the shift never snaps; frame-rate aware.
     const dt = Math.min(delta, 50) / 1000;
     const k = Math.min(1, dt * 6);
     parallax.x += (parallaxTarget.x - parallax.x) * k;
     parallax.y += (parallaxTarget.y - parallax.y) * k;
     const t = time / 1000;
+
+    // Idle ambience is computed here instead of with per-object infinite tweens.
+    if (glow) {
+      const glowWave = 0.5 - 0.5 * Math.cos(t * glowCycleSpeed);
+      glow.setAlpha(
+        GLOW_ALPHA_MIN + (GLOW_ALPHA_MAX - GLOW_ALPHA_MIN) * glowWave,
+      );
+    }
+
+    const a = area.current;
     for (const s of stars) {
+      // Twinkle regardless of whether the area is known yet (the old tweens
+      // also ran before the first resize).
+      const twinkle = 0.5 - 0.5 * Math.cos(t * s.twinkleSpeed + s.twinklePhase);
+      s.star.setAlpha(s.alphaLow + (s.alphaHigh - s.alphaLow) * twinkle);
+
+      if (!a) continue;
       const driftX = Math.sin(t * s.speed + s.phase) * s.ampX;
       const driftY = Math.cos(t * s.speed * 0.8 + s.phase) * s.ampY;
       s.star.setPosition(
@@ -535,6 +397,8 @@ export function createThemeBackground(
         a.top + s.ny * a.height + driftY - parallax.y * STAR_PARALLAX * s.depth,
       );
     }
+
+    if (!a) return;
 
     for (const p of moodParticles) {
       // Advance the normalized position, then wrap. Horizontal is always
@@ -582,10 +446,14 @@ export function createThemeBackground(
     }
   };
 
+  let destroyed = false;
   const destroy = (): void => {
+    // Idempotent: scenes call this from shutdown(), and a rebuild may already
+    // have torn the previous backdrop down.
+    if (destroyed) return;
+    destroyed = true;
     scene.input.off(Phaser.Input.Events.POINTER_MOVE, onPointerMove);
     scene.events.off(Phaser.Scenes.Events.UPDATE, update);
-    for (const t of tweens) t.remove();
     base.destroy();
     glow?.destroy();
     starLayer.destroy();

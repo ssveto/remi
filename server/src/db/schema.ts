@@ -10,17 +10,24 @@ import {
   boolean,
 } from "drizzle-orm/pg-core";
 
-export const players = pgTable("players", {
-  id: uuid("id").defaultRandom().primaryKey(),
-  metaAccountId: text("meta_account_id").notNull().unique(),
-  displayName: text("display_name").notNull(),
-  createdAt: timestamp("created_at", { withTimezone: true })
-    .defaultNow()
-    .notNull(),
-  chatWheelMessages: text("chat_wheel_messages").array().default([]),
-  avatarUrl: text("avatar_url"),
-  elo: integer("elo").notNull().default(1000),
-});
+export const players = pgTable(
+  "players",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    metaAccountId: text("meta_account_id").notNull().unique(),
+    displayName: text("display_name").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    chatWheelMessages: text("chat_wheel_messages").array().default([]),
+    avatarUrl: text("avatar_url"),
+    elo: integer("elo").notNull().default(1000),
+  },
+  (t) => ({
+    // The ELO leaderboard orders by elo DESC; without this it sorts the whole table.
+    eloIdx: index("players_elo_idx").on(t.elo),
+  }),
+);
 
 export const accounts = pgTable(
   "accounts",
@@ -86,7 +93,18 @@ export const matchParticipants = pgTable(
   },
   (t) => ({
     pk: primaryKey({ columns: [t.matchId, t.externalPlayerId] }),
-    playerIdIdx: index("match_participants_player_id_idx").on(t.playerId),
+    // Covers "this player's matches" and lets history fetch match_id without a
+    // heap lookup.
+    playerMatchIdx: index("match_participants_player_match_idx").on(
+      t.playerId,
+      t.matchId,
+    ),
+    // Leaderboard qualification counts filter `match_id = ? AND is_bot = false`;
+    // the PK leads on match_id but forces a heap read for is_bot.
+    matchBotIdx: index("match_participants_match_bot_idx").on(
+      t.matchId,
+      t.isBot,
+    ),
   }),
 );
 

@@ -1,0 +1,339 @@
+/* client/single-player-setup.css
+ *
+ * The single-player setup screen. Shares the menu shell's visual language —
+ * 3px accent borders, layered glow, black 0.8 fill, gloss line — so moving it
+ * out of the engine is not a visual downgrade.
+ *
+ * It deliberately has no background of its own: the menu's Canvas 2D backdrop
+ * is still mounted underneath, so this sits on the same starfield the Phaser
+ * version drew.
+ */
+
+.setup-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(14px, 2vh, 26px);
+  padding: env(safe-area-inset-top, 0) env(safe-area-inset-right, 0)
+    env(safe-area-inset-bottom, 0) env(safe-area-inset-left, 0);
+
+  font-family: "Outfit", "Arial", sans-serif;
+  color: var(--setup-text);
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* --- title --------------------------------------------------------------- */
+
+.setup-title {
+  margin: 0;
+  font-size: clamp(30px, 2.8vw, 48px);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  line-height: 1;
+  text-align: center;
+  text-shadow:
+    0 4px 8px rgba(0, 0, 0, 0.5),
+    0 1px 0 rgba(255, 255, 255, 0.07);
+}
+
+/* --- stack --------------------------------------------------------------- */
+
+.setup-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: clamp(6px, 1vh, 12px);
+}
+
+/* --- stepper rows -------------------------------------------------------- */
+
+.setup-label {
+  margin: 0;
+  margin-top: clamp(10px, 1.6vh, 20px);
+  font-family: "DM Sans", "Arial", sans-serif;
+  font-size: clamp(14px, 1vw, 20px);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: var(--setup-text);
+  text-align: center;
+  text-shadow: 0 2px 4px rgba(0, 0, 0, 0.5);
+}
+
+.setup-stepper {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(20px, 3vw, 44px);
+}
+
+.setup-stepper__value {
+  min-width: 2.2ch;
+  text-align: center;
+  font-family: "DM Sans", "Arial", sans-serif;
+  font-size: clamp(26px, 2.1vw, 40px);
+  font-weight: 700;
+  line-height: 1;
+  color: var(--setup-accent);
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.55);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Round arrow buttons, sized from the design 100x100 in the old scene. */
+.setup-arrow {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: clamp(48px, 4vw, 66px);
+  height: clamp(48px, 4vw, 66px);
+
+  border: 3px solid color-mix(in srgb, var(--setup-primary) 90%, transparent);
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.8);
+  color: #ffffff;
+  font: inherit;
+  font-size: clamp(20px, 1.6vw, 28px);
+  font-weight: 700;
+  line-height: 1;
+  text-shadow: 0 2px 4px rgba(0, 0, 0, 0.5);
+  cursor: pointer;
+
+  box-shadow:
+    0 0 0 2px color-mix(in srgb, var(--setup-primary) 20%, transparent),
+    0 0 0 4px color-mix(in srgb, var(--setup-primary) 12%, transparent),
+    0 0 18px color-mix(in srgb, var(--setup-primary) 16%, transparent),
+    0 6px 18px rgba(0, 0, 0, 0.45);
+  transition:
+    transform 120ms cubic-bezier(0.34, 1.2, 0.64, 1),
+    background-color 140ms ease,
+    opacity 140ms ease;
+}
+
+.setup-arrow:hover:not(:disabled),
+.setup-arrow:focus-visible:not(:disabled) {
+  transform: scale(1.06);
+  background: color-mix(in srgb, var(--setup-primary) 30%, rgba(0, 0, 0, 0.8));
+}
+
+.setup-arrow:active:not(:disabled) {
+  transform: scale(0.95);
+}
+
+.setup-arrow:disabled {
+  opacity: 0.35;
+  cursor: default;
+  filter: saturate(0.4);
+}
+
+.setup-arrow:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--setup-primary) 60%, transparent);
+  outline-offset: 4px;
+}
+
+/* --- prediction checkbox ------------------------------------------------- */
+
+.setup-check {
+  display: inline-flex;
+  align-items: center;
+  gap: clamp(10px, 0.9vw, 14px);
+  margin-top: clamp(12px, 1.8vh, 22px);
+  padding: 8px 14px;
+  border-radius: 12px;
+  cursor: pointer;
+}
+
+.setup-check:hover {
+  background: rgba(255, 255, 255, 0.04);
+}
+
+/* The native input stays in the layout for keyboard and a11y, but is invisible. */
+.setup-check__input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.setup-check__box {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: clamp(22px, 1.7vw, 28px);
+  height: clamp(22px, 1.7vw, 28px);
+  border-radius: 6px;
+  border: 2px solid var(--setup-faint);
+  background: color-mix(in srgb, var(--setup-surface-alt) 75%, transparent);
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease;
+}
+
+.setup-check__tick {
+  font-size: clamp(14px, 1.1vw, 18px);
+  font-weight: 700;
+  line-height: 1;
+  color: var(--setup-accent);
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.setup-check__input:checked + .setup-check__box {
+  border-color: var(--setup-accent);
+  background: color-mix(in srgb, var(--setup-accent) 22%, transparent);
+}
+
+.setup-check__input:checked + .setup-check__box .setup-check__tick {
+  opacity: 1;
+}
+
+.setup-check__input:focus-visible + .setup-check__box {
+  outline: 2px solid var(--setup-accent);
+  outline-offset: 3px;
+}
+
+.setup-check__label {
+  font-family: "DM Sans", "Arial", sans-serif;
+  font-size: clamp(15px, 1.1vw, 20px);
+  letter-spacing: 0.04em;
+  color: var(--setup-text);
+  text-shadow: 0 2px 4px rgba(0, 0, 0, 0.5);
+}
+
+/* Dim the label when unchecked, as the canvas version did (alpha 0.55). */
+.setup-check__input:not(:checked) ~ .setup-check__label {
+  opacity: 0.55;
+}
+
+/* --- action buttons ------------------------------------------------------ */
+
+.setup-btn {
+  --btn: var(--setup-primary);
+
+  position: relative;
+  box-sizing: border-box;
+  min-height: clamp(52px, 6.4vh, 76px);
+  padding: 0.3em 2em;
+  margin-top: clamp(14px, 2vh, 24px);
+
+  border: 3px solid color-mix(in srgb, var(--btn) 90%, transparent);
+  border-radius: 16px;
+  background: rgba(0, 0, 0, 0.8);
+  color: #ffffff;
+  font: inherit;
+  font-size: calc(clamp(52px, 6.4vh, 76px) * 0.4);
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  line-height: 1.15;
+  text-shadow: 0 2px 4px rgba(0, 0, 0, 0.5);
+  cursor: pointer;
+
+  box-shadow:
+    0 0 0 2px color-mix(in srgb, var(--btn) 20%, transparent),
+    0 0 0 4px color-mix(in srgb, var(--btn) 14%, transparent),
+    0 0 0 6px color-mix(in srgb, var(--btn) 9%, transparent),
+    0 0 0 8px color-mix(in srgb, var(--btn) 5%, transparent),
+    0 0 24px color-mix(in srgb, var(--btn) 16%, transparent),
+    0 8px 22px rgba(0, 0, 0, 0.5);
+  transition:
+    transform 120ms cubic-bezier(0.34, 1.2, 0.64, 1),
+    background-color 140ms ease;
+}
+
+/* The gloss arc the other buttons carry. */
+.setup-btn::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 8px;
+  right: 8px;
+  height: 1.5px;
+  border-radius: 2px;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgba(255, 255, 255, 0.18) 16%,
+    rgba(255, 255, 255, 0.18) 84%,
+    transparent
+  );
+  pointer-events: none;
+}
+
+.setup-btn:hover:not(:disabled),
+.setup-btn:focus-visible:not(:disabled) {
+  transform: scale(1.05);
+  background: color-mix(in srgb, var(--btn) 30%, rgba(0, 0, 0, 0.8));
+}
+
+.setup-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.setup-btn:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--btn) 60%, transparent);
+  outline-offset: 5px;
+}
+
+.setup-btn--start {
+  /* Wide enough for the label at the shared button font size, and never
+     wrapping — "Start Game" broke onto two lines at narrower widths. */
+  min-width: clamp(240px, 20vw, 340px);
+  width: max-content;
+  white-space: nowrap;
+}
+
+/* Back sits top-left, as it did on the canvas. */
+.setup-btn--back {
+  --btn: #9aa3b2;
+
+  position: absolute;
+  top: calc(env(safe-area-inset-top, 0px) + clamp(16px, 2.6vh, 34px));
+  left: calc(env(safe-area-inset-left, 0px) + clamp(16px, 2vw, 34px));
+  margin: 0;
+  min-height: clamp(42px, 4.6vh, 56px);
+  padding: 0 1.2em;
+  font-size: calc(clamp(42px, 4.6vh, 56px) * 0.4);
+  border-width: 2px;
+  border-radius: 12px;
+  box-shadow:
+    0 0 0 2px rgba(154, 163, 178, 0.16),
+    0 0 14px rgba(154, 163, 178, 0.12),
+    0 4px 14px rgba(0, 0, 0, 0.45);
+}
+
+@media (max-width: 720px) {
+  .setup-stepper {
+    gap: 28px;
+  }
+
+  .setup-btn--start {
+    min-width: min(78vw, 320px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .setup-arrow,
+  .setup-btn,
+  .setup-check__box,
+  .setup-check__tick {
+    transition: none;
+  }
+  .setup-arrow:hover:not(:disabled),
+  .setup-arrow:focus-visible:not(:disabled),
+  .setup-btn:hover:not(:disabled),
+  .setup-btn:focus-visible:not(:disabled) {
+    transform: none;
+  }
+}

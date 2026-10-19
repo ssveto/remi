@@ -6,7 +6,7 @@
   "main": "main.ts",
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
+    "build": "vite build && node ../scripts/precompress-dist.mjs",
     "preview": "vite preview",
     "type-check": "tsc --noEmit",
     "lint": "eslint .",
@@ -22,8 +22,6 @@
   "author": "",
   "license": "MIT",
   "dependencies": {
-    "eventemitter3": "^5.0.1",
-    "he": "^1.2.0",
     "phaser": "^3.90.0",
     "socket.io-client": "^4.7.2"
   },

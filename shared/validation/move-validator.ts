@@ -3,6 +3,7 @@ import { GamePhase } from "../types/game-state.types";
 import { MeldValidator } from "./meld-validator";
 import { isJoker, type CardData } from "../types/card-data.types"; // For validation
 import { ErrorCode, ERROR_MESSAGES } from "../constants/error-codes";
+import { GAME_CONFIG } from "../constants/game-config";
 
 /**
  * Result of a move validation check
@@ -388,7 +389,7 @@ export class MoveValidator {
     playerId: string,
     melds: CardData[][],
     gameState: ValidatableGameState,
-    openingRequirement: number = 51,
+    openingRequirement: number = GAME_CONFIG.OPENING_REQUIREMENT,
     playerHand?: CardData[],
   ): MoveValidationResult {
     // Must be player's turn

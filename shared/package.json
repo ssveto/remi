@@ -31,34 +31,6 @@
     "ts-jest": "^29.1.1",
     "typescript": "^5.9.3"
   },
-  "jest": {
-    "preset": "ts-jest",
-    "testEnvironment": "node",
-    "testMatch": [
-      "**/__tests__/**/*.test.ts",
-      "**/*.test.ts"
-    ],
-    "coverageProvider": "v8",
-    "collectCoverageFrom": [
-      "AI/**/*.ts",
-      "constants/**/*.ts",
-      "types/**/*.ts",
-      "validation/**/*.ts",
-      "voice-clip.ts",
-      "!**/*.d.ts",
-      "!**/node_modules/**",
-      "!**/__tests__/**",
-      "!**/*.test.ts"
-    ],
-    "coverageThreshold": {
-      "global": {
-        "statements": 70,
-        "branches": 75,
-        "functions": 80,
-        "lines": 70
-      }
-    }
-  },
   "dependencies": {
     "events": "^3.3.0"
   }

@@ -20,6 +20,9 @@ coverage/
 oc_fix
 AGENTS.md
 
+# Benchmark output (regenerate with npm run bench:*)
+bench/results/
+
 # Nested lockfiles — npm workspaces use the root lockfile only
 client/package-lock.json
 server/package-lock.json

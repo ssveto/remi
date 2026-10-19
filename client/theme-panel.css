@@ -1,0 +1,383 @@
+/* client/theme-panel.css
+ *
+ * The Tema popup. Layout numbers are carried over from the canvas version
+ * (`lib/theme-menu.ts`) so the panel looks the same, but everything here is
+ * real DOM: text uses the preloaded fonts, the switches keep native keyboard
+ * behaviour, and the slider is a native range input.
+ *
+ * The panel is authored at 400x512 and scaled with a transform, which mirrors
+ * the old `root.setScale(min(1, 0.94*vh/H, 0.94*vw/W))`.
+ */
+
+.theme-panel {
+  position: fixed;
+  z-index: 40;
+  transform-origin: top left;
+
+  box-sizing: border-box;
+  border-radius: 18px;
+  border: 2px solid color-mix(in srgb, var(--panel-primary) 90%, transparent);
+  background: color-mix(in srgb, var(--panel-surface) 98%, transparent);
+  box-shadow:
+    0 18px 48px rgba(0, 0, 0, 0.55),
+    0 0 0 1px rgba(0, 0, 0, 0.35);
+
+  font-family: "Outfit", "Arial", sans-serif;
+  color: var(--panel-text);
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* --- title --------------------------------------------------------------- */
+
+.theme-title {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 32px;
+  margin: 0;
+  transform: translateY(-50%);
+  text-align: center;
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--panel-text);
+}
+
+/* --- section labels ------------------------------------------------------ */
+
+.theme-section {
+  position: absolute;
+  left: 26px;
+  margin: 0;
+  transform: translateY(-50%);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 2px;
+  line-height: 1;
+  color: var(--panel-primary);
+}
+
+.theme-section--color {
+  top: 66px;
+}
+.theme-section--modules {
+  top: 172px;
+}
+.theme-section--light {
+  top: 392px;
+}
+
+/* --- palette swatches ---------------------------------------------------- */
+
+/* The canvas version centred the swatch containers on y=108 with a 48px box,
+   so the row is offset by half that height: discs straddle 108, leaving the
+   palette name at 142 clear. */
+.theme-swatches {
+  position: absolute;
+  top: 84px;
+  height: 48px;
+  display: grid;
+  /* One equal column per palette: the disc centres inside its slot, which is
+     exactly the canvas version's `step * (i + 0.5)` placement. */
+  align-items: center;
+  justify-items: center;
+}
+
+.theme-swatch {
+  position: relative;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: var(--swatch);
+  cursor: pointer;
+  transition:
+    transform 120ms ease,
+    box-shadow 120ms ease;
+}
+
+/* The palette's secondary colour as a smaller disc inside the main one. */
+.theme-swatch::before {
+  content: "";
+  position: absolute;
+  inset: 27%;
+  border-radius: 50%;
+  background: var(--swatch-inner);
+  pointer-events: none;
+}
+
+/* Selection ring: the canvas drew a 3px ring at radius + 4. */
+.theme-swatch::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+  border-radius: 50%;
+  border: 3px solid var(--swatch-ring);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.theme-swatch:hover {
+  transform: scale(1.08);
+}
+
+.theme-swatch[aria-pressed="true"] {
+  transform: scale(1.15);
+}
+
+.theme-swatch[aria-pressed="true"]::after {
+  opacity: 1;
+}
+
+.theme-swatch:focus-visible {
+  outline: 2px solid var(--panel-gold);
+  outline-offset: 4px;
+}
+
+.theme-palette-name {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 142px;
+  margin: 0;
+  transform: translateY(-50%);
+  text-align: center;
+  font-family: "DM Sans", "Arial", sans-serif;
+  font-size: 14px;
+  line-height: 1;
+  color: var(--panel-text-secondary);
+}
+
+/* --- module rows --------------------------------------------------------- */
+
+/*
+ * Layout-only wrapper for the absolutely positioned rows. It must not take
+ * pointer events: it spans the whole panel, and as a later sibling it would sit
+ * over the swatch row and the brightness slider, swallowing every click meant
+ * for them (the "picker does nothing" bug). Only the rows themselves are hit
+ * targets — the toggles inside them stay clickable.
+ */
+.theme-modules {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.theme-module {
+  position: absolute;
+  left: 26px;
+  right: 26px;
+  height: 50px;
+  transform: translateY(-50%);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  pointer-events: auto;
+}
+
+.theme-module__labels {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.theme-module__name {
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--panel-text);
+}
+
+.theme-module__desc {
+  font-family: "DM Sans", "Arial", sans-serif;
+  font-size: 11px;
+  line-height: 1;
+  color: var(--panel-text-faint);
+}
+
+/* --- toggle -------------------------------------------------------------- */
+
+.theme-toggle {
+  position: relative;
+  flex: 0 0 auto;
+  width: 48px;
+  height: 26px;
+  padding: 0;
+  border: none;
+  background: none;
+  cursor: pointer;
+}
+
+.theme-toggle__track {
+  position: absolute;
+  inset: 0;
+  border-radius: 13px;
+  background: #2a2f3a;
+  transition: background-color 140ms ease;
+}
+
+.theme-toggle[aria-checked="true"] .theme-toggle__track {
+  background: var(--panel-primary);
+}
+
+.theme-toggle__knob {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #ffffff;
+  transition: left 140ms cubic-bezier(0.3, 0.9, 0.4, 1);
+}
+
+.theme-toggle[aria-checked="true"] .theme-toggle__knob {
+  left: 25px;
+}
+
+.theme-toggle:focus-visible {
+  outline: 2px solid var(--panel-gold);
+  outline-offset: 4px;
+  border-radius: 13px;
+}
+
+/* --- brightness slider --------------------------------------------------- */
+
+.theme-slider {
+  position: absolute;
+  left: 26px;
+  top: 424px;
+  width: 348px;
+  height: 28px;
+  margin: 0;
+  transform: translateY(-50%);
+  background: transparent;
+  cursor: pointer;
+  appearance: none;
+  -webkit-appearance: none;
+}
+
+/* The gradient track, rebuilt from the palette on every theme change. */
+.theme-slider::-webkit-slider-runnable-track {
+  height: 12px;
+  border-radius: 6px;
+  background: var(--track-gradient);
+  box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.28);
+}
+
+.theme-slider::-moz-range-track {
+  height: 12px;
+  border-radius: 6px;
+  background: var(--track-gradient);
+  box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.28);
+}
+
+.theme-slider::-webkit-slider-thumb {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 28px;
+  height: 28px;
+  margin-top: -8px;
+  border-radius: 50%;
+  background: var(--panel-text);
+  border: 3px solid var(--panel-gold);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
+}
+
+.theme-slider::-moz-range-thumb {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--panel-text);
+  border: 3px solid var(--panel-gold);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
+}
+
+.theme-slider:focus-visible {
+  outline: none;
+}
+
+.theme-slider:focus-visible::-webkit-slider-thumb {
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--panel-gold) 45%, transparent),
+    0 2px 8px rgba(0, 0, 0, 0.5);
+}
+
+/* --- close --------------------------------------------------------------- */
+
+.theme-close {
+  position: absolute;
+  left: 352px;
+  top: 16px;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1.5px solid color-mix(in srgb, var(--panel-primary) 60%, transparent);
+  background: color-mix(in srgb, var(--panel-surface) 85%, transparent);
+  cursor: pointer;
+  transition:
+    transform 120ms ease,
+    background-color 120ms ease,
+    border-color 120ms ease;
+}
+
+.theme-close:hover {
+  transform: scale(1.12);
+  background: var(--panel-primary);
+  border-color: var(--panel-gold);
+}
+
+/* Dark ink on the accent disc, themed text on the neutral one (as before). */
+.theme-close__x {
+  position: absolute;
+  inset: 0;
+  display: block;
+}
+
+.theme-close__x::before,
+.theme-close__x::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 11px;
+  height: 2.5px;
+  margin-left: -5.5px;
+  margin-top: -1.25px;
+  border-radius: 2px;
+  background: var(--panel-text);
+  opacity: 0.95;
+}
+
+.theme-close__x::before {
+  transform: rotate(45deg);
+}
+
+.theme-close__x::after {
+  transform: rotate(-45deg);
+}
+
+.theme-close:hover .theme-close__x::before,
+.theme-close:hover .theme-close__x::after {
+  background: #10141c;
+}
+
+.theme-close:focus-visible {
+  outline: 2px solid var(--panel-gold);
+  outline-offset: 3px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .theme-swatch,
+  .theme-toggle__track,
+  .theme-toggle__knob,
+  .theme-close {
+    transition: none;
+  }
+  .theme-swatch:hover,
+  .theme-swatch[aria-pressed="true"],
+  .theme-close:hover {
+    transform: none;
+  }
+}

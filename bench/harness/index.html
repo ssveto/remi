@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Remi — creature render comparison</title>
+    <style>
+      body {
+        margin: 0;
+        background: #111;
+        color: #ddd;
+        font:
+          13px/1.5 ui-monospace,
+          monospace;
+      }
+      #stage {
+        display: flex;
+        gap: 12px;
+        padding: 12px;
+        align-items: flex-start;
+      }
+      canvas {
+        image-rendering: pixelated;
+        background: #101820;
+      }
+      pre {
+        padding: 0 12px 12px;
+        white-space: pre-wrap;
+      }
+      .label {
+        width: 160px;
+        text-align: center;
+        font-size: 11px;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="stage">
+      <div>
+        <div class="label">Phaser (WebGL)</div>
+        <div id="phaser-host"></div>
+      </div>
+      <div>
+        <div class="label">Canvas 2D</div>
+        <canvas id="canvas2d" width="160" height="160"></canvas>
+      </div>
+      <div>
+        <div class="label">diff (amplified 8×)</div>
+        <canvas id="diff" width="160" height="160"></canvas>
+      </div>
+    </div>
+    <pre id="out">running…</pre>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

@@ -1,15 +1,15 @@
 // client/lib/crest.ts
 //
-// The theme's emblem: a small vector sigil drawn with Graphics only (like
-// `eyes.ts`, no textures). Each curated palette maps to one crest id via
+// The theme's emblem: a small vector sigil drawn with pen primitives only
+// (like `eyes.ts`, no textures). Each curated palette maps to one crest id via
 // `theme-identity.ts`; this module turns that id into shapes.
 //
-//   const g = scene.add.graphics();
-//   drawCrest(g, "bolt", 40, { primary: p.primary, gold: p.gold });
+//   const pen = createPen();
+//   drawCrest(pen, "bolt", 40, { primary: p.primary, gold: p.gold });
 //
 // All shapes are authored in a normalised [-1, 1] box and scaled to `size`, so
 // the same recipe reads at 24px (a button) or 480px (a watermark).
-import * as Phaser from "phaser";
+import type { Pen } from "./pen";
 import type { Crest } from "./theme-identity";
 
 export interface CrestColors {
@@ -21,7 +21,7 @@ export interface CrestColors {
 
 /** Scale a normalised outline into a Graphics path at `s` half-extent. */
 function poly(
-  g: Phaser.GameObjects.Graphics,
+  g: Pen,
   pts: number[][],
   s: number,
   color: number,
@@ -35,7 +35,7 @@ function poly(
 }
 
 function stroke(
-  g: Phaser.GameObjects.Graphics,
+  g: Pen,
   pts: number[][],
   s: number,
   color: number,
@@ -104,12 +104,7 @@ const CRYSTAL = [
 ];
 
 /** Draw one crest centred on the Graphics' origin, filling a `size` box. */
-function drawShape(
-  g: Phaser.GameObjects.Graphics,
-  id: Crest,
-  size: number,
-  c: CrestColors,
-): void {
+function drawShape(g: Pen, id: Crest, size: number, c: CrestColors): void {
   const s = size / 2;
   const w = Math.max(1.5, size * 0.06);
   switch (id) {
@@ -186,27 +181,11 @@ function drawShape(
  * header motif, or a faint watermark).
  */
 export function drawCrest(
-  g: Phaser.GameObjects.Graphics,
+  g: Pen,
   id: Crest,
   size: number,
   colors: CrestColors,
 ): void {
   g.clear();
   drawShape(g, id, size, colors);
-}
-
-/** Convenience: a new crest Graphics at (x, y), ready to add to a container. */
-export function createCrest(
-  scene: Phaser.Scene,
-  x: number,
-  y: number,
-  id: Crest,
-  size: number,
-  colors: CrestColors,
-  depth?: number,
-): Phaser.GameObjects.Graphics {
-  const g = scene.add.graphics({ x, y });
-  if (depth !== undefined) g.setDepth(depth);
-  drawCrest(g, id, size, colors);
-  return g;
 }

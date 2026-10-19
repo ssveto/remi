@@ -36,7 +36,10 @@ export default defineConfig({
       },
       // For traditional REST API endpoints (if your backend uses them)
       "/api": {
-        target: "http://localhost:3000",
+        // 127.0.0.1, not `localhost`: the server binds IPv4 in development and
+        // `localhost` resolves to ::1 on some systems, which refuses the
+        // connection. Keep this in step with the other two proxies.
+        target: "http://127.0.0.1:3000",
         changeOrigin: true,
       },
       "/uploads": {
@@ -47,7 +50,10 @@ export default defineConfig({
   },
   build: {
     outDir: "dist",
-    assetsDir: "assets",
+    // Content-hashed JS/CSS go to /build/ so they can be cached immutably.
+    // public/assets stays at /assets/ (unhashed, revalidated) because Phaser
+    // loads those by a fixed path at runtime.
+    assetsDir: "build",
     rollupOptions: {
       output: {
         manualChunks: {

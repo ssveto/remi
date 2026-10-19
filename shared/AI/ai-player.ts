@@ -2,6 +2,7 @@ import { Card } from "./card";
 import type { IRemiGame } from "./interfaceRemi";
 import type { GameStateSnapshot } from "./game-event";
 import { MeldValidator } from "../validation/meld-validator";
+import { GAME_CONFIG } from "../constants/game-config";
 import {
   cardsToCardData,
   pointsForValue,
@@ -186,13 +187,13 @@ export class AIPlayer {
         }
       }
 
-      // Check 51-point requirement (unopened players only)
+      // Check the opening-point requirement (unopened players only)
       if (!hasOpened) {
         const totalScore = meldsToLay.reduce(
           (sum, meld) => sum + this.calcScore(meld),
           0,
         );
-        if (totalScore < 51) {
+        if (totalScore < GAME_CONFIG.OPENING_REQUIREMENT) {
           return false;
         }
       }
@@ -283,7 +284,7 @@ export class AIPlayer {
       );
 
       if (!solution.canGoOut) return false;
-      if (solution.totalScore < 51) return false;
+      if (solution.totalScore < GAME_CONFIG.OPENING_REQUIREMENT) return false;
 
       const finishingCardIsInMeld = solution.melds.some((meld) =>
         meld.some((c) => c.id === finishingCard.id),
@@ -304,7 +305,7 @@ export class AIPlayer {
    *
    * The bet happens on a player's first turn, so the hand is essentially the
    * opening hand. We reuse the meld solver to gauge opening strength: a strong
-   * opening (well past the 51-point threshold) is a real shot at going out
+   * opening (well past the opening threshold) is a real shot at going out
    * first. Difficulty tunes how confident the AI insists on being, and a dash
    * of randomness keeps weaker bots from being perfectly predictable.
    */
@@ -324,7 +325,7 @@ export class AIPlayer {
         playerIndex,
       );
 
-      const canOpen = solution.totalScore >= 51;
+      const canOpen = solution.totalScore >= GAME_CONFIG.OPENING_REQUIREMENT;
       const closeToGoingOut = solution.remainingCards.length <= 3;
       if (!canOpen && !closeToGoingOut) return false;
 
@@ -333,7 +334,7 @@ export class AIPlayer {
         [AIDifficulty.EASY]: 75,
         [AIDifficulty.MEDIUM]: 62,
         [AIDifficulty.HARD]: 55,
-        [AIDifficulty.EXPERT]: 51,
+        [AIDifficulty.EXPERT]: GAME_CONFIG.OPENING_REQUIREMENT,
       };
       const threshold = thresholdByDifficulty[this.config.difficulty] ?? 55;
 
@@ -959,7 +960,7 @@ export class AIPlayer {
    * Mirrors the lay-down constraints that MoveValidator.canLayMelds enforces on
    * top of MeldValidator: a card must remain for the mandatory discard, the
    * remaining hand may not be all jokers, and an unopened player must still
-   * clear the 51-point opening requirement with the melds actually laid.
+   * clear the opening requirement with the melds actually laid.
    */
   private isLayPlanLegal(
     melds: Card[][],
@@ -977,7 +978,7 @@ export class AIPlayer {
         (sum, meld) => sum + MeldValidator.calculateMeldScore(meld),
         0,
       );
-      if (total < 51) return false;
+      if (total < GAME_CONFIG.OPENING_REQUIREMENT) return false;
     }
     return true;
   }
@@ -1018,8 +1019,8 @@ export class AIPlayer {
           meldsToLay = solution.melds;
         }
       } else {
-        // Not opened yet - need 51+ points to open
-        if (totalScore >= 51) {
+        // Not opened yet - need the opening requirement to lay melds
+        if (totalScore >= GAME_CONFIG.OPENING_REQUIREMENT) {
           const remainingAfterMelds = hand.filter(
             (c) => !solution.melds.flat().some((mc) => mc.id === c.id),
           );
@@ -1043,7 +1044,7 @@ export class AIPlayer {
           else if (remainingDeadwood <= 15 && remainingAfterMelds.length <= 3) {
             meldsToLay = solution.melds;
           }
-          // DEFAULT: If we have 51+ points, OPEN!
+          // DEFAULT: If we meet the opening requirement, OPEN!
           else {
             meldsToLay = solution.melds;
           }
@@ -1053,7 +1054,7 @@ export class AIPlayer {
       // MEDIUM/EASY difficulty - simple logic: if you can open, open!
       if (hasOpened) {
         meldsToLay = solution.melds;
-      } else if (totalScore >= 51) {
+      } else if (totalScore >= GAME_CONFIG.OPENING_REQUIREMENT) {
         meldsToLay = solution.melds;
       }
     }

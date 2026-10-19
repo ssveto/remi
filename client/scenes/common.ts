@@ -6,11 +6,8 @@ import { darken, getActivePalette } from "../lib/palette";
  */
 export const SCENE_KEYS = {
   PRELOAD: "PreloadScene",
-  MENU: "MenuScene",
-  SINGLE_PLAYER_SETUP: "SinglePlayerSetupScene", // ADD THIS
-  LOBBY: "LobbyScene",
+  CARD_PRELOAD: "CardPreloadScene",
   GAME: "GameScene",
-  SETTINGS: "SettingsScene", // Future
 } as const;
 
 /**
@@ -22,6 +19,13 @@ export const ASSET_KEYS = {
   CARDS: "CARDS",
   TURN_NOTIFICATION: "turn-notification",
   MIC: "mic-icon",
+} as const;
+
+/**
+ * Game-level events emitted for assets loaded outside the startup path.
+ */
+export const ASSET_EVENTS = {
+  CARD_ATLAS_READY: "card-atlas-ready",
 } as const;
 
 export const CARD_WIDTH = 50;

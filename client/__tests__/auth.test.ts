@@ -1,8 +1,18 @@
-import { beforeEach, describe, expect, it, jest } from "@jest/globals";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  jest,
+} from "@jest/globals";
 import {
   authFetch,
+  consumeAccessTokenFromHash,
   deleteAvatar,
+  fetchDevAuthStatus,
   getCachedAvatarUrl,
+  getCachedSession,
   getJwtExpiry,
   refreshAccessToken,
   updateDisplayName,
@@ -154,6 +164,65 @@ describe("getCachedAvatarUrl", () => {
   });
 });
 
+describe("fetchDevAuthStatus", () => {
+  it("reports what the server says", async () => {
+    mockFetch(jsonResponse({ enabled: true }));
+    expect(await fetchDevAuthStatus()).toBe(true);
+
+    mockFetch(jsonResponse({ enabled: false }));
+    expect(await fetchDevAuthStatus()).toBe(false);
+  });
+
+  it("returns null — not false — when the server cannot be asked", async () => {
+    // "Couldn't ask" must stay distinct from "disabled", or the menu hides the
+    // dev sign-in button after any transient network failure.
+    (globalThis as any).fetch = jest.fn(async () => {
+      throw new Error("offline");
+    });
+    expect(await fetchDevAuthStatus()).toBeNull();
+
+    mockFetch(jsonResponse({}, 503));
+    expect(await fetchDevAuthStatus()).toBeNull();
+  });
+});
+
+describe("getCachedSession", () => {
+  const token = (payload: unknown) =>
+    `header.${Buffer.from(JSON.stringify(payload)).toString("base64")}.sig`;
+
+  it("returns the identity claims of a live token", () => {
+    localStorage.setItem(
+      "accessToken",
+      token({
+        displayName: "Dev Test Player",
+        avatarUrl: "/uploads/avatars/a.webp",
+        exp: Math.floor(Date.now() / 1000) + 3600,
+      }),
+    );
+
+    expect(getCachedSession()).toEqual({
+      displayName: "Dev Test Player",
+      avatarUrl: "/uploads/avatars/a.webp",
+    });
+  });
+
+  it("ignores an expired token, so the menu does not claim a dead session", () => {
+    localStorage.setItem(
+      "accessToken",
+      token({ displayName: "Old", exp: Math.floor(Date.now() / 1000) - 1 }),
+    );
+
+    expect(getCachedSession()).toBeNull();
+  });
+
+  it("needs a displayName claim, and no token means no session", () => {
+    expect(getCachedSession()).toBeNull();
+
+    localStorage.setItem("accessToken", token({ playerId: "p1" }));
+    expect(getCachedSession()).toBeNull();
+  });
+});
+
 describe("authFetch", () => {
   it("attaches the bearer token, credentials, and CSRF header on state changes", async () => {
     localStorage.setItem("accessToken", "jwt.abc");
@@ -225,5 +294,117 @@ describe("refreshAccessToken", () => {
     expect(a).toBe("jwt.new");
     expect(b).toBe("jwt.new");
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not delete a token that a login stored while the refresh was in flight", async () => {
+    // A pre-login /auth/me 401 starts a refresh. The player then signs in, which
+    // stores a fresh token, and only afterwards does the old refresh fail.
+    let failRefresh!: (res: MockResponse) => void;
+    (globalThis as any).fetch = jest.fn(
+      () =>
+        new Promise<MockResponse>((resolve) => {
+          failRefresh = resolve;
+        }),
+    );
+
+    const pending = refreshAccessToken();
+    // The login lands mid-flight.
+    (globalThis as any).localStorage.setItem("accessToken", "jwt.fresh-login");
+    failRefresh({ ok: false, status: 401 });
+
+    expect(await pending).toBeNull();
+    expect((globalThis as any).localStorage.getItem("accessToken")).toBe(
+      "jwt.fresh-login",
+    );
+  });
+
+  it("still clears the expired token it was refreshing", async () => {
+    (globalThis as any).localStorage.setItem("accessToken", "jwt.stale");
+    mockFetch(jsonResponse({}, 401));
+
+    expect(await refreshAccessToken()).toBeNull();
+    expect((globalThis as any).localStorage.getItem("accessToken")).toBeNull();
+  });
+});
+
+describe("consumeAccessTokenFromHash", () => {
+  const originalWindow = (globalThis as any).window;
+
+  /** Replace the minimal window shim with one that has a URL and history. */
+  function setLocation(
+    hash: string,
+    pathname = "/",
+    search = "",
+  ): { replaceState: jest.Mock } {
+    const replaceState = jest.fn();
+    (globalThis as any).window = {
+      location: { origin: "http://localhost", hash, pathname, search },
+      history: { replaceState },
+    };
+    return { replaceState };
+  }
+
+  afterEach(() => {
+    (globalThis as any).window = originalWindow;
+  });
+
+  it("stores the token the OAuth callback puts in the hash", () => {
+    const { replaceState } = setLocation("#accessToken=jwt.from-google");
+
+    expect(consumeAccessTokenFromHash()).toBe("jwt.from-google");
+    expect((globalThis as any).localStorage.getItem("accessToken")).toBe(
+      "jwt.from-google",
+    );
+    expect(replaceState).toHaveBeenCalledWith({}, "", "/");
+  });
+
+  it("decodes a URL-encoded token", () => {
+    // The server writes `encodeURIComponent(accessToken)`.
+    setLocation("#accessToken=jwt.a%2Bb%2Fc");
+
+    expect(consumeAccessTokenFromHash()).toBe("jwt.a+b/c");
+    expect((globalThis as any).localStorage.getItem("accessToken")).toBe(
+      "jwt.a+b/c",
+    );
+  });
+
+  it("keeps the query string when stripping the hash", () => {
+    // Dropping the query would break a `?room=ABC#accessToken=…` deep link.
+    const { replaceState } = setLocation(
+      "#accessToken=jwt.tok",
+      "/play",
+      "?room=ABC123",
+    );
+
+    consumeAccessTokenFromHash();
+
+    expect(replaceState).toHaveBeenCalledWith({}, "", "/play?room=ABC123");
+  });
+
+  it("does nothing when the URL has no hash", () => {
+    const { replaceState } = setLocation("");
+
+    expect(consumeAccessTokenFromHash()).toBeNull();
+    expect(replaceState).not.toHaveBeenCalled();
+    expect((globalThis as any).localStorage.getItem("accessToken")).toBeNull();
+  });
+
+  it("leaves the URL alone when the hash carries no token", () => {
+    // e.g. a plain in-page anchor. Nothing should be rewritten or stored.
+    const { replaceState } = setLocation("#rules");
+
+    expect(consumeAccessTokenFromHash()).toBeNull();
+    expect(replaceState).not.toHaveBeenCalled();
+    expect((globalThis as any).localStorage.getItem("accessToken")).toBeNull();
+  });
+
+  it("does not store an empty token over a valid session", () => {
+    (globalThis as any).localStorage.setItem("accessToken", "jwt.existing");
+    setLocation("#accessToken=");
+
+    expect(consumeAccessTokenFromHash()).toBeNull();
+    expect((globalThis as any).localStorage.getItem("accessToken")).toBe(
+      "jwt.existing",
+    );
   });
 });

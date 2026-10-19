@@ -1,6 +1,6 @@
 // client/lib/network-manager.ts
 import { io, Socket } from "socket.io-client";
-import { EventEmitter } from "eventemitter3";
+import { Emitter } from "./emitter";
 import {
   SocketEvent,
   VoiceClipBroadcastData,
@@ -92,7 +92,7 @@ type NetworkEventArgs<K extends string | symbol> = K extends NetworkEventKey
   ? NetworkManagerEventMap[K]
   : unknown[];
 
-export class NetworkManager extends EventEmitter {
+export class NetworkManager extends Emitter {
   private socket: Socket | null = null;
   private roomId: string | null = localStorage.getItem("currentRoomId");
   private playerId: string | null = localStorage.getItem("playerId");
@@ -116,7 +116,9 @@ export class NetworkManager extends EventEmitter {
     fn: (...args: NetworkEventArgs<K>) => void,
     context?: unknown,
   ): this {
-    super.on(event, fn, context);
+    // The generic signature narrows args per event; the base stores untyped
+    // listeners, so the cast is at this one boundary only.
+    super.on(event, fn as (...args: unknown[]) => void, context);
     return this;
   }
 
@@ -125,7 +127,7 @@ export class NetworkManager extends EventEmitter {
     fn?: (...args: NetworkEventArgs<K>) => void,
     context?: unknown,
   ): this {
-    super.off(event, fn, context);
+    super.off(event, fn as ((...args: unknown[]) => void) | undefined, context);
     return this;
   }
 

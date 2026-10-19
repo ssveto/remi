@@ -694,16 +694,32 @@ export class SinglePlayerHandler {
     const existingMeldsCount =
       this.gameScene.meldManager.getPlayerMelds(playerIndex).length;
 
-    melds.forEach((meld: Card[], idx: number) => {
-      const meldIndex = existingMeldsCount + idx; // Offset by existing melds
-      this.gameScene.meldManager.createMeldVisual(playerIndex, meld, meldIndex);
-    });
-
-    // If human player, remove cards from hand
+    // If human player, detach the laid cards from hand and hand their sprites
+    // to the meld table instead of destroying and re-creating them.
+    let spriteOverrides: Map<string, Phaser.GameObjects.Image> | undefined;
     if (playerIndex === 0) {
       const meldCardIds = new Set<string>(melds.flat().map((c) => c.id));
-      this.gameScene.handManager.removeCardsByIds(meldCardIds);
+      const sprites =
+        this.gameScene.handManager.removeCardsByIds(meldCardIds) ?? [];
+      spriteOverrides = new Map(
+        sprites.map((sprite) => [
+          (sprite.cardData as Card).id,
+          sprite as Phaser.GameObjects.Image,
+        ]),
+      );
     }
+
+    melds.forEach((meld: Card[], idx: number) => {
+      const meldIndex = existingMeldsCount + idx; // Offset by existing melds
+      const isLast = idx === melds.length - 1;
+      this.gameScene.meldManager.createMeldVisual(
+        playerIndex,
+        meld,
+        meldIndex,
+        !isLast,
+        spriteOverrides,
+      );
+    });
 
     this.gameScene.updateMeldUI();
     this.gameScene.playerIconManager.updateMeldStatus(playerIndex, true);

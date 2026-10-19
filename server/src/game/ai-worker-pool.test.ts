@@ -282,6 +282,88 @@ describe("AIWorkerPool — queue limits", () => {
   });
 });
 
+describe("AIWorkerPool — timing stats", () => {
+  it("aggregates compute time per task type and queue wait", async () => {
+    const pool = makePool(1);
+    await pool.initialize();
+
+    const first = pool.exec({ ...baseTask, taskId: "ts1", type: "draw" });
+    FakeWorker.last.emit("message", {
+      taskId: "ts1",
+      action: "drawDeck",
+      computeTimeMs: 10,
+    });
+    await first;
+
+    const second = pool.exec({ ...baseTask, taskId: "ts2", type: "draw" });
+    FakeWorker.last.emit("message", {
+      taskId: "ts2",
+      action: "drawDeck",
+      computeTimeMs: 30,
+    });
+    await second;
+
+    const third = pool.exec({
+      ...baseTask,
+      taskId: "ts3",
+      type: "meldAndDiscard",
+    });
+    FakeWorker.last.emit("message", {
+      taskId: "ts3",
+      meldsToLay: [],
+      cardToDiscard: null,
+      cardsToAddToMelds: [],
+      computeTimeMs: 50,
+    });
+    await third;
+
+    const stats = pool.timingStats();
+    expect(stats.compute.draw).toEqual({
+      count: 2,
+      min: 10,
+      max: 30,
+      mean: 20,
+      p95: 30,
+    });
+    expect(stats.compute.meldAndDiscard).toEqual({
+      count: 1,
+      min: 50,
+      max: 50,
+      mean: 50,
+      p95: 50,
+    });
+    // Task types that never ran are absent, not zero-filled.
+    expect(stats.compute.fullTurn).toBeUndefined();
+    expect(stats.queueWait?.count).toBe(3);
+
+    await pool.shutdown();
+  });
+
+  it("reports empty buckets before any task completes", async () => {
+    const pool = makePool(1);
+    await pool.initialize();
+
+    const stats = pool.timingStats();
+    expect(stats.compute).toEqual({});
+    expect(stats.queueWait).toBeNull();
+
+    await pool.shutdown();
+  });
+
+  it("ignores replies without a compute time", async () => {
+    const pool = makePool(1);
+    await pool.initialize();
+
+    const p = pool.exec({ ...baseTask, taskId: "ts4", type: "draw" });
+    FakeWorker.last.emit("message", { taskId: "ts4", action: "drawDeck" });
+    await p;
+
+    expect(pool.timingStats().compute.draw).toBeUndefined();
+
+    await pool.shutdown();
+  });
+});
+
 describe("AIWorkerPool — shutdown", () => {
   it("rejects new work once the pool is shut down", async () => {
     const pool = makePool(1);

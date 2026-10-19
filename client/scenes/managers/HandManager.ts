@@ -6,6 +6,12 @@ import { MeldValidator, GAME_CONFIG } from "../../../shared";
 import { DEPTHS, ASSET_KEYS } from "../common";
 import { LayoutMetrics } from "../../lib/layout-manager";
 import type { DragDropManager } from "./DragDropManager";
+import {
+  decideHandReflow,
+  reflowDuration,
+  tweenEndsAt,
+  type TweenDataLike,
+} from "./hand-reflow";
 
 // =============================================================================
 // CONSTANTS
@@ -49,6 +55,13 @@ export interface SelectionValidation {
   isValid: boolean;
   validMelds: Card[][];
   error?: string;
+}
+
+export interface HandReflowOptions {
+  /** Tween length; defaults to the distance-based `reflowDuration()`. */
+  duration?: number;
+  /** Tween easing; defaults to `Sine.easeOut`. */
+  ease?: string;
 }
 
 // =============================================================================
@@ -192,16 +205,19 @@ export class HandManager {
   }
 
   /**
-   * Remove cards that match the given IDs
+   * Detach cards that match the given IDs without destroying them, so the
+   * caller can adopt the sprites (e.g. move them onto the meld table).
+   * The caller owns the returned sprites and must destroy them when done.
    */
   removeCardsByIds(cardIds: Set<string>): CardGameObject[] {
     const removed: CardGameObject[] = [];
 
     this.handSprites = this.handSprites.filter((sprite) => {
       const card = sprite.cardData as Card;
-      if (cardIds.has(card.id)) {
-        this.destroyCardSafely(sprite);
+      if (card && cardIds.has(card.id)) {
         removed.push(sprite);
+        this.selectedCards.delete(sprite);
+        sprite.clearTint();
         return false;
       }
       return true;
@@ -286,18 +302,16 @@ export class HandManager {
    * Select a card
    */
   selectCard(cardGO: CardGameObject): void {
-    const handY = this.getHandY();
-
     this.selectedCards.add(cardGO);
     // Soft warm tint — flags selection without washing out the card face.
     cardGO.setTint(0xffe08a);
 
-    this.scene.tweens.add({
-      targets: cardGO,
-      y: handY - 10,
-      duration: 100,
-      ease: "Back.easeOut",
-    });
+    // Lift only through the normal reflow: killing the card's tweens here used
+    // to freeze any in-flight horizontal move wherever it happened to be, and
+    // the card then sat between its old and new slot until something else
+    // reflowed the hand. The reflow targets `handY - 10` for selected cards, so
+    // one retarget handles both axes.
+    this.updateHandDisplay({ duration: 100, ease: "Back.easeOut" });
 
     this.scene.input.setDraggable(cardGO, false);
   }
@@ -306,17 +320,10 @@ export class HandManager {
    * Deselect a card
    */
   deselectCard(cardGO: CardGameObject): void {
-    const handY = this.getHandY();
-
     this.selectedCards.delete(cardGO);
     cardGO.clearTint();
 
-    this.scene.tweens.add({
-      targets: cardGO,
-      y: handY,
-      duration: 100,
-      ease: "Back.easeOut",
-    });
+    this.updateHandDisplay({ duration: 100, ease: "Back.easeOut" });
 
     this.scene.input.setDraggable(cardGO, true);
   }
@@ -409,34 +416,64 @@ export class HandManager {
   // ===========================================================================
 
   /**
-   * Update hand display positions with animation
+   * Update hand display positions with animation.
+   *
+   * This is called several times per reorder — the optimistic drop, the drag
+   * end, and then the server acknowledgement — so it must be idempotent. A card
+   * that is already *heading* for the same spot is left alone, not restarted:
+   * killing and recreating its tween mid-flight resets `Sine.easeOut` back to
+   * its fast start, so the card visibly decelerates and then lurches again.
+   * That repeated restart is what made reordering feel like it was stuttering.
    */
-  updateHandDisplay(): void {
+  updateHandDisplay(options: HandReflowOptions = {}): void {
     if ((this.scene as HandScene).dragDropManager?.isDragging) return;
-    const m = this.getLayoutMetrics();
     const layout = this.calculateHandLayout();
     if (layout.numCards === 0) return;
 
     const handY = this.getHandY();
+    const ease = options.ease ?? "Sine.easeOut";
 
     this.handSprites.forEach((sprite, index) => {
       const finalX = layout.startX + index * layout.spacing;
       const isSelected = this.selectedCards.has(sprite);
-
-      // Use tweens for smooth animation
-      this.scene.tweens.add({
-        targets: sprite,
-        x: finalX,
-        y: isSelected ? handY - 10 : handY,
-        displayWidth: m.cardWidth * 1.1,
-        displayHeight: m.cardHeight * 1.1,
-        duration: HAND_LAYOUT.ANIMATION_DURATION,
-        ease: "Sine.easeOut",
-      });
+      const finalY = isSelected ? handY - 10 : handY;
 
       sprite.setData("cardIndex", index);
       sprite.setData("zoneType", "CARDS_IN_HAND");
+
+      const target = { x: finalX, y: finalY };
+      // Already there (e.g. the ack that follows a completed reorder), or
+      // already heading there: leave it alone instead of restarting its easing.
+      const action = decideHandReflow(
+        { x: sprite.x, y: sprite.y },
+        target,
+        this.isHeadingTo(sprite, finalX, finalY),
+      );
+      if (action !== "retarget") return;
+
+      // Short slides finish sooner; see REFLOW_TIMING.
+      const distance = Math.hypot(finalX - sprite.x, finalY - sprite.y);
+
+      this.scene.tweens.killTweensOf(sprite);
+      this.scene.tweens.add({
+        targets: sprite,
+        x: finalX,
+        y: finalY,
+        duration: options.duration ?? reflowDuration(distance),
+        ease,
+      });
     });
+  }
+
+  /**
+   * Does an in-flight tween already end exactly at this point?
+   */
+  private isHeadingTo(sprite: CardGameObject, x: number, y: number): boolean {
+    for (const tween of this.scene.tweens.getTweensOf(sprite)) {
+      const data = tween.data as TweenDataLike[] | undefined;
+      if (Array.isArray(data) && tweenEndsAt(data, { x, y })) return true;
+    }
+    return false;
   }
 
   /**
@@ -446,20 +483,47 @@ export class HandManager {
     if (this.destroyed || !this.scene?.sys?.displayList) return;
     if ((this.scene as HandScene).dragDropManager?.isDragging) return;
     const m = this.getLayoutMetrics();
-    // Clear existing zones
-    this.handDropZones.forEach((zone) => zone.destroy());
-    this.handDropZones = [];
 
     const layout = this.calculateHandLayout();
-    if (layout.numCards === 0) return;
+    const count = layout.numCards;
+
+    // Trim extra zones (this also covers the empty-hand case).
+    while (this.handDropZones.length > count) {
+      this.handDropZones.pop()!.destroy();
+    }
+
+    if (count === 0) return;
 
     const handY = this.getHandY();
+    const zoneWidth = m.cardWidth;
+    const zoneHeight = m.cardHeight;
 
-    // Create new zones with the layout's scale factor
+    // Update zones in place; recreating them re-registers input hit areas.
     this.handSprites.forEach((sprite, index) => {
       const finalX = layout.startX + index * layout.spacing;
-      const zoneWidth = m.cardWidth;
-      const zoneHeight = m.cardHeight;
+      const existing = this.handDropZones[index];
+
+      if (existing) {
+        if (
+          Math.abs(existing.x - finalX) > 0.01 ||
+          Math.abs(existing.y - handY) > 0.01
+        ) {
+          existing.setPosition(finalX, handY);
+        }
+        // `setRectangleDropZone` allocates a fresh hit-area Rectangle, so only
+        // pay for it when the card size actually changed (window resize). A
+        // plain reorder only moves the zone, which `setPosition` already did.
+        if (
+          Math.abs(existing.width - zoneWidth) > 0.01 ||
+          Math.abs(existing.height - zoneHeight) > 0.01
+        ) {
+          existing
+            .setSize(zoneWidth, zoneHeight)
+            .setRectangleDropZone(zoneWidth, zoneHeight);
+        }
+        existing.setData("positionIndex", index);
+        return;
+      }
 
       const zone = this.scene.add
         .zone(finalX, handY, zoneWidth, zoneHeight)

@@ -616,5 +616,22 @@ describeDb("match.repository", () => {
     for (let i = 1; i < entries.length; i++) {
       expect(entries[i - 1].elo).toBeGreaterThanOrEqual(entries[i].elo);
     }
+
+    // Regression: the wins subquery compared `winner_id` against an unqualified
+    // `"id"`, which bound to `matches.id` inside the subquery. Every entry
+    // reported 0 wins even when the player had won.
+    const alice = entries.find((e) => e.displayName === "Alice");
+    const bob = entries.find((e) => e.displayName === "Bob");
+    expect(alice?.wins).toBe(1);
+    expect(bob?.wins).toBe(0);
+
+    // The two metrics must agree on the same match data.
+    const byWins = await getLeaderboardByWins(10);
+    const winsByName = new Map(byWins.map((e) => [e.displayName, e.wins]));
+    for (const entry of entries) {
+      if (winsByName.has(entry.displayName)) {
+        expect(entry.wins).toBe(winsByName.get(entry.displayName));
+      }
+    }
   });
 });

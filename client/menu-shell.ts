@@ -1,0 +1,504 @@
+// client/menu-shell.ts
+//
+// The HTML menu that paints before Phaser loads.
+//
+// Why this exists: the entry chunk used to import Phaser statically, so the
+// 1.2 MB engine had to parse and evaluate before any menu pixel could appear
+// (~2s interactive on desktop, ~8.5s on a throttled phone). This module renders
+// the menu in plain DOM from data that needs no Phaser — the palette, the
+// session and the fonts — so the first interactive frame costs ~4.6 KB of HTML
+// instead of the whole engine. Phaser then loads behind it and fades in as a
+// backdrop-only scene (starfield, eyes, pet, crest).
+//
+// Everything here is deliberately Phaser-free. Importing Phaser (directly or
+// transitively) from this file would silently undo the whole change.
+import "./menu-shell.css";
+import {
+  fetchCurrentUser,
+  fetchDevAuthStatus,
+  devLogin,
+  getCachedSession,
+  signOut,
+} from "./lib/auth";
+import { getActivePalette, lighten, uiColors } from "./lib/palette";
+import { isValidAvatarUrl } from "./lib/utils";
+import { isModuleEnabled } from "./lib/theme-modules";
+import { humanAvatarDataUrl } from "./lib/avatar-2d";
+
+export interface SessionView {
+  displayName: string;
+  avatarUrl?: string;
+}
+
+export interface MenuShellActions {
+  /** Needs Phaser — queued by the caller until the game is ready. */
+  solo: () => void;
+  online: () => void;
+  settings: () => void;
+  /** Pure DOM. */
+  rules: () => void;
+  /** Needs Phaser (the popup lives in a scene). */
+  theme: () => void;
+  /** Network only. */
+  google: () => void;
+  devLogin: () => void;
+  logout: () => void;
+}
+
+export interface TitleRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface MenuShell {
+  /** Build and attach the markup. `root` defaults to `#menu-shell`. */
+  mount(actions: MenuShellActions, root?: HTMLElement): void;
+  show(): void;
+  hide(): void;
+  destroy(): void;
+  /** Re-derive CSS variables from the active palette. */
+  applyTheme(): void;
+  /** Signed-in view: avatar, name, Google vs profile. */
+  setSession(user: SessionView | null): void;
+  /**
+   * Increments on every `setSession`. Lets an async session fetch detect that a
+   * login or logout landed while it was in flight.
+   */
+  readonly sessionVersion: number;
+  /** Whether the dev login shortcut is available at all. */
+  setDevAuthEnabled(enabled: boolean): void;
+  /** Reveals the theme control; disables nothing (clicks are queued). */
+  setGameReady(ready: boolean): void;
+  /** Clear the "waiting" state painted on a clicked button. */
+  clearPending(): void;
+  /** Title bounding box in CSS px, for aligning the Phaser face. */
+  titleRect(): TitleRect | null;
+  /** The reserved gap between title and buttons, where the face is drawn. */
+  eyeGapRect(): TitleRect | null;
+}
+
+/**
+ * Holds actions until `open()` is called, then runs them in order.
+ *
+ * Used for the handful of menu actions that need Phaser: the player can click
+ * Solo at 300 ms while the engine is still parsing, and the action runs as soon
+ * as the game is ready instead of being silently dropped.
+ */
+export function createGate(): {
+  run: (fn: () => void) => void;
+  open: () => void;
+  readonly isOpen: boolean;
+  readonly pending: number;
+} {
+  let open = false;
+  const queue: Array<() => void> = [];
+
+  return {
+    run(fn: () => void): void {
+      if (open) fn();
+      else queue.push(fn);
+    },
+    open(): void {
+      open = true;
+      for (const fn of queue.splice(0)) fn();
+    },
+    get isOpen(): boolean {
+      return open;
+    },
+    get pending(): number {
+      return queue.length;
+    },
+  };
+}
+
+/** Map the `/api/auth/me` payload onto what the shell renders. */
+export function sessionViewFrom(
+  user: { displayName?: string; avatarUrl?: string } | null,
+): SessionView | null {
+  if (!user || !user.displayName) return null;
+  return {
+    displayName: user.displayName,
+    avatarUrl: user.avatarUrl || undefined,
+  };
+}
+
+/** First visible character, used for the fallback avatar. */
+export function initialFor(name: string): string {
+  const trimmed = name.trim();
+  if (!trimmed) return "?";
+  return Array.from(trimmed)[0].toUpperCase();
+}
+
+interface Elements {
+  root: HTMLElement;
+  title: HTMLElement;
+  eyeGap: HTMLElement;
+  google: HTMLButtonElement;
+  dev: HTMLButtonElement;
+  solo: HTMLButtonElement;
+  online: HTMLButtonElement;
+  settings: HTMLButtonElement;
+  rules: HTMLButtonElement;
+  theme: HTMLButtonElement;
+  avatarImg: HTMLImageElement;
+  avatarDefault: HTMLImageElement;
+  avatarInitial: HTMLElement;
+  name: HTMLElement;
+  profile: HTMLElement;
+}
+
+function el<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  className?: string,
+  text?: string,
+): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function button(
+  label: string,
+  extra: string,
+  onActivate: () => void,
+): HTMLButtonElement {
+  const btn = el("button", `shell-btn ${extra}`.trim(), label);
+  btn.type = "button";
+  btn.addEventListener("click", () => {
+    btn.dataset.pending = "1";
+    onActivate();
+  });
+  return btn;
+}
+
+export function createMenuShell(): MenuShell {
+  let els: Elements | null = null;
+  let actions: MenuShellActions | null = null;
+  let session: SessionView | null = null;
+  let sessionVersion = 0;
+  let devEnabled = false;
+  let gameReady = false;
+
+  const applySession = (): void => {
+    if (!els) return;
+    const signedIn = session !== null;
+
+    // Signed in the avatar takes the Google button's place (as it did in the
+    // canvas menu); signed out it sits in the corner as a sign-in affordance.
+    els.root.dataset.signedIn = signedIn ? "1" : "0";
+    els.google.hidden = signedIn;
+    els.dev.hidden = !devEnabled;
+    els.dev.textContent = signedIn ? "🚪 Odjava" : "🧪 Dev";
+
+    const name = session?.displayName ?? "";
+    els.name.textContent = name;
+
+    const url =
+      signedIn && session?.avatarUrl
+        ? isValidAvatarUrl(session.avatarUrl)
+        : null;
+    if (url) {
+      els.avatarImg.src = url;
+      els.avatarImg.hidden = false;
+      els.avatarDefault.hidden = true;
+      els.avatarInitial.hidden = true;
+    } else {
+      // No uploaded picture: fall back to the same default the canvas menu
+      // drew, generated locally so it needs no network or engine.
+      const fallback = humanAvatarDataUrl();
+      if (fallback) {
+        els.avatarImg.removeAttribute("src");
+        els.avatarImg.hidden = true;
+        els.avatarDefault.src = fallback;
+        els.avatarDefault.hidden = false;
+        els.avatarInitial.hidden = true;
+        return;
+      }
+      els.avatarImg.removeAttribute("src");
+      els.avatarImg.hidden = true;
+      els.avatarDefault.hidden = true;
+      els.avatarInitial.hidden = false;
+      els.avatarInitial.textContent = initialFor(name);
+      return;
+    }
+
+    els.avatarInitial.hidden = true;
+  };
+
+  return {
+    mount(nextActions: MenuShellActions, root?: HTMLElement): void {
+      actions = nextActions;
+      const host =
+        root ?? document.getElementById("menu-shell") ?? document.body;
+
+      host.innerHTML = "";
+
+      const title = el("h1", "shell-title", "REMI.ba");
+      const subtitle = el("p", "shell-subtitle", "Igra sa kartama");
+      // The thin rule the canvas drew under the subtitle.
+      const rule = el("div", "shell-rule");
+      const eyeGap = el("div", "shell-eye-gap");
+
+      const rulesBtn = button("🃏 Pravila", "shell-btn--rules", () =>
+        actions?.rules(),
+      );
+      const settingsBtn = button("👤 Nalog", "shell-btn--settings", () =>
+        actions?.settings(),
+      );
+      const soloBtn = button("🎮 Solo", "shell-btn--solo", () =>
+        actions?.solo(),
+      );
+      const onlineBtn = button("🌐 Online", "shell-btn--online", () =>
+        actions?.online(),
+      );
+      const devBtn = button(
+        "🧪 Dev",
+        "shell-btn--dev shell-btn--compact",
+        () => {
+          if (session) actions?.logout();
+          else actions?.devLogin();
+        },
+      );
+
+      // Two columns: [Pravila, Nalog] and [Solo, Online].
+      const left = el("div", "shell-column");
+      left.append(rulesBtn, settingsBtn);
+      const right = el("div", "shell-column");
+      right.append(soloBtn, onlineBtn);
+      const grid = el("div", "shell-grid");
+      grid.append(left, right);
+
+      // Profile: avatar image, generated fallback, initial fallback, name.
+      const profile = el("div", "shell-profile");
+      const avatarImg = el("img", "shell-avatar");
+      avatarImg.alt = "";
+      avatarImg.hidden = true;
+      avatarImg.addEventListener("click", () => actions?.settings());
+      const avatarDefault = el("img", "shell-avatar");
+      avatarDefault.alt = "";
+      avatarDefault.hidden = true;
+      avatarDefault.addEventListener("click", () => actions?.settings());
+      const avatarInitial = el("div", "shell-avatar shell-avatar--initial");
+      avatarInitial.hidden = true;
+      avatarInitial.addEventListener("click", () => actions?.settings());
+      const name = el("span", "shell-name");
+      profile.append(avatarImg, avatarDefault, avatarInitial, name);
+
+      // The Google button keeps its old centered position under the grid, even
+      // though the compact dev button now sits to its right: the outer 1fr
+      // columns of the secondary row balance out.
+      const googleBtn = button("Google", "shell-btn--google", () =>
+        actions?.google(),
+      );
+      const slot = el("div", "shell-secondary__slot");
+      slot.append(googleBtn, profile);
+      const secondary = el("div", "shell-secondary");
+      secondary.append(slot, devBtn);
+
+      const themeBtn = button("🎨 Tema", "shell-theme", () => actions?.theme());
+
+      host.append(title, subtitle, rule, eyeGap, grid, secondary, themeBtn);
+      host.hidden = false;
+
+      // Seed from the stored token before the first paint. A player who logged
+      // in on an earlier visit is signed in from this frame on, so the avatar
+      // never starts in the corner (beside the Google button) and jumps to the
+      // button's place once `/auth/me` resolves.
+      if (session === null) session = sessionViewFrom(getCachedSession());
+
+      // Timestamp the first moment the menu is usable. Set synchronously (not
+      // from a rAF tick) so the perf harness can read it even if the engine's
+      // parse blocks the main thread later.
+      try {
+        performance.mark("menu-shell-ready");
+      } catch {
+        /* performance.mark unavailable */
+      }
+
+      els = {
+        root: host,
+        title,
+        eyeGap,
+        google: googleBtn,
+        dev: devBtn,
+        solo: soloBtn,
+        online: onlineBtn,
+        settings: settingsBtn,
+        rules: rulesBtn,
+        theme: themeBtn,
+        avatarImg,
+        avatarDefault,
+        avatarInitial,
+        name,
+        profile,
+      };
+
+      applySession();
+    },
+
+    show(): void {
+      if (!els) return;
+      els.root.hidden = false;
+      els.root.classList.remove("is-hidden");
+    },
+
+    hide(): void {
+      if (!els) return;
+      els.root.classList.add("is-hidden");
+    },
+
+    destroy(): void {
+      if (!els) return;
+      els.root.innerHTML = "";
+      els = null;
+      actions = null;
+    },
+
+    applyTheme(): void {
+      if (!els) return;
+      const colors = uiColors();
+      const style = els.root.style;
+      style.setProperty("--shell-text", colors.text.primary);
+      style.setProperty("--shell-text-dim", colors.text.secondary);
+      style.setProperty("--shell-gold", colors.gold);
+      style.setProperty("--shell-accent", colors.accent);
+      style.setProperty("--shell-secondary", colors.buttons.join);
+      style.setProperty("--shell-surface", colors.surface);
+      // The rules button used `lighten(primary, 0.08)` in the canvas menu.
+      style.setProperty(
+        "--shell-rules",
+        "#" +
+          lighten(getActivePalette().primary, 0.08)
+            .toString(16)
+            .padStart(6, "0"),
+      );
+
+      // The face is optional. When it is switched off the space it would
+      // occupy is collapsed, matching how the canvas layout behaved before the
+      // menu moved into the DOM.
+      els.root.dataset.eyes = isModuleEnabled("eyes") ? "1" : "0";
+    },
+
+    setSession(user: SessionView | null): void {
+      session = user;
+      sessionVersion += 1;
+      applySession();
+      // The dev button changes meaning with the session, so repaint its wait
+      // state away as well.
+      this.clearPending();
+    },
+
+    get sessionVersion(): number {
+      return sessionVersion;
+    },
+
+    setDevAuthEnabled(enabled: boolean): void {
+      devEnabled = enabled;
+      applySession();
+    },
+
+    setGameReady(ready: boolean): void {
+      gameReady = ready;
+      if (!els) return;
+      els.root.dataset.gameReady = ready ? "1" : "0";
+    },
+
+    clearPending(): void {
+      if (!els) return;
+      for (const btn of els.root.querySelectorAll<HTMLButtonElement>(
+        '.shell-btn[data-pending="1"]',
+      )) {
+        delete btn.dataset.pending;
+      }
+    },
+
+    titleRect(): TitleRect | null {
+      if (!els || els.root.hidden) return null;
+      const r = els.title.getBoundingClientRect();
+      if (r.width === 0 || r.height === 0) return null;
+      return { x: r.x, y: r.y, width: r.width, height: r.height };
+    },
+
+    eyeGapRect(): TitleRect | null {
+      if (!els || els.root.hidden) return null;
+      const r = els.eyeGap.getBoundingClientRect();
+      if (r.height === 0) return null;
+      return { x: r.x, y: r.y, width: r.width, height: r.height };
+    },
+  };
+}
+
+/**
+ * Wire the shell's session state to the auth endpoints.
+ *
+ * Kept separate from `mount()` so the shell stays synchronously renderable and
+ * the network calls can run after first paint.
+ */
+export async function hydrateMenuSession(shell: MenuShell): Promise<void> {
+  // Captured first: if a login or logout completes while these requests are in
+  // flight, its result is newer than ours and must not be overwritten.
+  const version = shell.sessionVersion;
+  const [user, devEnabled] = await Promise.all([
+    fetchCurrentUser(),
+    fetchDevAuthStatus(),
+  ]);
+  // `null` means the status probe failed, not that dev auth is off: keep
+  // whatever the menu already shows instead of hiding the sign-in shortcut
+  // after a logout during a server restart or a network hiccup.
+  if (devEnabled !== null) shell.setDevAuthEnabled(devEnabled);
+  if (shell.sessionVersion !== version) return;
+  // `/auth/me` is the authoritative profile, but it can fail transiently (a
+  // server restart, a flaky network). A stored, unexpired token still means
+  // the player is signed in, so fall back to its claims instead of flipping
+  // the menu to the signed-out view.
+  shell.setSession(
+    sessionViewFrom(user) ?? sessionViewFrom(getCachedSession()),
+  );
+}
+
+/** Dev/passwordless sign-in, then refresh the shell's session view. */
+export async function devSignIn(shell: MenuShell): Promise<boolean> {
+  const result = await devLogin("Dev Test Player");
+  if (!result) return false;
+  // A successful login proves the endpoint is live, so keep the shortcut
+  // visible even if a later status probe cannot reach the server.
+  shell.setDevAuthEnabled(true);
+  // Show the signed-in menu immediately — the login response already carries
+  // the name. `/auth/me` only refines it (e.g. with an uploaded avatar) and
+  // must not gate the avatar taking the Google button's place.
+  shell.setSession({ displayName: result.displayName });
+  const user = await fetchCurrentUser();
+  if (user) shell.setSession(sessionViewFrom(user));
+  return true;
+}
+
+/** Sign out, then clear the shell's session view. */
+export async function signOutToShell(shell: MenuShell): Promise<void> {
+  // Signing out is local first: the player must end up signed out even when
+  // the server cannot be reached (offline, restarting, flaky network).
+  // `signOut` drops the stored token in its `finally`, so only the request can
+  // fail — and that failure must not leave the menu looking signed in.
+  try {
+    await signOut();
+  } catch {
+    /* offline — the stored token is already gone */
+  }
+  shell.setSession(null);
+}
+
+let singleton: MenuShell | null = null;
+
+/**
+ * The one shell instance for the session.
+ *
+ * Scenes need it too (the backdrop scene shows/hides it and asks for the title
+ * rect), and importing Phaser from this module is forbidden, so it is created
+ * lazily here rather than passed through the game config.
+ */
+export function getMenuShell(): MenuShell {
+  singleton ??= createMenuShell();
+  return singleton;
+}

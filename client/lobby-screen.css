@@ -1,0 +1,843 @@
+/* client/lobby-screen.css
+ *
+ * The online lobby and its two realtime widgets (quick-chat wheel, incoming
+ * chat stack). Shares the menu shell's visual language so the move out of the
+ * engine is not a downgrade.
+ *
+ * No background of its own: the menu's Canvas 2D backdrop stays mounted
+ * underneath, exactly as it did behind the Phaser scene.
+ */
+
+.lobby-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+
+  display: flex;
+  flex-direction: column;
+  padding: env(safe-area-inset-top, 0) env(safe-area-inset-right, 0)
+    env(safe-area-inset-bottom, 0) env(safe-area-inset-left, 0);
+
+  font-family: "Outfit", "Arial", sans-serif;
+  color: var(--lob-text);
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* --- header -------------------------------------------------------------- */
+
+.lobby-header {
+  flex: 0 0 auto;
+  display: flex;
+  justify-content: center;
+  padding-top: clamp(18px, 3vh, 40px);
+}
+
+.lobby-title {
+  margin: 0;
+  font-size: clamp(30px, 2.9vw, 50px);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  line-height: 1;
+  text-shadow:
+    0 4px 8px rgba(0, 0, 0, 0.5),
+    0 1px 0 rgba(255, 255, 255, 0.07);
+}
+
+.lobby-title--sub {
+  font-size: clamp(22px, 2vw, 34px);
+}
+
+.lobby-back {
+  position: absolute;
+  top: calc(env(safe-area-inset-top, 0px) + clamp(16px, 2.6vh, 34px));
+  left: calc(env(safe-area-inset-left, 0px) + clamp(16px, 2vw, 34px));
+
+  box-sizing: border-box;
+  min-height: clamp(42px, 4.4vh, 54px);
+  padding: 0 1.2em;
+
+  border: 2px solid rgba(154, 163, 178, 0.55);
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.8);
+  color: #ffffff;
+  font: inherit;
+  font-size: calc(clamp(42px, 4.4vh, 54px) * 0.4);
+  font-weight: 700;
+  text-shadow: 0 2px 4px rgba(0, 0, 0, 0.5);
+  cursor: pointer;
+  box-shadow:
+    0 0 0 2px rgba(154, 163, 178, 0.14),
+    0 4px 14px rgba(0, 0, 0, 0.45);
+  transition:
+    transform 120ms ease,
+    background-color 140ms ease;
+}
+
+.lobby-back:hover,
+.lobby-back:focus-visible {
+  transform: scale(1.05);
+  background: rgba(154, 163, 178, 0.25);
+}
+
+.lobby-back:focus-visible {
+  outline: 2px solid rgba(154, 163, 178, 0.7);
+  outline-offset: 4px;
+}
+
+/* --- body ---------------------------------------------------------------- */
+
+.lobby-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: clamp(8px, 2vh, 26px) clamp(16px, 3vw, 48px) clamp(16px, 3vh, 40px);
+}
+
+/* --- main menu ----------------------------------------------------------- */
+
+.lobby-menu {
+  display: flex;
+  flex-direction: column;
+  gap: clamp(14px, 2.2vh, 26px);
+  width: min(460px, 100%);
+}
+
+/* --- buttons ------------------------------------------------------------- */
+
+.lobby-btn {
+  --btn: var(--lob-primary);
+
+  position: relative;
+  box-sizing: border-box;
+  min-height: clamp(52px, 6vh, 76px);
+  padding: 0.3em 1.2em;
+
+  border: 3px solid color-mix(in srgb, var(--btn) 90%, transparent);
+  border-radius: 16px;
+  background: rgba(0, 0, 0, 0.8);
+  color: #ffffff;
+  font: inherit;
+  font-size: calc(clamp(52px, 6vh, 76px) * 0.38);
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  line-height: 1.15;
+  text-shadow: 0 2px 4px rgba(0, 0, 0, 0.5);
+  cursor: pointer;
+
+  box-shadow:
+    0 0 0 2px color-mix(in srgb, var(--btn) 18%, transparent),
+    0 0 0 4px color-mix(in srgb, var(--btn) 11%, transparent),
+    0 0 22px color-mix(in srgb, var(--btn) 15%, transparent),
+    0 8px 22px rgba(0, 0, 0, 0.5);
+  transition:
+    transform 120ms cubic-bezier(0.34, 1.2, 0.64, 1),
+    background-color 140ms ease,
+    opacity 140ms ease;
+}
+
+.lobby-btn:hover:not(:disabled),
+.lobby-btn:focus-visible:not(:disabled) {
+  transform: scale(1.03);
+  background: color-mix(in srgb, var(--btn) 30%, rgba(0, 0, 0, 0.8));
+}
+
+.lobby-btn:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.lobby-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.lobby-btn:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--btn) 60%, transparent);
+  outline-offset: 4px;
+}
+
+.lobby-btn--join {
+  --btn: var(--lob-secondary);
+}
+.lobby-btn--browse {
+  --btn: var(--lob-accent);
+}
+.lobby-btn--start {
+  --btn: var(--lob-primary);
+}
+.lobby-btn--room {
+  --btn: var(--lob-secondary);
+  min-height: clamp(44px, 5vh, 58px);
+  font-size: clamp(14px, 1.05vw, 19px);
+}
+
+.lobby-btn--small {
+  min-height: clamp(38px, 4.2vh, 48px);
+  padding: 0 1em;
+  font-size: clamp(13px, 0.95vw, 17px);
+  border-width: 2px;
+  border-radius: 10px;
+  box-shadow:
+    0 0 0 2px color-mix(in srgb, var(--btn) 16%, transparent),
+    0 0 14px color-mix(in srgb, var(--btn) 12%, transparent),
+    0 4px 14px rgba(0, 0, 0, 0.4);
+}
+
+/* --- forms --------------------------------------------------------------- */
+
+.lobby-form {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: clamp(8px, 1.2vh, 14px);
+  width: min(460px, 100%);
+}
+
+.lobby-form--join {
+  flex-direction: row;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: clamp(16px, 3vw, 40px);
+}
+
+.lobby-form--join .lobby-btn {
+  flex: 1 0 100%;
+}
+
+.lobby-field {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.lobby-label {
+  margin: 0;
+  font-family: "DM Sans", "Arial", sans-serif;
+  font-size: clamp(14px, 1.05vw, 19px);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-align: center;
+  color: var(--lob-text);
+  text-shadow: 0 2px 4px rgba(0, 0, 0, 0.5);
+}
+
+.lobby-hint {
+  margin: 0;
+  font-family: "DM Sans", "Arial", sans-serif;
+  font-size: clamp(12px, 0.9vw, 16px);
+  text-align: center;
+  color: var(--lob-dim);
+}
+
+.lobby-input {
+  box-sizing: border-box;
+  width: min(300px, 78vw);
+  min-height: clamp(44px, 4.8vh, 56px);
+  padding: 8px 12px;
+
+  border: 2px solid var(--lob-accent);
+  border-radius: 8px;
+  background: #1a1a1a;
+  color: #ffffff;
+  font-family: "DM Sans", "Arial", sans-serif;
+  font-size: clamp(15px, 1.1vw, 21px);
+  text-align: center;
+
+  /* Text fields stay selectable even though the screen is not. */
+  user-select: text;
+  -webkit-user-select: text;
+  touch-action: auto;
+}
+
+.lobby-input[readonly] {
+  opacity: 0.85;
+  border-color: color-mix(in srgb, var(--lob-accent) 55%, transparent);
+}
+
+.lobby-input--code {
+  width: min(250px, 60vw);
+  min-height: clamp(52px, 5.6vh, 64px);
+  font-size: clamp(22px, 1.8vw, 32px);
+  font-weight: 700;
+  letter-spacing: 0.3em;
+  text-indent: 0.3em;
+}
+
+.lobby-input:focus {
+  outline: 2px solid color-mix(in srgb, var(--lob-accent) 55%, transparent);
+  outline-offset: 2px;
+}
+
+/* --- checkbox ------------------------------------------------------------ */
+
+.lobby-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  border-radius: 12px;
+  cursor: pointer;
+}
+
+.lobby-check:hover {
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.lobby-check__input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.lobby-check__box {
+  position: relative;
+  display: inline-block;
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  border: 2px solid var(--lob-faint);
+  background: color-mix(in srgb, var(--lob-surface-alt) 75%, transparent);
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease;
+}
+
+.lobby-check__input:checked + .lobby-check__box {
+  border-color: var(--lob-accent);
+  background: color-mix(in srgb, var(--lob-accent) 25%, transparent);
+}
+
+.lobby-check__input:checked + .lobby-check__box::after {
+  content: "✓";
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--lob-accent);
+}
+
+.lobby-check__input:focus-visible + .lobby-check__box {
+  outline: 2px solid var(--lob-accent);
+  outline-offset: 3px;
+}
+
+.lobby-check__label {
+  font-family: "DM Sans", "Arial", sans-serif;
+  font-size: clamp(14px, 1.05vw, 19px);
+}
+
+/* --- waiting room -------------------------------------------------------- */
+
+/*
+ * Two columns on a regular screen: room info + host controls on the left, the
+ * player list on the right, with a gap between them. Narrow screens collapse to
+ * one column (see the media query at the bottom), stacking the players below.
+ *
+ * `align-items: center` lines the two columns up on their vertical midpoints,
+ * so the shorter one does not hug the top while the other runs long.
+ * `justify-items: center` centres each column's contents in its own track.
+ */
+.lobby-waiting {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: center;
+  justify-items: center;
+  column-gap: clamp(28px, 5vw, 72px);
+  width: min(960px, 100%);
+  max-height: 100%;
+  overflow-y: auto;
+  padding-bottom: 8px;
+}
+
+/* Left column: room code, hint and the host controls, stacked. */
+.lobby-side {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: clamp(8px, 1.4vh, 16px);
+  width: 100%;
+  min-width: 0;
+}
+
+.lobby-roomcode {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+.lobby-roomcode__label {
+  font-family: "DM Sans", "Arial", sans-serif;
+  font-size: clamp(14px, 1.05vw, 19px);
+  color: var(--lob-dim);
+}
+
+.lobby-roomcode__value {
+  font-size: clamp(24px, 2.2vw, 38px);
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: var(--lob-accent);
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.55);
+}
+
+.lobby-players {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  /* The grid row already spaces it from the room info. */
+  margin-top: 0;
+}
+
+.lobby-player-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  width: min(460px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.lobby-player {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  border-radius: 10px;
+
+  background: color-mix(in srgb, var(--lob-surface) 72%, transparent);
+  border: 1px solid color-mix(in srgb, var(--lob-primary) 20%, transparent);
+  font-family: "DM Sans", "Arial", sans-serif;
+  font-size: clamp(14px, 1.05vw, 19px);
+}
+
+.lobby-player__name {
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lobby-player__status {
+  flex: 0 0 auto;
+  font-size: 0.85em;
+}
+
+.lobby-player__you {
+  flex: 0 0 auto;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--lob-accent) 22%, transparent);
+  color: var(--lob-accent);
+  font-size: 0.78em;
+  font-weight: 700;
+}
+
+.lobby-player__remove {
+  flex: 0 0 auto;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: 50%;
+  border: 2px solid #e74c3c;
+  background: rgba(0, 0, 0, 0.6);
+  color: #e74c3c;
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  transition: transform 120ms ease;
+}
+
+.lobby-player__remove:hover {
+  transform: scale(1.12);
+}
+
+.lobby-controls {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: clamp(10px, 1.6vw, 20px);
+  margin-top: clamp(6px, 1.2vh, 16px);
+  width: 100%;
+}
+
+.lobby-stepper {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.lobby-stepper__label {
+  font-family: "DM Sans", "Arial", sans-serif;
+  font-size: clamp(12px, 0.9vw, 16px);
+  letter-spacing: 0.06em;
+  color: var(--lob-dim);
+}
+
+.lobby-stepper__row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.lobby-stepper__value {
+  min-width: 2ch;
+  text-align: center;
+  font-size: clamp(20px, 1.7vw, 28px);
+  font-weight: 700;
+  color: var(--lob-accent);
+  font-variant-numeric: tabular-nums;
+}
+
+.lobby-arrow {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: clamp(38px, 3.2vw, 50px);
+  height: clamp(38px, 3.2vw, 50px);
+
+  border: 2px solid color-mix(in srgb, var(--lob-primary) 85%, transparent);
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.8);
+  color: #ffffff;
+  font: inherit;
+  font-size: clamp(16px, 1.3vw, 22px);
+  font-weight: 700;
+  cursor: pointer;
+  transition:
+    transform 120ms ease,
+    opacity 140ms ease;
+}
+
+.lobby-arrow:hover:not(:disabled) {
+  transform: scale(1.07);
+}
+
+.lobby-arrow:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.lobby-arrow:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--lob-primary) 60%, transparent);
+  outline-offset: 3px;
+}
+
+/* --- public rooms -------------------------------------------------------- */
+
+.lobby-public {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: clamp(8px, 1.4vh, 16px);
+  width: min(560px, 100%);
+  max-height: 100%;
+  min-height: 0;
+}
+
+.lobby-room-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  overflow-y: auto;
+  padding: 4px 0 8px;
+}
+
+/* --- toast --------------------------------------------------------------- */
+
+.lobby-toast {
+  position: absolute;
+  left: 50%;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 26px);
+  transform: translateX(-50%);
+
+  max-width: min(900px, 86vw);
+  padding: 10px 20px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--lob-primary) 45%, transparent);
+  background: rgba(12, 16, 22, 0.94);
+  color: var(--lob-text);
+  font-family: "DM Sans", "Arial", sans-serif;
+  font-size: clamp(14px, 1.05vw, 19px);
+  text-align: center;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.5);
+  pointer-events: none;
+  animation: lobby-toast-in 180ms ease-out;
+}
+
+@keyframes lobby-toast-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 8px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+
+/* --- quick-chat wheel ---------------------------------------------------- */
+
+.lobby-wheel {
+  position: fixed;
+  right: calc(env(safe-area-inset-right, 0px) + 28px);
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 28px);
+  z-index: 35;
+  pointer-events: none;
+}
+
+.lobby-wheel__trigger {
+  pointer-events: auto;
+  width: 72px;
+  height: 72px;
+  padding: 0;
+
+  border: 2px solid rgba(255, 255, 255, 0.5);
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.5);
+  color: #ffffff;
+  font-size: 30px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0.75;
+  transition:
+    background-color 140ms ease,
+    opacity 140ms ease,
+    transform 140ms ease;
+}
+
+.lobby-wheel__trigger:hover,
+.lobby-wheel.is-open .lobby-wheel__trigger {
+  background: rgba(255, 255, 255, 0.85);
+  opacity: 1;
+}
+
+.lobby-wheel__menu {
+  position: absolute;
+  /* Pills open leftward, away from the screen edge, and stay clear of the
+     top of the viewport even with the talk pill in the stack. */
+  right: 96px;
+  bottom: 0;
+  display: flex;
+  flex-direction: column-reverse;
+  gap: 6px;
+  max-height: min(70vh, 520px);
+  overflow-y: auto;
+  pointer-events: none;
+}
+
+.lobby-wheel__menu[hidden] {
+  display: none;
+}
+
+.lobby-wheel__pill {
+  pointer-events: auto;
+  box-sizing: border-box;
+  min-width: 150px;
+  min-height: 42px;
+  padding: 0 16px;
+
+  border: 2px solid rgba(255, 255, 255, 0.9);
+  border-radius: 18px;
+  background: rgba(14, 17, 22, 0.92);
+  color: #ffffff;
+  font-family: "DM Sans", "Arial", sans-serif;
+  font-size: 17px;
+  text-align: center;
+  white-space: nowrap;
+  cursor: pointer;
+
+  box-shadow:
+    0 8px 18px rgba(0, 0, 0, 0.45),
+    0 0 18px rgba(255, 255, 255, 0.12);
+
+  /* Staggered entrance, mirroring the old per-pill fan-out. */
+  animation: lobby-wheel-in 180ms cubic-bezier(0.34, 1.2, 0.64, 1) both;
+  animation-delay: var(--stagger, 0ms);
+}
+
+.lobby-wheel__pill:hover,
+.lobby-wheel__pill.is-hovered {
+  background: color-mix(
+    in srgb,
+    var(--lob-primary) 55%,
+    rgba(14, 17, 22, 0.92)
+  );
+}
+
+.lobby-wheel__pill--ptt {
+  min-height: 64px;
+  white-space: normal;
+  line-height: 1.2;
+  font-size: 15px;
+  order: 1;
+}
+
+.lobby-wheel__pill--ptt.is-active {
+  background: color-mix(in srgb, #e74c3c 55%, rgba(14, 17, 22, 0.92));
+  border-color: #ff8f85;
+}
+
+@keyframes lobby-wheel-in {
+  from {
+    opacity: 0;
+    transform: translateX(-18px) scale(0.85);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
+/* --- incoming chat ------------------------------------------------------- */
+
+.lobby-chat-messages {
+  position: fixed;
+  left: calc(env(safe-area-inset-left, 0px) + 24px);
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 128px);
+  z-index: 34;
+
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: min(300px, 60vw);
+  pointer-events: none;
+}
+
+.lobby-chat-message {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 10px 12px 10px 14px;
+  border-radius: 12px;
+
+  background: color-mix(in srgb, var(--msg-surface, #151922) 92%, transparent);
+  border-left: 4px solid var(--msg-other, #4aa8c0);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.42);
+
+  opacity: 0;
+  transform: translateX(-40px);
+  transition:
+    opacity 220ms ease,
+    transform 220ms cubic-bezier(0.34, 1.2, 0.64, 1);
+}
+
+.lobby-chat-message.is-me {
+  border-left-color: var(--msg-me, #10b981);
+}
+
+.lobby-chat-message.is-in {
+  opacity: 1;
+  transform: translateX(0);
+}
+
+.lobby-chat-message.is-leaving {
+  opacity: 0;
+  transform: translateX(-20px);
+}
+
+.lobby-chat-message__name {
+  font-family: "Outfit", "Arial", sans-serif;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.1;
+  color: var(--msg-other, #4aa8c0);
+}
+
+.lobby-chat-message.is-me .lobby-chat-message__name {
+  color: var(--msg-me, #10b981);
+}
+
+.lobby-chat-message__text {
+  font-family: "DM Sans", "Arial", sans-serif;
+  font-size: 16px;
+  line-height: 1.25;
+  color: #ffffff;
+  overflow-wrap: anywhere;
+}
+
+/* --- narrow screens ------------------------------------------------------ */
+
+/*
+ * Below this width the two halves no longer fit side by side (the host controls
+ * alone need ~520px), so the waiting room stacks: room info and controls first,
+ * then the player list underneath.
+ */
+@media (max-width: 900px) {
+  .lobby-waiting {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: clamp(14px, 2.4vh, 26px);
+  }
+}
+
+@media (max-width: 720px) {
+  .lobby-form--join {
+    flex-direction: column;
+    align-items: center;
+  }
+
+  .lobby-wheel {
+    right: 14px;
+    bottom: 14px;
+  }
+
+  .lobby-wheel__trigger {
+    width: 60px;
+    height: 60px;
+    font-size: 24px;
+  }
+
+  .lobby-wheel__menu {
+    right: 76px;
+  }
+
+  .lobby-chat-messages {
+    left: 14px;
+    bottom: 96px;
+    max-width: 66vw;
+  }
+
+  .lobby-header {
+    padding-top: clamp(62px, 9vh, 96px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lobby-btn,
+  .lobby-arrow,
+  .lobby-back,
+  .lobby-wheel__trigger,
+  .lobby-player__remove,
+  .lobby-chat-message {
+    transition: none;
+  }
+  .lobby-btn:hover:not(:disabled),
+  .lobby-arrow:hover:not(:disabled),
+  .lobby-back:hover,
+  .lobby-player__remove:hover {
+    transform: none;
+  }
+  .lobby-wheel__pill,
+  .lobby-toast {
+    animation: none;
+  }
+}

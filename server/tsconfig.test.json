@@ -2,6 +2,10 @@
   "extends": "./tsconfig.json",
   "compilerOptions": {
     "noEmit": true,
+    // Transpile file-by-file under Jest. Building a full TS program in every
+    // worker costs hundreds of MB and gets workers OOM-killed on small
+    // machines; `npm run type-check` remains the type-correctness gate.
+    "isolatedModules": true,
     "types": ["node", "jest"],
     "paths": {
       "@shared/*": ["../shared/*"]

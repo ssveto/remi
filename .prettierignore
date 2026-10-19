@@ -16,6 +16,9 @@ yarn.lock
 *.min.js
 *.min.css
 
+# Static hosting config (Cloudflare `_headers` syntax, no Prettier parser)
+public/_headers
+
 # Logs
 *.log
 

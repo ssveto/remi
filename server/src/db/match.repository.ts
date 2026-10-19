@@ -13,6 +13,11 @@ interface RecordMatchInput {
   gameLengthSeconds: number | null;
   totalTurns: number | null;
   participants: PersistMatchParticipantInput[];
+  /**
+   * When the match was played. Defaults to now — set only when importing a
+   * match that already happened (e.g. the demo seeder).
+   */
+  playedAt?: Date;
 }
 
 export async function recordMatch(input: RecordMatchInput) {
@@ -109,6 +114,7 @@ export async function recordMatch(input: RecordMatchInput) {
         winnerDisplayName: positioned[0].displayName,
         gameLengthSeconds: input.gameLengthSeconds,
         totalTurns: input.totalTurns,
+        ...(input.playedAt ? { playedAt: input.playedAt } : {}),
       })
       .returning({ id: matches.id });
 
@@ -255,6 +261,11 @@ export async function getLeaderboardByWins(limit = 50) {
   }));
 }
 export async function getLeaderboardByElo(limit = 50) {
+  // NB: `${players.id}` inside a raw `sql` template renders as an *unqualified*
+  // `"id"`. Inside the correlated subquery that binds to `matches.id`, not the
+  // outer player row — the condition became `winner_id = id`, which matched
+  // nothing and reported 0 wins for every entry. Qualify it explicitly.
+  const playerIdRef = sql.raw(`"players"."id"`);
   const rows = await db
     .select({
       playerId: players.id,
@@ -264,7 +275,7 @@ export async function getLeaderboardByElo(limit = 50) {
       // matching getLeaderboardByWins so the two metrics agree.
       wins: sql<number>`(
         SELECT count(*)::int FROM ${matches} m
-        WHERE m."winner_id" = ${players.id}
+        WHERE m."winner_id" = ${playerIdRef}
           AND (
             SELECT count(*)::int FROM ${matchParticipants} mp2
             WHERE mp2."match_id" = m."id"

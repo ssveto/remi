@@ -1,5 +1,15 @@
 // client/lib/layout-manager.ts
-import { BASE_CARD_WIDTH, BASE_CARD_HEIGHT } from "./utils";
+
+/**
+ * Card size in game pixels. The card atlas is authored at exactly this size,
+ * so every card is sampled 1:1 under FilterMode.NEAREST. Keep it integral:
+ * fractional display sizes make NEAREST drop texels unevenly (shimmer on card
+ * borders) and would require the atlas to be resampled.
+ */
+export const CARD_RASTER = {
+  width: 110,
+  height: 156,
+} as const;
 
 export interface LayoutMetrics {
   /** Visible area in game coordinates (design pixels) */
@@ -193,9 +203,14 @@ export class LayoutManager {
     // 4. UI scaling (unchanged)
     const uiScale = isTablet || isMobile ? 1 : 0.9;
     const handVerticalFraction = isMobile ? 0.8 : 0.8;
-    const cardWidth = Math.round(BASE_CARD_WIDTH * uiScale);
-    const cardHeight = Math.round(BASE_CARD_HEIGHT * uiScale);
-    const handGap = Math.round(cardWidth * 1.1);
+    const cardWidth = CARD_RASTER.width;
+    const cardHeight = CARD_RASTER.height;
+    // Hand spacing is the step between card origins, so it must match the
+    // drawn card width for the cards to sit edge-to-edge (as they always have).
+    // It used to be `cardWidth * 1.1` because the sprites were drawn 10% wider;
+    // now that they draw at exactly `cardWidth`, multiplying here would leave
+    // an 11px gap.
+    const handGap = cardWidth;
     const gap = Math.round(50 * uiScale);
     const fontSize = {
       tiny: Math.round(22 * uiScale),

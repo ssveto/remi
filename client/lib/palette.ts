@@ -435,6 +435,14 @@ export interface UiColors {
     back: string;
     start: string;
   };
+  /** Raised panel / card backgrounds (DOM tables, settings panels). */
+  surface: string;
+  surfaceAlt: string;
+  /** Curated accent for highlights (medals, headings, focus rings). */
+  gold: string;
+  accent: string;
+  /** Accent at low alpha, for CSS borders and tints. */
+  border: string;
 }
 
 export function uiColors(): UiColors {
@@ -454,5 +462,10 @@ export function uiColors(): UiColors {
       back: "#757575",
       start: hex(p.primary),
     },
+    surface: hex(p.surface),
+    surfaceAlt: hex(p.surfaceAlt),
+    gold: hex(p.gold),
+    accent: hex(p.primary),
+    border: rgbaCss(p.primary, 0.35),
   };
 }

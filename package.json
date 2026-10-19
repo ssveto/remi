@@ -19,7 +19,19 @@
     "format:check": "prettier --check .",
     "bench:ai": "tsx bench/ai-bench.ts",
     "bench:state": "LOG_LEVEL=silent tsx bench/state-bench.ts",
-    "format": "prettier --write ."
+    "bench:load:http": "tsx bench/load-http.ts",
+    "bench:load:socket": "tsx bench/load-socket.ts",
+    "bench:browser": "tsx bench/browser-perf.ts",
+    "bench:loop": "tsx bench/game-loop.ts",
+    "bench:loop:attribute": "tsx bench/loop-attribute.ts",
+    "bench:loop:multiplayer": "tsx bench/loop-multiplayer.ts",
+    "bench:menu-cost": "tsx bench/menu-engine-cost.ts",
+    "bench:icon-cost": "tsx bench/icon-graphics-cost.ts",
+    "bench:icon-bake": "tsx bench/icon-bake-probe.ts",
+    "bench:all": "npm run bench:state && npm run bench:ai && npm run bench:load:http && npm run bench:load:socket && npm run bench:browser",
+    "assets:cards": "node scripts/build-card-atlas.mjs",
+    "format": "prettier --write .",
+    "db:seed:demo": "cd server && tsx scripts/seed-demo.ts"
   },
   "devDependencies": {
     "@cloudflare/vite-plugin": "^1.39.0",

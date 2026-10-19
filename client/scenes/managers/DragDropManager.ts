@@ -344,15 +344,19 @@ export class DragDropManager {
     gameObject.setDepth(DEPTHS.CARDS);
 
     this.isDragging = false;
+
+    const wasDropped = gameObject.getData("wasDropped");
+    gameObject.setData("wasDropped", false);
+
+    // A drop handler has already reflowed the hand for its new state (reorder,
+    // discard or meld). Reflowing again here starts a second tween batch on the
+    // same sprites while the first is still animating, which makes the cards
+    // visibly re-ease mid-flight. Only the "dropped nowhere" case needs it.
+    if (wasDropped) return;
+
     this.callbacks.updateHandDisplay?.();
     this.callbacks.updateHandDropZones?.();
-
-    // Snap back if not dropped on valid zone
-    if (!gameObject.getData("wasDropped")) {
-      this.snapBack(gameObject, false);
-    }
-
-    gameObject.setData("wasDropped", false);
+    this.snapBack(gameObject, false);
   }
 
   private onDrop(

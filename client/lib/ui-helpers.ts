@@ -38,7 +38,7 @@ const DISABLED = {
 
 /**
  * A button container returned by {@link UIHelpers.createButton}. The helper
- * attaches these members so callers (e.g. MenuScene) can update the button
+ * attaches these members so callers can update the button
  * live without reaching through `any`.
  */
 export interface UIButtonContainer extends Phaser.GameObjects.Container {

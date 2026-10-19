@@ -3,16 +3,15 @@ import express, { RequestHandler } from "express";
 import { createServer } from "http";
 import { Server, Socket } from "socket.io";
 import cors from "cors";
-import fs from "node:fs";
+import compression from "compression";
 import { GameServer } from "./game-server";
 import path from "node:path";
 import helmet from "helmet";
 import rateLimit from "express-rate-limit";
 import { Request, Response, NextFunction } from "express";
-import { ENV, SERVER_ROOT, AVATAR_UPLOAD_PATH } from "./config/env";
+import { ENV, SERVER_ROOT } from "./config/env";
 import logger from "./utils/logger";
 import { pool } from "./db";
-import multer from "multer";
 import {
   getLeaderboardByWins,
   getMatchHistoryByPlayer,
@@ -24,13 +23,11 @@ import {
   getStatsByPlayerId,
   setChatWheel,
   updateDisplayName,
-  getAvatarUrl,
-  updateAvatarUrl,
-  clearAvatarUrl,
 } from "./db/player.repository";
 import cookieParser from "cookie-parser";
 import passport from "passport";
 import authRoutes from "./auth/routes";
+import devAuthRoutes from "./auth/dev-routes";
 import "./auth/passport";
 import {
   disconnectExpiredTokenSockets,
@@ -40,43 +37,18 @@ import { requireAuth } from "./middleware/auth";
 import { verify, sign } from "./auth/jwt";
 import { createError, ErrorCode } from "../../shared/index";
 import { sanitizeChatMessage, sanitizePlayerName } from "./utils/sanitize";
-import sharp from "sharp";
-
-type AvatarImageType = "jpeg" | "png" | "webp";
-
-function detectImageType(buf: Buffer): AvatarImageType | null {
-  if (buf.length < 12) return null;
-  // JPEG: FF D8 FF
-  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return "jpeg";
-  // PNG: 89 50 4E 47 0D 0A 1A 0A
-  if (
-    buf[0] === 0x89 &&
-    buf[1] === 0x50 &&
-    buf[2] === 0x4e &&
-    buf[3] === 0x47 &&
-    buf[4] === 0x0d &&
-    buf[5] === 0x0a &&
-    buf[6] === 0x1a &&
-    buf[7] === 0x0a
-  )
-    return "png";
-  // WebP: "RIFF....WEBP"
-  if (
-    buf[0] === 0x52 &&
-    buf[1] === 0x49 &&
-    buf[2] === 0x46 &&
-    buf[3] === 0x46 &&
-    buf[8] === 0x57 &&
-    buf[9] === 0x45 &&
-    buf[10] === 0x42 &&
-    buf[11] === 0x50
-  )
-    return "webp";
-  return null;
-}
+import {
+  servePrecompressed,
+  setClientCacheHeaders,
+} from "./http/static-assets";
+import { registerAvatarRoutes } from "./http/avatar-upload";
 
 export function createGameApp() {
   const app = express();
+  // Compress every response (API JSON, built JS/CSS and the SPA shell). The
+  // default `compressible` filter skips already-compressed media (PNG, woff2,
+  // m4a), so the card atlas and fonts are passed through untouched.
+  app.use(compression() as RequestHandler);
   // Number = exact count of trusted reverse proxies in front of us.
   // Express then takes the Nth-from-right of X-Forwarded-For, which a client
   // cannot inject past. 0 (default) = not behind a proxy; req.ip falls back
@@ -132,19 +104,6 @@ export function createGameApp() {
   app.use(passport.initialize() as RequestHandler);
   app.use(cookieParser());
 
-  const avatarUpload = multer({
-    storage: multer.memoryStorage(),
-    limits: { fileSize: 5 * 1024 * 1024 },
-    fileFilter: (_req, file, cb) => {
-      const allowed = ["image/jpeg", "image/png", "image/webp"];
-      if (allowed.includes(file.mimetype)) {
-        cb(null, true);
-      } else {
-        cb(new Error("Only JPEG, PNG, and WebP images are allowed"));
-      }
-    },
-  });
-
   // Custom header CSRF protection for state-changing routes. The value is
   // checked, not just presence: a cross-site form cannot set a custom header,
   // and a random value is not enough to pass.
@@ -162,6 +121,9 @@ export function createGameApp() {
   });
 
   app.use("/api", authRoutes);
+  // Development-only passwordless login. The router itself refuses to act
+  // unless DEV_AUTH_ENABLED is set and NODE_ENV !== production.
+  app.use("/api", devAuthRoutes);
 
   const requestLogger = (req: Request, res: Response, next: NextFunction) => {
     const timestamp = new Date().toISOString();
@@ -341,6 +303,7 @@ export function createGameApp() {
             queued: pool.queueDepth(),
             active: pool.activeCount(),
             idle: pool.idleCount(),
+            timing: pool.timingStats(),
           }
         : null,
       timestamp: new Date().toISOString(),
@@ -444,154 +407,7 @@ export function createGameApp() {
     },
   );
 
-  const avatarUploadLimiter = rateLimit({
-    windowMs: 10 * 60 * 1000, // 10 minutes
-    max: 5, // 5 uploads per IP per window
-    standardHeaders: true,
-    legacyHeaders: false,
-    message: { error: "Too many avatar uploads, please try later." },
-  });
-
-  app.post(
-    "/api/players/me/avatar",
-    avatarUploadLimiter,
-    requireAuth,
-    (req, res) => {
-      avatarUpload.single("avatar")(req, res, async (err) => {
-        if (err) {
-          res
-            .status(400)
-            .json(createError(ErrorCode.INVALID_INPUT, err.message));
-          return;
-        }
-        if (!req.file) {
-          res
-            .status(400)
-            .json(createError(ErrorCode.INVALID_INPUT, "No file uploaded"));
-          return;
-        }
-
-        const buffer = req.file.buffer;
-        const detected = detectImageType(buffer);
-        if (!detected) {
-          res
-            .status(400)
-            .json(createError(ErrorCode.INVALID_INPUT, "Invalid image file"));
-          return;
-        }
-
-        const playerId = req.user!.playerId;
-        const filename = `avatar_${playerId}.webp`; // Step 2 + Step 5: forced extension + canonical format
-        const destPath = path.join(AVATAR_UPLOAD_PATH, filename);
-
-        try {
-          // Step 6: clean up any previous file with a different extension
-          const prevUrl = await getAvatarUrl(playerId);
-          if (prevUrl) {
-            const prevBasename = path.basename(prevUrl);
-            if (prevBasename !== filename) {
-              const prevPath = path.join(AVATAR_UPLOAD_PATH, prevBasename);
-              try {
-                await fs.promises.unlink(prevPath);
-              } catch {
-                /* already gone */
-              }
-            }
-          }
-
-          // Step 4: decode + validate dimensions + strip metadata + re-encode to WebP 256²
-          const image = sharp(buffer, { animated: false });
-          const meta = await image.metadata();
-          if (!meta.width || !meta.height) {
-            res
-              .status(400)
-              .json(createError(ErrorCode.INVALID_INPUT, "Unreadable image"));
-            return;
-          }
-          if (meta.width > 4096 || meta.height > 4096) {
-            // Decompression-bomb guard. The client already produces 256²; allow generous headroom only.
-            res
-              .status(400)
-              .json(
-                createError(
-                  ErrorCode.INVALID_INPUT,
-                  "Image dimensions too large",
-                ),
-              );
-            return;
-          }
-
-          const processed = await image
-            .resize(256, 256, { fit: "cover", position: "center" })
-            .webp({ quality: 82 })
-            .toBuffer();
-
-          await fs.promises.writeFile(destPath, processed);
-          const avatarUrl = `/uploads/avatars/${filename}?t=${Date.now()}`;
-          await updateAvatarUrl(playerId, avatarUrl);
-
-          const token = sign({
-            playerId,
-            accountId: req.user!.accountId,
-            displayName: req.user!.displayName,
-            avatarUrl,
-          });
-
-          res.json({ avatarUrl, accessToken: token });
-          for (const sock of io.sockets.sockets.values()) {
-            if (sock.data.playerId === playerId) {
-              sock.data.avatarUrl = avatarUrl;
-            }
-          }
-          gameServer.updatePlayerAvatarUrl(playerId, avatarUrl);
-        } catch (err) {
-          logger.error({ err }, "avatar upload failed");
-          res.status(500).json(createError(ErrorCode.INTERNAL_SERVER_ERROR));
-        }
-      });
-    },
-  );
-
-  app.delete("/api/players/me/avatar", requireAuth, async (req, res) => {
-    try {
-      const playerId = req.user!.playerId;
-
-      // Delete file from disk
-      const currentUrl = await getAvatarUrl(playerId);
-      if (currentUrl) {
-        const filename = path.basename(currentUrl);
-        const filePath = path.join(AVATAR_UPLOAD_PATH, filename);
-        try {
-          await fs.promises.unlink(filePath);
-        } catch {
-          /* file already gone */
-        }
-      }
-
-      // Clear DB
-      await clearAvatarUrl(playerId);
-
-      // Re-sign JWT without avatarUrl
-      const token = sign({
-        playerId,
-        accountId: req.user!.accountId,
-        displayName: req.user!.displayName,
-      });
-
-      // Update socket data + propagate
-      for (const sock of io.sockets.sockets.values()) {
-        if (sock.data.playerId === playerId) {
-          sock.data.avatarUrl = undefined;
-        }
-      }
-      gameServer.updatePlayerAvatarUrl(playerId, "");
-
-      res.json({ ok: true, accessToken: token });
-    } catch (err) {
-      logger.error({ err }, "avatar delete failed");
-      res.status(500).json(createError(ErrorCode.INTERNAL_SERVER_ERROR));
-    }
-  });
+  registerAvatarRoutes(app, { io, gameServer });
 
   app.get("/api/players/me/chat-wheel", requireAuth, async (req, res) => {
     try {
@@ -679,7 +495,15 @@ export function createGameApp() {
 
   // Serve built client
   const clientDist = path.resolve(SERVER_ROOT, "../client/dist");
-  app.use(express.static(clientDist));
+  // `npm run build` writes .br/.gz siblings next to each text asset
+  // (scripts/precompress-dist.mjs). Serving those means Brotli-11 quality with
+  // no per-request CPU — the middleware falls through when a sibling is absent.
+  app.use(servePrecompressed(clientDist));
+  app.use(
+    express.static(clientDist, {
+      setHeaders: (res, filePath) => setClientCacheHeaders(res, filePath),
+    }),
+  );
   app.use(
     "/uploads",
     express.static(path.resolve(SERVER_ROOT, "uploads"), {

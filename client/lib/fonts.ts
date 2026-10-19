@@ -5,7 +5,7 @@
  * @font-face declarations are in index.html.
  *
  * PreloadScene awaits document.fonts.load() per weight before starting
- * MenuScene, so the first Phaser canvas text render uses the correct font
+ * the menu shell, so the first canvas text render uses the correct font
  * (canvas text needs the font registered before add.text() is called,
  * otherwise it falls back to Arial with wrong metrics).
  *

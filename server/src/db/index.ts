@@ -5,8 +5,9 @@ import * as schema from "./schema";
 
 export const pool = new pg.Pool({
   connectionString: ENV.DATABASE_URL,
-  max: 25,
+  max: ENV.DATABASE_POOL_MAX,
   connectionTimeoutMillis: 5000,
+  idleTimeoutMillis: ENV.DATABASE_POOL_IDLE_TIMEOUT_MS,
   statement_timeout: 10000,
 });
 export const db = drizzle(pool, { schema });

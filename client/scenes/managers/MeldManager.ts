@@ -3,8 +3,13 @@ import * as Phaser from "phaser";
 import { Card } from "../../lib/card";
 import { CardData } from "../../../shared/types/socket-events";
 import { DEPTHS, ASSET_KEYS, COLORS } from "../common";
-import { LayoutManager, LayoutMetrics } from "../../lib/layout-manager";
-import { BASE_CARD_HEIGHT, BASE_CARD_WIDTH } from "../../lib/utils";
+import {
+  CARD_RASTER,
+  LayoutManager,
+  LayoutMetrics,
+} from "../../lib/layout-manager";
+import { planMeldSync } from "./meld-sync";
+import type { MeldUpdate } from "./meld-sync";
 
 // =============================================================================
 // CONSTANTS
@@ -126,8 +131,8 @@ export class MeldManager {
       },
       // ... include all other required LayoutMetrics fields
       uiScale: 1,
-      cardWidth: Math.round(BASE_CARD_WIDTH),
-      cardHeight: Math.round(BASE_CARD_HEIGHT),
+      cardWidth: CARD_RASTER.width,
+      cardHeight: CARD_RASTER.height,
       handVerticalFraction: 0.8,
       gap: 50,
       fontSize: { tiny: 22, small: 28, normal: 36, large: 52, score: 32 },
@@ -201,9 +206,12 @@ export class MeldManager {
     playerIndex: number,
     cards: Card[],
     meldIndex: number,
+    deferLayout = false,
+    spriteOverrides?: Map<string, Phaser.GameObjects.Image>,
   ): void {
     const { width, height } = this.scene.scale;
     const isMe = this.isMyMeld(playerIndex);
+    const isViewed = this.displayedOpponentMelds === playerIndex;
     const position = { x: 0, y: 0 };
 
     const meld: PlayerMeld = {
@@ -225,26 +233,17 @@ export class MeldManager {
           MELD_CONFIG.CARD_OVERLAP;
       const y = position.y;
 
-      const cardGO = this.scene.add.image(
-        x,
-        y,
-        ASSET_KEYS.CARDS,
-        this.getCardFrame(card),
-      );
-      cardGO
-        .setDisplaySize(
-          this.layoutMetrics.cardWidth,
-          this.layoutMetrics.cardHeight,
-        )
-        //.setScale(cardScale)
-        .setDepth(DEPTHS.CARDS + cardIndex)
-        .setData("cardId", card.id) // <--- CRITICAL FIX: This links the visual to the logic
-        .setInteractive({ draggable: false }); // Good practice to ensure meld cards aren't draggable
-
-      // If it's an opponent meld, hide the card initially
-      if (!isMe) {
-        cardGO.setVisible(false);
+      const override = spriteOverrides?.get(card.id);
+      let cardGO: Phaser.GameObjects.Image;
+      if (override) {
+        this.normalizeAdoptedSprite(override, card, x, y, cardIndex);
+        cardGO = override;
+      } else {
+        cardGO = this.createMeldCardSprite(card, x, y, cardIndex);
       }
+
+      // If it's an opponent meld, hide the card unless it is being viewed
+      cardGO.setVisible(isMe || isViewed);
 
       meld.cards.push(cardGO);
     });
@@ -257,8 +256,8 @@ export class MeldManager {
       playerIndex,
     );
 
-    // If it's an opponent meld, hide the drop zone initially
-    if (!isMe) {
+    // If it's an opponent meld, hide the drop zone unless it is being viewed
+    if (!isMe && !isViewed) {
       dropZone.setVisible(false);
       highlight.setVisible(false);
     }
@@ -270,7 +269,59 @@ export class MeldManager {
     const playerMelds = this.allPlayerMelds.get(playerIndex) || [];
     playerMelds.push(meld);
     this.allPlayerMelds.set(playerIndex, playerMelds);
-    this.repositionMeldsForPlayer(playerIndex);
+    // Batch callers reposition once at the end: repositioning after every push
+    // makes building M melds O(M^2) in card/drop-zone churn.
+    if (!deferLayout) this.repositionMeldsForPlayer(playerIndex);
+  }
+
+  private createMeldCardSprite(
+    card: Card,
+    x: number,
+    y: number,
+    cardIndex: number,
+  ): Phaser.GameObjects.Image {
+    return this.scene.add
+      .image(x, y, ASSET_KEYS.CARDS, this.getCardFrame(card))
+      .setDisplaySize(
+        this.layoutMetrics.cardWidth,
+        this.layoutMetrics.cardHeight,
+      )
+      .setDepth(DEPTHS.CARDS + cardIndex)
+      .setData("cardId", card.id)
+      .setInteractive({ draggable: false });
+  }
+
+  /**
+   * Normalize a hand sprite adopted into a meld so it matches exactly what
+   * createMeldCardSprite would have produced.
+   */
+  private normalizeAdoptedSprite(
+    cardGO: Phaser.GameObjects.Image,
+    card: Card,
+    x: number,
+    y: number,
+    cardIndex: number,
+  ): void {
+    this.scene.tweens.killTweensOf(cardGO);
+    cardGO.removeAllListeners();
+    cardGO
+      .setPosition(x, y)
+      .setOrigin(0.5, 0.5)
+      .setDisplaySize(
+        this.layoutMetrics.cardWidth,
+        this.layoutMetrics.cardHeight,
+      )
+      .setAlpha(1)
+      .setDepth(DEPTHS.CARDS + cardIndex)
+      .setData("cardId", card.id)
+      .setData("isSelected", false);
+    cardGO.clearTint();
+
+    try {
+      this.scene.input.setDraggable(cardGO, false);
+    } catch (e) {
+      // Ignore
+    }
   }
 
   /**
@@ -471,7 +522,7 @@ export class MeldManager {
       }
     });
 
-    this.recreateMeldDropZone(meld);
+    this.updateMeldDropZone(meld);
     this.config.showMessage("Joker replaced and returned to hand!");
 
     return {
@@ -591,26 +642,120 @@ export class MeldManager {
   // ===========================================================================
 
   /**
-   * Clear all melds and rebuild from server state
+   * Reconcile meld visuals with a full server snapshot.
+   *
+   * Unchanged melds keep their sprites; only cards that actually appeared or
+   * disappeared are created or destroyed.
    */
   updateFromServerState(
     players: Array<{ id: string; melds: CardData[][] }>,
     myPlayerId: string,
     convertCards: (cards: CardData[]) => Card[],
   ): void {
-    // Clear existing meld displays
-    this.clearAllMelds();
-
-    // Recreate melds for all players
-    players.forEach((player, playerIndex) => {
-      this.allPlayerMelds.set(playerIndex, []);
-
-      player.melds.forEach((meld: CardData[], meldIndex: number) => {
-        const cards = convertCards(meld);
-        // Use 0 for "me" index when it's my melds
-        this.createMeldVisual(playerIndex, cards, meldIndex);
+    // Drop player slots that no longer exist on the table.
+    Array.from(this.allPlayerMelds.keys())
+      .filter((playerIndex) => playerIndex >= players.length)
+      .forEach((playerIndex) => {
+        this.clearPlayerMelds(playerIndex);
+        this.allPlayerMelds.delete(playerIndex);
       });
+
+    players.forEach((player, playerIndex) => {
+      this.syncPlayerMelds(
+        playerIndex,
+        player.melds.map((meld) => convertCards(meld)),
+      );
     });
+  }
+
+  /**
+   * Reconcile the melds of a single player.
+   *
+   * Used by the delta path: a mid-turn patch only changes the acting player's
+   * melds, so other players' sprites must not be touched.
+   */
+  updatePlayerFromServerState(
+    playerIndex: number,
+    melds: CardData[][],
+    convertCards: (cards: CardData[]) => Card[],
+  ): void {
+    this.syncPlayerMelds(
+      playerIndex,
+      melds.map((meld) => convertCards(meld)),
+    );
+  }
+
+  private syncPlayerMelds(playerIndex: number, desiredMelds: Card[][]): void {
+    const existing = this.allPlayerMelds.get(playerIndex) ?? [];
+    const plan = planMeldSync(
+      existing.map((meld) => ({
+        cardIds: meld.cards.map((cardGO) => cardGO.getData("cardId") as string),
+      })),
+      desiredMelds,
+    );
+
+    plan.update.forEach((update) => {
+      const meld = existing[update.meldIndex];
+      if (meld) this.applyMeldUpdate(meld, update);
+    });
+    plan.remove.forEach((meldIndex) => {
+      const meld = existing[meldIndex];
+      if (meld) this.destroyMeld(meld);
+    });
+    plan.create.forEach((created) => {
+      this.createMeldVisual(
+        playerIndex,
+        created.cards,
+        created.meldIndex,
+        true,
+      );
+    });
+
+    const melds = this.allPlayerMelds.get(playerIndex) ?? [];
+    this.allPlayerMelds.set(playerIndex, melds.slice(0, desiredMelds.length));
+    this.repositionMeldsForPlayer(playerIndex);
+  }
+
+  private applyMeldUpdate(meld: PlayerMeld, update: MeldUpdate): void {
+    const spritesById = new Map<string, Phaser.GameObjects.Image>();
+    meld.cards.forEach((cardGO) =>
+      spritesById.set(cardGO.getData("cardId") as string, cardGO),
+    );
+
+    update.removeCardIds.forEach((cardId) => {
+      const cardGO = spritesById.get(cardId);
+      if (!cardGO) return;
+      spritesById.delete(cardId);
+      this.destroyCardSafely(cardGO);
+    });
+
+    update.addCards.forEach((card, cardIndex) => {
+      spritesById.set(
+        card.id,
+        this.createMeldCardSprite(
+          card,
+          meld.position.x,
+          meld.position.y,
+          cardIndex,
+        ),
+      );
+    });
+
+    meld.cards = update.desiredCards
+      .map((card) => spritesById.get(card.id))
+      .filter((cardGO): cardGO is Phaser.GameObjects.Image => !!cardGO);
+    meld.cardData = [...update.desiredCards];
+    meld.meldIndex = update.meldIndex;
+
+    const visible =
+      this.isMyMeld(meld.meldOwner) ||
+      this.displayedOpponentMelds === meld.meldOwner;
+    meld.cards.forEach((cardGO) => {
+      this.scene.tweens.killTweensOf(cardGO);
+      cardGO.setVisible(visible);
+    });
+    meld.dropZone?.setVisible(visible);
+    meld.highlight?.setVisible(visible);
   }
 
   // ===========================================================================
@@ -622,11 +767,7 @@ export class MeldManager {
    */
   clearPlayerMelds(playerIndex: number): void {
     const melds = this.allPlayerMelds.get(playerIndex) || [];
-    melds.forEach((meld) => {
-      meld.cards.forEach((cardGO) => this.destroyCardSafely(cardGO));
-      meld.dropZone?.destroy();
-      meld.highlight?.destroy();
-    });
+    melds.forEach((meld) => this.destroyMeld(meld));
     this.allPlayerMelds.set(playerIndex, []);
   }
 
@@ -634,12 +775,8 @@ export class MeldManager {
    * Clear all melds
    */
   clearAllMelds(): void {
-    this.allPlayerMelds.forEach((melds, playerIndex) => {
-      melds.forEach((meld) => {
-        meld.cards.forEach((cardGO) => this.destroyCardSafely(cardGO));
-        meld.dropZone?.destroy();
-        meld.highlight?.destroy();
-      });
+    this.allPlayerMelds.forEach((melds) => {
+      melds.forEach((meld) => this.destroyMeld(meld));
     });
     this.allPlayerMelds.clear();
   }
@@ -651,13 +788,17 @@ export class MeldManager {
     const melds = this.allPlayerMelds.get(playerIndex) || [];
     const meldsToDestroy = melds.slice(keepCount);
 
-    meldsToDestroy.forEach((meld) => {
-      meld.cards.forEach((cardGO) => this.destroyCardSafely(cardGO));
-      meld.dropZone?.destroy();
-      meld.highlight?.destroy();
-    });
+    meldsToDestroy.forEach((meld) => this.destroyMeld(meld));
 
     this.allPlayerMelds.set(playerIndex, melds.slice(0, keepCount));
+  }
+
+  private destroyMeld(meld: PlayerMeld): void {
+    meld.cards.forEach((cardGO) => this.destroyCardSafely(cardGO));
+    meld.dropZone?.destroy();
+    meld.highlight?.destroy();
+    meld.dropZone = null;
+    meld.highlight = null;
   }
 
   /**
@@ -728,15 +869,15 @@ export class MeldManager {
       if (meld.meldIndex !== skipCardUpdateForMeldIndex) {
         this.updateMeldCardsPositions(meld, cardCount, newX, newY);
       } else {
-        // Still recreate the drop zone at the new position
-        this.recreateMeldDropZone(meld);
+        // Still update the drop zone at the new position
+        this.updateMeldDropZone(meld);
       }
       currentX += meldWidth + gap;
     }
   }
 
   /**
-   * Move cards and recreate drop zone for a single meld.
+   * Move cards and update the drop zone for a single meld.
    */
   private updateMeldCardsPositions(
     meld: PlayerMeld,
@@ -754,12 +895,15 @@ export class MeldManager {
     meld.cards.forEach((cardGO, idx) => {
       const cardX = baseX + idx * overlap;
       const cardY = baseY;
+      // A sync can land mid-animation; the rebuild path used to destroy the
+      // sprite, so make sure a stale tween cannot fight the server position.
+      this.scene.tweens.killTweensOf(cardGO);
       cardGO.setPosition(cardX, cardY);
       cardGO.setDepth(DEPTHS.CARDS + idx);
     });
 
-    // recreate drop zone and highlight
-    this.recreateMeldDropZone(meld);
+    // update drop zone and highlight in place
+    this.updateMeldDropZone(meld);
   }
 
   /**
@@ -786,20 +930,15 @@ export class MeldManager {
       : playerIndex === 0;
   }
 
-  private recreateMeldDropZone(meld: PlayerMeld): void {
-    if (meld.dropZone) {
-      meld.dropZone.destroy();
-      meld.dropZone = null;
-    }
-    if (meld.highlight) {
-      meld.highlight.destroy();
-      meld.highlight = null;
-    }
-
-    // No delay needed! We calculate based on logic, not animation.
-
+  private updateMeldDropZone(meld: PlayerMeld): void {
     const cardCount = meld.cards.length;
-    if (cardCount === 0) return;
+    if (cardCount === 0) {
+      meld.dropZone?.destroy();
+      meld.highlight?.destroy();
+      meld.dropZone = null;
+      meld.highlight = null;
+      return;
+    }
 
     // 1. Calculate Center based on Logic (not animation)
     // The first card is at 'meld.position.x'.
@@ -811,7 +950,6 @@ export class MeldManager {
       2;
     const centerX = meld.position.x + offset;
     const centerY = meld.position.y;
-    const cardScale = CARD_SCALE;
 
     const contentWidth =
       (cardCount - 1) *
@@ -822,16 +960,48 @@ export class MeldManager {
 
     const oheight =
       this.layoutMetrics.cardHeight + MELD_CONFIG.DROP_ZONE_PADDING * 2;
-    // 3. Create Highlight
-    const highlight = this.scene.add
-      .rectangle(centerX, centerY, owidth, oheight)
-      .setStrokeStyle(2, COLORS.SUCCESS, 0)
-      .setFillStyle(COLORS.SUCCESS, 0)
-      .setDepth(DEPTHS.CARDS - 1);
 
-    // 4. Create Drop Zone
-    const dropZone = this.scene.add
-      .zone(centerX, centerY, owidth, oheight)
+    if (!meld.dropZone || !meld.highlight) {
+      meld.dropZone?.destroy();
+      meld.highlight?.destroy();
+
+      // 2. Create Highlight
+      const highlight = this.scene.add
+        .rectangle(centerX, centerY, owidth, oheight)
+        .setStrokeStyle(2, COLORS.SUCCESS, 0)
+        .setFillStyle(COLORS.SUCCESS, 0)
+        .setDepth(DEPTHS.CARDS - 1);
+
+      // 3. Create Drop Zone
+      const dropZone = this.scene.add
+        .zone(centerX, centerY, owidth, oheight)
+        .setRectangleDropZone(owidth, oheight)
+        .setData({
+          zoneType: "MELD_TABLE",
+          meldIndex: meld.meldIndex,
+          playerIndex: meld.meldOwner,
+        });
+
+      // 4. Add Interaction Events
+      dropZone.on("dragenter", () => {
+        highlight.setStrokeStyle(3, COLORS.SUCCESS, 1);
+        highlight.setFillStyle(COLORS.SUCCESS, 0.2);
+      });
+
+      dropZone.on("dragleave", () => {
+        highlight.setStrokeStyle(2, COLORS.SUCCESS, 0);
+        highlight.setFillStyle(COLORS.SUCCESS, 0);
+      });
+
+      meld.dropZone = dropZone;
+      meld.highlight = highlight;
+      return;
+    }
+
+    // Update the existing zone and highlight in place.
+    meld.dropZone
+      .setPosition(centerX, centerY)
+      .setSize(owidth, oheight)
       .setRectangleDropZone(owidth, oheight)
       .setData({
         zoneType: "MELD_TABLE",
@@ -839,20 +1009,7 @@ export class MeldManager {
         playerIndex: meld.meldOwner,
       });
 
-    // 5. Add Interaction Events
-    dropZone.on("dragenter", () => {
-      highlight.setStrokeStyle(3, COLORS.SUCCESS, 1);
-      highlight.setFillStyle(COLORS.SUCCESS, 0.2);
-    });
-
-    dropZone.on("dragleave", () => {
-      highlight.setStrokeStyle(2, COLORS.SUCCESS, 0);
-      highlight.setFillStyle(COLORS.SUCCESS, 0);
-    });
-
-    // Assign back to meld
-    meld.dropZone = dropZone;
-    meld.highlight = highlight;
+    meld.highlight.setPosition(centerX, centerY).setSize(owidth, oheight);
   }
 
   private destroyCardSafely(cardGO: Phaser.GameObjects.Image): void {

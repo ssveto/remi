@@ -19,6 +19,23 @@ const AI_TIMEOUT_MS = 5_000;
 const AI_QUEUE_TIMEOUT_MS = 30_000;
 // Hard cap so a burst cannot grow the in-memory queue without bound.
 const MAX_QUEUE_LENGTH = 1_000;
+// Bounded ring buffers for timing stats, so /metrics stays O(1) in memory.
+const TIMING_SAMPLE_LIMIT = 200;
+
+export interface TimingSummary {
+  count: number;
+  min: number;
+  max: number;
+  mean: number;
+  p95: number;
+}
+
+export interface AIPoolTiming {
+  /** Worker compute time per task type, in milliseconds. */
+  compute: Record<string, TimingSummary | null>;
+  /** Time spent waiting for a free worker, in milliseconds. */
+  queueWait: TimingSummary | null;
+}
 
 interface QueueItem {
   task: AITaskData;
@@ -26,6 +43,7 @@ interface QueueItem {
   reject: (reason: unknown) => void;
   retriesLeft: number;
   timeoutMs: number;
+  enqueuedAt: number;
   queueTimer?: NodeJS.Timeout;
 }
 
@@ -47,6 +65,8 @@ export class AIWorkerPool {
   private queue: QueueItem[] = [];
   private activeTasks: Map<Worker, ActiveTask> = new Map();
   private destroyed = false;
+  private computeSamples: Map<string, number[]> = new Map();
+  private queueWaitSamples: number[] = [];
 
   constructor(maxWorkers?: number) {
     // Auto (0/undefined) caps at 4 workers: each worker is limited to 256 MB
@@ -90,6 +110,7 @@ export class AIWorkerPool {
         reject,
         retriesLeft: options?.retries ?? 1,
         timeoutMs: options?.timeout ?? AI_TIMEOUT_MS,
+        enqueuedAt: performance.now(),
       };
 
       // Starvation guard: if no worker picks this up in time, fail the task so
@@ -189,6 +210,8 @@ export class AIWorkerPool {
         this.processQueue();
         return;
       }
+
+      this.recordComputeTime(active.taskData.type, msg.computeTimeMs);
 
       active.resolve(msg);
       this.idleSet.add(worker);
@@ -365,6 +388,11 @@ export class AIWorkerPool {
         timeoutMs: item.timeoutMs,
       });
 
+      this.recordSample(
+        this.queueWaitSamples,
+        performance.now() - item.enqueuedAt,
+      );
+
       worker.postMessage(item.task);
     }
   }
@@ -394,4 +422,55 @@ export class AIWorkerPool {
   idleCount(): number {
     return this.idleWorkers.length;
   }
+
+  /** Compute-time and queue-wait aggregates for /metrics. */
+  timingStats(): AIPoolTiming {
+    const compute: Record<string, TimingSummary | null> = {};
+    for (const [type, samples] of this.computeSamples) {
+      compute[type] = summarize(samples);
+    }
+    return {
+      compute,
+      queueWait: summarize(this.queueWaitSamples),
+    };
+  }
+
+  private recordComputeTime(type: string, computeTimeMs?: number): void {
+    if (typeof computeTimeMs !== "number" || !isFinite(computeTimeMs)) return;
+    let samples = this.computeSamples.get(type);
+    if (!samples) {
+      samples = [];
+      this.computeSamples.set(type, samples);
+    }
+    this.recordSample(samples, computeTimeMs);
+  }
+
+  private recordSample(samples: number[], value: number): void {
+    samples.push(value);
+    if (samples.length > TIMING_SAMPLE_LIMIT) samples.shift();
+  }
+}
+
+function summarize(samples: number[]): TimingSummary | null {
+  if (samples.length === 0) return null;
+
+  const sorted = [...samples].sort((a, b) => a - b);
+  const sum = sorted.reduce((acc, v) => acc + v, 0);
+  // Nearest-rank p95 over the retained window.
+  const p95Index = Math.min(
+    sorted.length - 1,
+    Math.ceil(0.95 * sorted.length) - 1,
+  );
+
+  return {
+    count: sorted.length,
+    min: round(sorted[0]),
+    max: round(sorted[sorted.length - 1]),
+    mean: round(sum / sorted.length),
+    p95: round(sorted[p95Index]),
+  };
+}
+
+function round(value: number): number {
+  return Math.round(value * 100) / 100;
 }

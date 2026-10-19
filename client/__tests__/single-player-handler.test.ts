@@ -58,7 +58,7 @@ function makeHarness() {
       addCard: jest.fn(),
       setHand: jest.fn(),
       removeCard: jest.fn(() => null),
-      removeCardsByIds: jest.fn(),
+      removeCardsByIds: jest.fn(() => []),
       updateHandDisplay: jest.fn(),
       updateHandDropZones: jest.fn(),
       getCardFrame: jest.fn(() => 0),
@@ -204,7 +204,9 @@ describe("SinglePlayerHandler", () => {
         handSize: 15,
       });
 
-      expect(h.scene.finishingCardSprite.setVisible).toHaveBeenCalledWith(false);
+      expect(h.scene.finishingCardSprite.setVisible).toHaveBeenCalledWith(
+        false,
+      );
       expect(h.scene.handManager.addCard).toHaveBeenCalled();
     });
   });
@@ -252,6 +254,8 @@ describe("SinglePlayerHandler", () => {
         0,
         meld,
         0,
+        false,
+        expect.any(Map),
       );
       expect(h.scene.handManager.removeCardsByIds).toHaveBeenCalled();
       const ids = h.scene.handManager.removeCardsByIds.mock
@@ -264,7 +268,9 @@ describe("SinglePlayerHandler", () => {
     });
 
     it("bails out of add-to-meld when the target meld is missing", () => {
-      const errorSpy = jest.spyOn(console, "error").mockImplementation(() => {});
+      const errorSpy = jest
+        .spyOn(console, "error")
+        .mockImplementation(() => {});
       (h.scene.meldManager.getMeld as jest.Mock).mockReturnValue(null);
 
       (h.handler as any).onCardAddedToMeld({
@@ -301,7 +307,9 @@ describe("SinglePlayerHandler", () => {
 
     it("shows final results when the last round is over", () => {
       (h.handler as any).currentRound = 3; // totalRounds defaults to 3
-      (h.scene.getTotalScores as jest.Mock).mockReturnValue(new Map([[0, -40]]));
+      (h.scene.getTotalScores as jest.Mock).mockReturnValue(
+        new Map([[0, -40]]),
+      );
 
       (h.handler as any).onGameOver({
         type: GameEventType.GAME_OVER,

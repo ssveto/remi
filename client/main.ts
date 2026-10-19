@@ -1,147 +1,550 @@
 // client/main.ts
-import * as Phaser from "phaser";
-import { MenuScene } from "./scenes/menu-scene";
-import { ensureTheme, getActivePalette, hex, mix } from "./lib/palette";
-import { refreshColors } from "./scenes/common";
+//
+// Boot order is deliberate: the HTML menu is mounted FIRST, from data that needs
+// no Phaser (palette + session + fonts), and the engine is imported afterwards.
+// That makes the menu interactive in ~300ms instead of waiting for the 1.2MB
+// Phaser chunk to parse and evaluate (~2s on desktop, ~8.5s on a slow phone).
+// Phaser then fades in behind the HTML as a backdrop-only scene.
+import type * as PhaserNS from "phaser";
+import {
+  getMenuShell,
+  createGate,
+  hydrateMenuSession,
+  devSignIn,
+  signOutToShell,
+  type MenuShell,
+} from "./menu-shell";
+import { ensureTheme } from "./lib/palette";
+import { refreshColors, SCENE_KEYS } from "./scenes/common";
+import { signInWithGoogle, consumeAccessTokenFromHash } from "./lib/auth";
+import { createBackdrop2D, type Backdrop2D } from "./lib/backdrop-2d";
+import { getMenuCreatures } from "./lib/menu-creatures-2d";
+import { getThemePanel } from "./theme-panel";
+import { getDisplayChrome } from "./display-chrome";
+import type { NetworkManager } from "./lib/network-manager";
+import { setReturnToLobbyHandler } from "./lib/lobby-bridge";
+import {
+  installGameBridge,
+  requestGameStart,
+  type GameLaunchOptions,
+} from "./lib/game-bridge";
+import {
+  createSetupScreen,
+  type SinglePlayerConfig,
+} from "./single-player-setup";
 
-import { PreloadScene } from "./scenes/preload-scene";
+// An OAuth callback lands on `#accessToken=…`. Capture it before anything asks
+// who the player is, and before the engine exists — this used to run inside the
+// Phaser PreloadScene, which made signing in depend on the engine loading.
+consumeAccessTokenFromHash();
 
-import { UIScene } from "./scenes/UIScene";
-
-// Pick the random theme for this session before anything reads a colour.
+// Pick the random theme for this session before anything reads a colour. Both
+// the HTML shell and the backdrop read from this palette.
 ensureTheme();
 refreshColors();
 
-setTimeout(
-  () => document.getElementById("loading-overlay")?.classList.add("hidden"),
-  10000,
-);
+// ---------------------------------------------------------------------------
+// Backdrop first: the gradient, glow, stars and ambience are plain 2D work, so
+// they no longer wait for the engine. Phaser covers this canvas when the menu
+// hands over to a game scene (each of those draws its own backdrop).
+// ---------------------------------------------------------------------------
+const gameContainer = document.getElementById("game-container");
+let backdrop: Backdrop2D | null = null;
+if (gameContainer) {
+  backdrop = createBackdrop2D(gameContainer);
+  backdrop.setRunning(true);
+  // Both events feed the same position: on a touch screen a tap produces no
+  // `pointermove`, so listening only for movement left the face staring at the
+  // wisp until the finger was dragged.
+  const onPointer = (event: PointerEvent): void =>
+    backdrop?.pointer(event.clientX, event.clientY);
+  window.addEventListener("pointermove", onPointer, { passive: true });
+  window.addEventListener("pointerdown", onPointer, { passive: true });
+  const onResize = (): void =>
+    backdrop?.resize(window.innerWidth, window.innerHeight);
+  window.addEventListener("resize", onResize);
+  window.addEventListener("orientationchange", onResize);
+  window.addEventListener("pagehide", () => backdrop?.destroy(), {
+    once: true,
+  });
+}
 
-const config: Phaser.Types.Core.GameConfig = {
-  type: Phaser.WEBGL,
-  backgroundColor: hex(
-    mix(getActivePalette().base, getActivePalette().primary, 0.03),
-  ),
-  dom: { createContainer: true },
-  scene: [PreloadScene, MenuScene, UIScene],
-  powerPreference: "high-performance",
-  // Cap the loop at 60fps: the game is turn-based and 120/144Hz displays only
-  // burn GPU/CPU re-rendering identical frames.
-  fps: { target: 60, limit: 60 },
-  input: {
-    activePointers: 3,
-    touch: true,
-    smoothFactor: 0,
-    windowEvents: true,
+const shell: MenuShell = getMenuShell();
+/** Holds menu actions that need Phaser until the engine is ready. */
+const gate = createGate();
+
+// Fullscreen button, rotate overlay and the iOS install guide. Mounted before
+// the engine exists so every screen (menu, setup, lobby, settings) shares one
+// control — the old UIScene only existed while a Phaser scene was running.
+const displayChrome = getDisplayChrome();
+displayChrome.mount();
+
+let game: PhaserNS.Game | null = null;
+
+// ── Rules overlay (pure DOM, works before Phaser) ────────────────────────────
+function setRulesVisible(visible: boolean): void {
+  const overlay = document.getElementById("rules-overlay");
+  if (!overlay) return;
+  overlay.classList.toggle("hidden", !visible);
+  const scroll = document.getElementById("rules-scroll");
+  if (scroll) scroll.scrollTop = 0;
+}
+
+document.getElementById("rules-close-btn")?.addEventListener("click", () => {
+  setRulesVisible(false);
+});
+
+// ── Shell actions ────────────────────────────────────────────────────────────
+// `gate.run` queues the ones that need the engine, so a click during the first
+// second still lands once Phaser is up instead of being ignored.
+/**
+ * Start a match. `GameScene` is imported here so the largest scene in the
+ * project is only fetched when a game actually begins.
+ */
+async function launchGame(options: GameLaunchOptions): Promise<void> {
+  const instance = game;
+  if (!instance) return;
+
+  const { GameScene } = await import("./scenes/game-scene");
+
+  const existing = instance.scene.getScene(SCENE_KEYS.GAME);
+  if (existing) {
+    instance.scene.stop(SCENE_KEYS.GAME);
+    instance.scene.remove(SCENE_KEYS.GAME);
+  }
+  instance.scene.add(SCENE_KEYS.GAME, GameScene);
+  instance.scene.start(SCENE_KEYS.GAME, options);
+
+  // The match paints its own opaque backdrop, so the menu's 2D layer is
+  // completely hidden underneath it. Leaving it running means a second rAF
+  // loop repainting a full-viewport canvas (gradient, stars, particles, the
+  // crest/eyes/companion) every frame, plus an extra compositor layer blended
+  // under the transparent WebGL canvas — all of it invisible. Stop it for the
+  // duration of the match; `showMenu` restarts it.
+  backdrop?.setOverlay(null);
+  backdrop?.setVisible(false);
+
+  displayChrome.setGameActive(true);
+  // Phaser queues the scene start until its next step, so the pause-on-portrait
+  // check has to run again once the scene is actually active.
+  requestAnimationFrame(() => displayChrome.refresh());
+}
+
+/** Leave the match: tear the scene down and reveal the menu chrome again. */
+function showMenu(): void {
+  const instance = game;
+  if (instance) {
+    const running = instance.scene.getScene(SCENE_KEYS.GAME);
+    if (running) instance.scene.stop(SCENE_KEYS.GAME);
+  }
+  // No match any more: the fullscreen hint and pause-on-portrait do not apply.
+  displayChrome.setGameActive(false);
+  backdrop?.setVisible(true);
+  backdrop?.setOverlay(creatures);
+  shell.show();
+  // The shell is visible again, so the face has a measured anchor to sit on.
+  anchorCreatures();
+  void hydrateMenuSession(shell);
+}
+
+installGameBridge({
+  startGame: (options) => void launchGame(options),
+  showMenu,
+  setPaused: (paused) => {
+    const instance = game;
+    if (!instance) return;
+    if (!instance.scene.getScene(SCENE_KEYS.GAME)) return;
+    if (paused) {
+      if (instance.scene.isActive(SCENE_KEYS.GAME)) {
+        instance.scene.pause(SCENE_KEYS.GAME);
+      }
+    } else if (instance.scene.isPaused(SCENE_KEYS.GAME)) {
+      instance.scene.resume(SCENE_KEYS.GAME);
+    }
   },
-  scale: {
-    parent: "game-container",
-    width: 1920,
-    height: 1080,
-    autoCenter: Phaser.Scale.CENTER_BOTH,
-    mode: Phaser.Scale.ENVELOP,
-    fullscreenTarget: "game-container",
-    expandParent: true,
+});
+
+shell.mount({
+  // Solo opens a DOM screen, so it needs no engine. Only "Start Game" does.
+  solo: () => openSetup(),
+  // Online opens a DOM lobby that owns its own socket. Only starting a match
+  // (or the server saying one began) needs the engine.
+  online: () => openLobby(),
+  // Nalog is a DOM screen too: profile, tables and the chat wheel need no engine.
+  settings: () => openSettings(),
+  theme: () => {
+    // Pure DOM now — no engine needed, so no gate.
+    const button = document.querySelector<HTMLElement>(".shell-theme");
+    themePanel.toggle(button?.getBoundingClientRect() ?? null);
+    creatures.setThemeOpen(themePanel.isOpen());
   },
+  rules: () => setRulesVisible(true),
+  google: () => signInWithGoogle(),
+  devLogin: () => {
+    void devSignIn(shell).then((ok) => {
+      if (!ok) console.warn("Dev login failed — is DEV_AUTH_ENABLED set?");
+    });
+  },
+  logout: () => {
+    void signOutToShell(shell);
+  },
+});
+shell.applyTheme();
+
+// ── Theme panel (pure DOM) ───────────────────────────────────────────────────
+// Palette / module changes repaint everything that reads the palette: the
+// canvas backdrop, its creature overlay and the HTML shell.
+const themePanel = getThemePanel({
+  onPreview: applyThemeChange,
+  onChange: applyThemeChange,
+  onClose: () => creatures.setThemeOpen(false),
+});
+
+function applyThemeChange(): void {
+  refreshColors();
+  creatures.refresh();
+  backdrop?.refresh();
+  shell.applyTheme();
+  themePanel.refresh();
+  displayChrome.applyTheme();
+  setupScreen.applyTheme();
+  settingsScreen?.applyTheme();
+  lobbyScreen?.applyTheme();
+}
+
+// ── Single-player setup (pure DOM) ──────────────────────────────────────────
+// The screen is DOM, so opening it costs nothing and closes the last reason the
+// engine was on the menu's critical path. Only "Start Game" boots the engine.
+const setupScreen = createSetupScreen({
+  onStart: (config: SinglePlayerConfig) => {
+    setupScreen.setPending(true);
+    startEngine();
+    gate.run(() => {
+      setupScreen.close();
+      requestGameStart({ isMultiplayer: false, gameConfig: config });
+    });
+  },
+  onCancel: () => closeSetup(),
+});
+
+/** Hide the menu chrome and the face so the form sits on the bare backdrop. */
+function openSetup(): void {
+  // They will press Start in a moment: warm the engine while they configure.
+  startEngine();
+  shell.hide();
+  backdrop?.setOverlay(null);
+  setupScreen.open();
+}
+
+function closeSetup(): void {
+  setupScreen.close();
+  shell.show();
+  backdrop?.setOverlay(creatures);
+}
+
+// ── Settings / "Opcije" (pure DOM, lazy) ────────────────────────────────────
+// Loaded on first open: the screen pulls in the table renderer and the avatar
+// processor, which have no business on the menu's critical path.
+type SettingsScreenModule = typeof import("./settings-screen");
+let settingsModule: SettingsScreenModule | null = null;
+let settingsScreen: ReturnType<
+  SettingsScreenModule["createSettingsScreen"]
+> | null = null;
+
+function openSettings(): void {
+  // Show the frame immediately, then fill it in — opening is never blocked on
+  // the chunk, which is already warm in practice (the menu prefetches it).
+  shell.hide();
+  backdrop?.setOverlay(null);
+
+  if (settingsScreen) {
+    settingsScreen.open();
+    return;
+  }
+  void import("./settings-screen").then((mod) => {
+    settingsModule = mod;
+    settingsScreen = mod.createSettingsScreen({
+      onClose: () => closeSettings(),
+      onLogout: () => {
+        void signOutToShell(shell).then(() => closeSettings());
+      },
+    });
+    settingsScreen.applyTheme();
+    settingsScreen.open();
+  });
+}
+
+function closeSettings(): void {
+  settingsScreen?.close();
+  shell.show();
+  backdrop?.setOverlay(creatures);
+  // The session may have changed (logout), so refresh what the menu shows.
+  void hydrateMenuSession(shell);
+}
+
+// ── Online lobby (pure DOM, lazy) ───────────────────────────────────────────
+// The lobby owns the multiplayer socket, so it also owns the connect/teardown
+// dance. It hands the live manager to the engine when a match starts.
+type LobbyModule = typeof import("./lobby-screen");
+let lobbyModule: LobbyModule | null = null;
+let lobbyScreen: ReturnType<LobbyModule["createLobbyScreen"]> | null = null;
+
+function openLobby(existingManager?: NetworkManager): void {
+  // Warm the engine while they browse rooms; only starting a match needs it.
+  if (!existingManager) startEngine();
+  shell.hide();
+  backdrop?.setOverlay(null);
+
+  if (lobbyScreen) {
+    lobbyScreen.open(existingManager);
+    return;
+  }
+  void import("./lobby-screen").then((mod) => {
+    lobbyModule = mod;
+    lobbyScreen = mod.createLobbyScreen({
+      onClose: () => closeLobby(),
+      onStartGame: (networkManager, roomId) => {
+        startEngine();
+        gate.run(() => {
+          lobbyScreen?.close();
+          requestGameStart({ isMultiplayer: true, networkManager, roomId });
+        });
+      },
+    });
+    lobbyScreen.applyTheme();
+    lobbyScreen.open(existingManager);
+  });
+}
+
+function closeLobby(): void {
+  lobbyScreen?.close();
+  shell.show();
+  backdrop?.setOverlay(creatures);
+  void hydrateMenuSession(shell);
+}
+
+// "Igraj opet" in a multiplayer match returns here with its live socket.
+setReturnToLobbyHandler((manager) => openLobby(manager));
+
+// ── Menu creatures: crest, gaze wisp, face and companion ─────────────────────
+// They paint on the menu's 2D canvas, so the menu is complete without the
+// engine. It is re-attached whenever a match returns to the menu.
+const creatures = getMenuCreatures();
+const anchorCreatures = (): void => {
+  const gap = shell.eyeGapRect();
+  if (gap) {
+    creatures.setAnchor({
+      x: gap.x + gap.width / 2,
+      y: gap.y + gap.height / 2,
+    });
+  }
 };
+anchorCreatures();
+creatures.resize(window.innerWidth, window.innerHeight);
+backdrop?.setOverlay(creatures);
+window.addEventListener("resize", anchorCreatures, { passive: true });
+window.addEventListener("orientationchange", anchorCreatures, {
+  passive: true,
+});
 
-const game = new Phaser.Game(config);
-let resizeTimeout: number;
-let lastInnerWidth = window.innerWidth;
+// Session + dev-auth availability: network only, never blocks first paint.
+void hydrateMenuSession(shell);
 
-// ── Overlay removal ──────────────────────────────────────────────────────────
-// Robust: transitionend fires when possible, setTimeout is the safety net.
+// ── Loading overlay ──────────────────────────────────────────────────────────
+// Dismissed as soon as the shell is painted and its fonts are in, NOT when
+// Phaser finishes. The canvas fades in underneath afterwards.
 function removeLoadingOverlay(): void {
   const overlay = document.getElementById("loading-overlay");
   if (!overlay) return;
   overlay.classList.add("hidden");
   const remove = (): void => {
-    if (overlay.parentNode) overlay.remove();
+    overlay.remove();
   };
   overlay.addEventListener("transitionend", remove, { once: true });
   setTimeout(remove, 600); // fallback if transitionend never fires
 }
 
-game.events.once("ready", () => {
-  (game.sound as Phaser.Sound.BaseSoundManager).pauseOnBlur = false;
+/**
+ * iOS has no Fullscreen API and no orientation lock, so the only way to play
+ * fullscreen there is to install the app. Prompt once per page load. The check
+ * is false on Android, on desktop, and inside an installed web app — that last
+ * case already runs fullscreen by design and needs no prompt.
+ */
+let installPrompted = false;
+function promptInstallGuide(): void {
+  if (installPrompted || !displayChrome.shouldPromptInstallOnLoad()) return;
+  installPrompted = true;
+  displayChrome.showInstallGuide();
+}
 
-  setTimeout(() => {
-    if (game.scale) {
+void (document.fonts?.ready ?? Promise.resolve()).then(() => {
+  removeLoadingOverlay();
+  promptInstallGuide();
+});
+// Safety net: never leave the overlay up if a font never resolves.
+setTimeout(() => {
+  removeLoadingOverlay();
+  promptInstallGuide();
+}, 4000);
+
+// ── Phaser, loaded after the menu is already usable ──────────────────────────
+async function bootPhaser(): Promise<void> {
+  const [phaserModule, preloadModule, cardPreloadModule] = await Promise.all([
+    import("phaser"),
+    import("./scenes/preload-scene"),
+    import("./scenes/card-preload-scene"),
+  ]);
+
+  const Phaser = ((phaserModule as { default?: unknown }).default ??
+    phaserModule) as typeof PhaserNS;
+
+  const config: PhaserNS.Types.Core.GameConfig = {
+    type: Phaser.WEBGL,
+    // Transparent: the 2D backdrop canvas sits underneath and provides the
+    // menu's gradient/stars. Every game scene paints its own opaque backdrop,
+    // so nothing shows through once play starts.
+    transparent: true,
+    dom: { createContainer: true },
+    // No always-on scene: the menu and the fullscreen/orientation chrome are
+    // DOM, and the engine only exists to run a match.
+    scene: [preloadModule.PreloadScene, cardPreloadModule.CardPreloadScene],
+    powerPreference: "high-performance",
+    // Cap the loop at 60fps: the game is turn-based and 120/144Hz displays only
+    // burn GPU/CPU re-rendering identical frames.
+    fps: { target: 60, limit: 60 },
+    // Keep default rendering (roundPixels off). Phaser floors each textured
+    // sprite's screen position when this is on, which makes slow/tween-tail
+    // motion visibly stair-step. The card atlas is sampled 1:1 with NEAREST, so
+    // position rounding adds no crispness for cards anyway.
+    render: { roundPixels: false },
+    input: {
+      activePointers: 3,
+      touch: true,
+      smoothFactor: 0,
+      windowEvents: true,
+    },
+    scale: {
+      parent: "game-container",
+      width: 1920,
+      height: 1080,
+      autoCenter: Phaser.Scale.CENTER_BOTH,
+      mode: Phaser.Scale.ENVELOP,
+      fullscreenTarget: "game-container",
+      expandParent: true,
+    },
+  };
+
+  const instance = new Phaser.Game(config);
+  game = instance;
+
+  // The canvas starts invisible: the HTML menu is already on screen, so the
+  // backdrop appears as a deliberate fade rather than a flash.
+  instance.canvas.style.opacity = "0";
+  instance.canvas.style.transition = "opacity 400ms ease";
+
+  instance.events.once("ready", () => {
+    (instance.sound as PhaserNS.Sound.BaseSoundManager).pauseOnBlur = false;
+
+    // Queued menu clicks can run now.
+    gate.open();
+    shell.setGameReady(true);
+    shell.clearPending();
+
+    if (instance.scale) {
       window.scrollTo(0, 0);
-      game.scale.refresh();
+      instance.scale.refresh();
     }
-    removeLoadingOverlay();
-  }, 100);
+    instance.canvas.style.opacity = "1";
+  });
 
-  // Hard fallback: if "ready" fired but something above threw, overlay still goes away
-  setTimeout(removeLoadingOverlay, 3000);
-});
-
-// ── Scale helper ─────────────────────────────────────────────────────────────
-// Uses visualViewport when available — Chrome updates this correctly after rotation.
-// Falls back to window dimensions for older browsers.
-function resizeGame(): void {
-  if (!game.scale) return;
-  if (window.innerWidth <= 0 || window.innerHeight <= 0) return;
-
-  // Force Chrome to flush its pending layout before Phaser reads container size.
-  // Without this, refresh() picks up stale dimensions after rotation.
-  const container = document.getElementById("game-container");
-  if (container) container.getBoundingClientRect();
-  window.scrollTo(0, 0);
-  game.scale.refresh();
+  setupResize(instance);
+  window.game = instance;
 }
 
-// ── Keyboard-safe resize ─────────────────────────────────────────────────────
-window.addEventListener("resize", () => {
-  clearTimeout(resizeTimeout);
-  resizeTimeout = window.setTimeout(() => {
-    const activeEl = document.activeElement;
-    const isTyping =
-      activeEl &&
-      (activeEl.tagName === "INPUT" || activeEl.tagName === "TEXTAREA");
-    if (isTyping) return;
+/** Resize/orientation handling; behaviour unchanged, scoped to the game. */
+function setupResize(instance: PhaserNS.Game): void {
+  let resizeTimeout: number;
+  let lastInnerWidth = window.innerWidth;
 
-    const widthChanged = window.innerWidth !== lastInnerWidth;
-    lastInnerWidth = window.innerWidth;
+  const resizeGame = (): void => {
+    if (!instance.scale) return;
+    if (window.innerWidth <= 0 || window.innerHeight <= 0) return;
 
-    if (!widthChanged && window.visualViewport) {
-      const keyboardIsOpen =
-        window.visualViewport.height < window.innerHeight * 0.85;
-      if (keyboardIsOpen) return;
-    }
+    // Force Chrome to flush its pending layout before Phaser reads container
+    // size. Without this, refresh() picks up stale dimensions after rotation.
+    const container = document.getElementById("game-container");
+    if (container) container.getBoundingClientRect();
+    window.scrollTo(0, 0);
+    instance.scale.refresh();
+  };
 
-    resizeGame();
-  }, 250);
-});
+  // Keyboard-safe resize: never rebuild the layout while an input is focused.
+  window.addEventListener("resize", () => {
+    clearTimeout(resizeTimeout);
+    resizeTimeout = window.setTimeout(() => {
+      const activeEl = document.activeElement;
+      const isTyping =
+        activeEl &&
+        (activeEl.tagName === "INPUT" || activeEl.tagName === "TEXTAREA");
+      if (isTyping) return;
 
-// ── Orientation change ────────────────────────────────────────────────────────
-// Chrome needs explicit dimensions (resizeGame) and a second delayed pass
-// because it reports stale values for ~300 ms after rotation.
-function handleOrientationChange(): void {
-  setTimeout(() => {
-    lastInnerWidth = window.innerWidth;
-    resizeGame();
-  }, 300);
-
-  // Chrome safety net — by 700 ms dimensions are always settled
-  setTimeout(() => {
-    if (window.innerWidth !== lastInnerWidth) {
+      const widthChanged = window.innerWidth !== lastInnerWidth;
       lastInnerWidth = window.innerWidth;
-    }
-    resizeGame();
-  }, 700);
+
+      if (!widthChanged && window.visualViewport) {
+        const keyboardIsOpen =
+          window.visualViewport.height < window.innerHeight * 0.85;
+        if (keyboardIsOpen) return;
+      }
+
+      resizeGame();
+    }, 250);
+  });
+
+  const handleOrientationChange = (): void => {
+    // Chrome reports stale dimensions for ~300ms after rotation; two passes.
+    setTimeout(() => {
+      lastInnerWidth = window.innerWidth;
+      resizeGame();
+    }, 300);
+
+    setTimeout(() => {
+      if (window.innerWidth !== lastInnerWidth) {
+        lastInnerWidth = window.innerWidth;
+      }
+      resizeGame();
+    }, 700);
+  };
+
+  window.addEventListener("orientationchange", handleOrientationChange);
+
+  try {
+    screen.orientation?.addEventListener("change", handleOrientationChange);
+  } catch {
+    // Some WebViews expose screen.orientation but throw on addEventListener.
+  }
 }
 
-window.addEventListener("orientationchange", handleOrientationChange);
-
-// Modern API — more reliable than the legacy event on Chrome
-try {
-  screen.orientation?.addEventListener("change", handleOrientationChange);
-} catch {
-  // Some WebViews expose screen.orientation but throw on addEventListener — ignore
-}
+// Keep the legacy hooks the preload scene still calls.
 window.onGameAssetsLoaded = () => {
   removeLoadingOverlay();
 };
-window.game = game;
+
+// ── When to load the engine ──────────────────────────────────────────────────
+// Only when a match is actually going to happen. The menu, the setup screen,
+// the lobby and settings are all DOM plus a Canvas 2D backdrop, so a visitor
+// who never plays a game never downloads the 1.2 MB engine at all.
+//
+// `startEngine()` is called from three places: opening the Solo setup screen,
+// opening the lobby, and starting a match. The first two are prefetch — they
+// absorb the download while the player is choosing options — and the third is
+// the hard requirement, queued through `gate` until the engine is ready.
+let bootStarted = false;
+function startEngine(): void {
+  if (bootStarted) return;
+  bootStarted = true;
+  void bootPhaser().catch((err) => {
+    console.error("Failed to start the game", err);
+    removeLoadingOverlay();
+  });
+}

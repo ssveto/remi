@@ -60,7 +60,9 @@ describe("isTransientDbError", () => {
 
   it("recognises a transient code on the error itself", () => {
     expect(
-      isTransientDbError(Object.assign(new Error("timed out"), { code: "ETIMEDOUT" })),
+      isTransientDbError(
+        Object.assign(new Error("timed out"), { code: "ETIMEDOUT" }),
+      ),
     ).toBe(true);
   });
 
@@ -121,7 +123,11 @@ describe("cleanupExpiredTokens", () => {
   it("gives up after maxAttempts and reports the final failure", async () => {
     mockRepo.deleteExpired.mockRejectedValue(connectionRefused());
 
-    await cleanupExpiredTokens({ maxAttempts: 3, baseDelayMs: 1, maxDelayMs: 2 });
+    await cleanupExpiredTokens({
+      maxAttempts: 3,
+      baseDelayMs: 1,
+      maxDelayMs: 2,
+    });
 
     expect(mockRepo.deleteExpired).toHaveBeenCalledTimes(3);
     expect(mockLogger.warn).toHaveBeenCalledTimes(2);

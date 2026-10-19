@@ -7,13 +7,6 @@ export class PreloadScene extends Phaser.Scene {
   }
 
   public preload(): void {
-    this.load.spritesheet(ASSET_KEYS.CARDS, "assets/images/spritesheet.png", {
-      frameWidth: 219,
-      frameHeight: 312,
-      spacing: 4,
-      margin: 0,
-      //endFrame: 55, // 55 cards total (0-54)
-    });
     this.load.image("playing-cards", "assets/images/playing-cards.png");
     this.load.image(ASSET_KEYS.MIC, "assets/images/mic.png");
     this.load.audio(ASSET_KEYS.TURN_NOTIFICATION, [
@@ -23,35 +16,33 @@ export class PreloadScene extends Phaser.Scene {
   }
 
   public create(): void {
-    const texture = this.textures.get(ASSET_KEYS.CARDS);
-    // NEAREST keeps pips and numbers crisp on the downscaled atlas (~0.5x).
-    // It can shimmer slightly while dragging; author the atlas at the exact
-    // display size, or switch to LINEAR, if that becomes a problem.
-    texture.setFilter(Phaser.Textures.FilterMode.NEAREST);
+    // The menu does not use the card atlas, so load it in the background
+    // instead of blocking the first interactive frame.
+    this.scene.launch(SCENE_KEYS.CARD_PRELOAD);
 
-    // capture the access token handed back by the OAuth callback redirect
-    const hash = window.location.hash.slice(1);
-    const params = new URLSearchParams(hash);
-    const tok = params.get("accessToken");
-    if (tok) {
-      localStorage.setItem("accessToken", tok);
-      // strip it from the address bar so it doesn't leak into history / Referer
-      window.history.replaceState({}, "", window.location.pathname);
-    }
+    // The OAuth hash token is captured at boot (lib/auth.ts), not here: the menu
+    // now paints before this scene exists, so sign-in must not depend on it.
 
-    // Wait for web fonts so the first Phaser text render uses the correct font.
-    // document.fonts.load() requires the @font-face rules from index.html to be
-    // in the document CSS, which they are by the time this runs.
-    const fontLoads = [
+    // Wait for the fonts the menu actually paints with, not all six weights.
+    // Canvas text is rasterized once at creation, so a weight that resolves
+    // after its Text object exists would be stuck on the fallback — but the
+    // menu only ever uses Outfit 400/700 and DM Sans 400. The rest are loaded
+    // in the background below, well before any screen that needs them.
+    const criticalFonts = [
       document.fonts.load('400 16px "Outfit"'),
-      document.fonts.load('600 16px "Outfit"'),
       document.fonts.load('700 16px "Outfit"'),
       document.fonts.load('400 16px "DM Sans"'),
+    ];
+
+    // Not awaited: these are used by settings/game screens, reached by user
+    // interaction long after this resolves.
+    const deferredFonts = [
+      document.fonts.load('600 16px "Outfit"'),
       document.fonts.load('500 16px "DM Sans"'),
       document.fonts.load('700 16px "DM Sans"'),
     ];
 
-    Promise.all(fontLoads)
+    Promise.all(criticalFonts)
       .catch(() => {
         // Fonts failed to load — fall back to Arial. Game still runs.
       })
@@ -60,7 +51,13 @@ export class PreloadScene extends Phaser.Scene {
         if (typeof onLoaded === "function") {
           onLoaded();
         }
-        this.scene.start(SCENE_KEYS.MENU);
+        // The menu is DOM and already on screen; there is no scene to start.
+        // Stop this one so the engine idles until a match is requested.
+        this.scene.stop();
+
+        // Start the remaining weights only after the menu is on its way, so
+        // they never delay the first interactive frame.
+        void Promise.all(deferredFonts).catch(() => {});
       });
   }
 }

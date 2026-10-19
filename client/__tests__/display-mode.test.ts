@@ -1,0 +1,187 @@
+// client/__tests__/display-mode.test.ts
+//
+// The fullscreen/orientation logic that replaced UIScene. It is Phaser-free
+// precisely so it can be tested here: the DOM reads are stubbed, and the
+// decisions (mobile-only, iOS standalone, portrait) are pure.
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  jest,
+} from "@jest/globals";
+import {
+  detectDisplayEnv,
+  enterImmersive,
+  isFullscreen,
+  isPortrait,
+  readDisplayEnvironment,
+} from "../lib/display-mode";
+import {
+  detectInstallEnvironment,
+  type DetectionInput,
+} from "../lib/install-guide";
+
+const g = globalThis as unknown as {
+  window?: unknown;
+  navigator?: unknown;
+  document?: unknown;
+  screen?: unknown;
+};
+
+const original = {
+  window: g.window,
+  navigator: g.navigator,
+  document: g.document,
+  screen: g.screen,
+};
+
+const ANDROID_UA =
+  "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36";
+const IPHONE_UA =
+  "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1";
+const DESKTOP_UA =
+  "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
+
+function env(userAgent: string, extra: Partial<DetectionInput> = {}) {
+  return detectInstallEnvironment({
+    userAgent,
+    maxTouchPoints: 5,
+    ...extra,
+  });
+}
+
+beforeEach(() => {
+  g.window = {
+    innerWidth: 844,
+    innerHeight: 390,
+    matchMedia: () => ({ matches: false }),
+  };
+  g.navigator = { userAgent: ANDROID_UA, maxTouchPoints: 5 };
+  g.document = { documentElement: { requestFullscreen: () => {} } };
+  g.screen = { orientation: { lock: async () => {} } };
+});
+
+afterEach(() => {
+  g.window = original.window;
+  g.navigator = original.navigator;
+  g.document = original.document;
+  g.screen = original.screen;
+});
+
+describe("detectDisplayEnv", () => {
+  it("shows the chrome on phones and hides it on desktop", () => {
+    expect(detectDisplayEnv(env(ANDROID_UA)).isMobile).toBe(true);
+    expect(detectDisplayEnv(env(IPHONE_UA)).isMobile).toBe(true);
+    expect(detectDisplayEnv(env(DESKTOP_UA)).isMobile).toBe(false);
+  });
+
+  it("flags iOS, which has no Fullscreen API on iPhone", () => {
+    const ios = detectDisplayEnv(env(IPHONE_UA), { hasFullscreenApi: false });
+    expect(ios.isIOS).toBe(true);
+    expect(ios.canFullscreen).toBe(false);
+
+    const android = detectDisplayEnv(env(ANDROID_UA));
+    expect(android.isIOS).toBe(false);
+    expect(android.canFullscreen).toBe(true);
+  });
+
+  it("treats an installed web app as already fullscreen", () => {
+    // The old scene skipped the button entirely in standalone mode, because
+    // the app is fullscreen by design there.
+    const standalone = detectDisplayEnv(env(ANDROID_UA, { standalone: true }));
+    expect(standalone.isStandalone).toBe(true);
+
+    // iOS reports it through matchMedia; the detection already handles both.
+    const iosStandalone = detectDisplayEnv(
+      env(IPHONE_UA, { displayModeStandalone: true }),
+    );
+    expect(iosStandalone.isStandalone).toBe(true);
+    expect(iosStandalone.isIOS).toBe(true);
+  });
+
+  it("reports no Fullscreen API when the document lacks it", () => {
+    g.document = { documentElement: {} };
+    expect(readDisplayEnvironment({ userAgent: IPHONE_UA }).canFullscreen).toBe(
+      false,
+    );
+  });
+});
+
+describe("isPortrait", () => {
+  it("compares height against width", () => {
+    g.window = { innerWidth: 390, innerHeight: 844 };
+    expect(isPortrait()).toBe(true);
+
+    g.window = { innerWidth: 844, innerHeight: 390 };
+    expect(isPortrait()).toBe(false);
+
+    // Square is landscape: the rotate prompt should not trap the player.
+    g.window = { innerWidth: 500, innerHeight: 500 };
+    expect(isPortrait()).toBe(false);
+  });
+});
+
+describe("isFullscreen", () => {
+  it("reads both the standard and webkit properties", () => {
+    g.document = { fullscreenElement: null };
+    expect(isFullscreen()).toBe(false);
+
+    g.document = { fullscreenElement: {} };
+    expect(isFullscreen()).toBe(true);
+
+    // Safari exposes the prefixed one.
+    g.document = { fullscreenElement: null, webkitFullscreenElement: {} };
+    expect(isFullscreen()).toBe(true);
+  });
+});
+
+describe("enterImmersive", () => {
+  it("never requests fullscreen on desktop", () => {
+    // The regression: the setup screen and the lobby call this from their
+    // click handlers with no platform check of their own, so pressing "Start
+    // Game" on a PC threw the browser into fullscreen.
+    const request = jest.fn();
+    g.navigator = { userAgent: DESKTOP_UA, maxTouchPoints: 0 };
+    g.document = {
+      documentElement: { requestFullscreen: request },
+      fullscreenElement: null,
+    };
+
+    expect(enterImmersive()).toBe(false);
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it("requests fullscreen on a phone", () => {
+    const request = jest.fn(() => Promise.resolve());
+    g.navigator = { userAgent: ANDROID_UA, maxTouchPoints: 5 };
+    g.document = {
+      documentElement: { requestFullscreen: request },
+      fullscreenElement: null,
+    };
+
+    expect(enterImmersive()).toBe(true);
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not request it again when already fullscreen", () => {
+    const request = jest.fn();
+    g.navigator = { userAgent: ANDROID_UA, maxTouchPoints: 5 };
+    g.document = {
+      documentElement: { requestFullscreen: request },
+      fullscreenElement: {},
+    };
+
+    expect(enterImmersive()).toBe(true);
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it("reports false where the platform has no Fullscreen API", () => {
+    // iPhone Safari: mobile, but nothing to call.
+    g.navigator = { userAgent: IPHONE_UA, maxTouchPoints: 5 };
+    g.document = { documentElement: {}, fullscreenElement: null };
+
+    expect(enterImmersive()).toBe(false);
+  });
+});

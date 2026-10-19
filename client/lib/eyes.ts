@@ -1,18 +1,18 @@
 // client/lib/eyes.ts
-// 24 mouse-tracking eye styles for Phaser 3 (no textures, no masks, only Graphics).
+// 24 mouse-tracking eye styles (no textures, no masks — only pen primitives).
 // Styles may also declare transform-only `spin` (deg/s) and `pulse` (sine-driven
 // scale/alpha) animation on the pupil — no per-frame redraw, so it stays cheap.
 //
-//   import { createEyes, EYE_STYLES } from "./eyes";
-//   create() {
-//     createEyes(this, 400, 300);                        // random style every start
-//     createEyes(this, 400, 300, { style: "heart" });    // force one (see EYE_STYLES[].id)
-//     createEyes(this, 400, 300, { radius: 30, target: () => ({ x: ball.x, y: ball.y }) });
-//   }
-import * as Phaser from "phaser";
+// This module holds the art only. The runtime that animates it lives in
+// `eye-2d.ts`, and draws through `pen.ts`, so the same styles can be painted by
+// Phaser or by a plain 2D canvas.
+//
+//   const eyes = createEyes({ style: "heart" });   // see eye-2d.ts
+import type { Pen, Pt } from "./pen";
+import { degToRad } from "./pen";
 
-type G = Phaser.GameObjects.Graphics;
-type Pt = { x: number; y: number };
+type G = Pen;
+export type { Pt };
 type Shape = "circle" | "rect" | "rrect" | "hex";
 
 export interface EyeStyle {
@@ -68,7 +68,7 @@ function outline(st: EyeStyle, r: number, s = 1): Pt[] {
       const cx = (i < 2 ? 1 : -1) * (R - c),
         cy = (i === 0 || i === 3 ? -1 : 1) * (R - c);
       for (let j = 0; j <= 6; j++) {
-        const a = Phaser.Math.DegToRad(-90 + 90 * i + (90 * j) / 6);
+        const a = degToRad(-90 + 90 * i + (90 * j) / 6);
         P.push({ x: cx + Math.cos(a) * c, y: cy + Math.sin(a) * c });
       }
     }
@@ -656,175 +656,7 @@ export const EYE_STYLES: EyeStyle[] = [
 ];
 
 export const pickRandomStyle = (): EyeStyle =>
-  Phaser.Utils.Array.GetRandom(EYE_STYLES);
+  EYE_STYLES[Math.floor(Math.random() * EYE_STYLES.length)];
 
-/* ---------- the Eye game object ---------- */
-export class Eye extends Phaser.GameObjects.Container {
-  private pg: G;
-  private lid: G;
-  private outl: Pt[];
-  private R: number;
-  private px = 0;
-  private py = 0;
-  private vx = 0;
-  private vy = 0;
-  private blinkT = -1;
-  private blinkAt: number;
-
-  constructor(
-    scene: Phaser.Scene,
-    x: number,
-    y: number,
-    public readonly st: EyeStyle,
-    radius = 43,
-    mirror = false,
-    private lidColor = 0x151a2b,
-    private getTarget?: () => Pt,
-  ) {
-    super(scene, x, y);
-    const R = (this.R = radius * (st.scale ?? 1));
-    this.outl = outline(st, R);
-
-    const bg = scene.add.graphics(),
-      brow = scene.add.graphics(),
-      rim = scene.add.graphics();
-    this.pg = scene.add.graphics();
-    this.lid = scene.add.graphics();
-    st.socket(bg, R, st);
-    st.pupil(this.pg, R);
-
-    if (st.lid) {
-      const lp =
-        st.lid === "angry"
-          ? (() => {
-              const a = Phaser.Math.DegToRad(mirror ? -22 : 22);
-              return clip(this.outl, -Math.sin(a), Math.cos(a), -0.15 * R);
-            })()
-          : clip(this.outl, 0, 1, 0.04 * R);
-      brow.fillStyle(lidColor);
-      brow.fillPoints(lp, true);
-    }
-    if (st.rim) {
-      const w = 3 * (R / 43);
-      if (st.rim.glow)
-        for (const i of [3, 2, 1]) {
-          rim.lineStyle(w + i * 3, st.rim.color, 0.1);
-          strokeShape(rim, st, R - w / 2);
-        }
-      rim.lineStyle(w, st.rim.color, 1);
-      strokeShape(rim, st, R - w / 2);
-    }
-
-    this.add([bg, this.pg, brow, this.lid, rim]);
-    this.blinkAt = scene.time.now + Phaser.Math.Between(800, 4000);
-    scene.events.on(Phaser.Scenes.Events.UPDATE, this.tick, this);
-    this.once(Phaser.GameObjects.Events.DESTROY, () =>
-      scene.events.off(Phaser.Scenes.Events.UPDATE, this.tick, this),
-    );
-  }
-
-  private tick(time: number, delta: number) {
-    if (!this.active) return;
-    const st = this.st,
-      R = this.R,
-      dt = Math.min(delta, 33) / 1000;
-    const m = this.getWorldTransformMatrix();
-    const p = this.scene.input.activePointer;
-    const t = this.getTarget ? this.getTarget() : { x: p.worldX, y: p.worldY };
-    const dx = t.x - m.tx,
-      dy = t.y - m.ty,
-      a = Math.atan2(dy, dx);
-    const k = Math.min(Math.hypot(dx, dy) / (160 * (R / 43)), 1);
-    const room = st.room ?? 0.85;
-    const rx = Math.max(0.001, (R - st.pw * R) * room),
-      ry = Math.max(0.001, (R - (st.ph ?? st.pw) * R) * room);
-
-    const K = st.bounce ? 450 : 1100,
-      C = st.bounce ? 13 : 66;
-    this.vx += ((Math.cos(a) * k * rx - this.px) * K - this.vx * C) * dt;
-    this.vy += ((Math.sin(a) * k * ry - this.py) * K - this.vy * C) * dt;
-    this.px += this.vx * dt;
-    this.py += this.vy * dt;
-    const n = (this.px / rx) ** 2 + (this.py / ry) ** 2;
-    if (n > 1) {
-      const s = 1 / Math.sqrt(n);
-      this.px *= s;
-      this.py *= s;
-      this.vx *= 0.5;
-      this.vy *= 0.5;
-    }
-    this.pg.setPosition(this.px, this.py);
-
-    // Transform-only animation: rotate / breathe the pupil layer. This never
-    // redraws the Graphics, so it stays cheap alongside the tracking spring.
-    if (st.spin) {
-      const TAU = Math.PI * 2;
-      this.pg.rotation =
-        (this.pg.rotation + Phaser.Math.DegToRad(st.spin * dt)) % TAU;
-    }
-    if (st.pulse) {
-      const w = Math.sin((time / 1000) * Math.PI * 2 * (st.pulse.speed ?? 1));
-      this.pg.setScale(1 + w * (st.pulse.scale ?? 0));
-      if (st.pulse.alpha !== undefined)
-        this.pg.setAlpha(1 - (1 - st.pulse.alpha) * (0.5 - 0.5 * w));
-    }
-
-    // blinking
-    if (this.blinkT < 0 && time >= this.blinkAt) this.blinkT = 0;
-    if (this.blinkT >= 0) {
-      this.blinkT += delta;
-      let pr =
-        this.blinkT < 70 ? this.blinkT / 70 : 1 - (this.blinkT - 70) / 100;
-      if (this.blinkT >= 170) {
-        pr = 0;
-        this.blinkT = -1;
-        this.blinkAt = time + Phaser.Math.Between(2200, 5500);
-      }
-      this.lid.clear();
-      if (pr > 0) {
-        const pts = clip(this.outl, 0, 1, -R + 2 * R * pr);
-        if (pts.length > 2) {
-          this.lid.fillStyle(this.lidColor);
-          this.lid.fillPoints(pts, true);
-        }
-      }
-    }
-  }
-}
-
-/* ---------- factory: picks a random style unless told otherwise ---------- */
-export interface CreateEyesOptions {
-  style?: EyeStyle | string; // style object or id; omit for random
-  radius?: number; // base eye radius in px (default 43)
-  lidColor?: number; // eyelid / blink colour, match your character's skin
-  target?: () => Pt; // what to look at (default: the pointer)
-  depth?: number;
-}
-
-export function createEyes(
-  scene: Phaser.Scene,
-  x: number,
-  y: number,
-  o: CreateEyesOptions = {},
-): Eye[] {
-  const st =
-    typeof o.style === "string"
-      ? (EYE_STYLES.find((s) => s.id === o.style) ?? pickRandomStyle())
-      : (o.style ?? pickRandomStyle());
-  const r = o.radius ?? 43,
-    R = r * (st.scale ?? 1),
-    lc = o.lidColor ?? 0x151a2b;
-  const eyes: Eye[] = [];
-  if (st.pair === false)
-    eyes.push(new Eye(scene, x, y, st, r, false, lc, o.target));
-  else {
-    const half = (2 * R + 1.4 * r) / 2;
-    eyes.push(new Eye(scene, x - half, y, st, r, false, lc, o.target));
-    eyes.push(new Eye(scene, x + half, y, st, r, true, lc, o.target));
-  }
-  eyes.forEach((e) => {
-    scene.add.existing(e);
-    if (o.depth !== undefined) e.setDepth(o.depth);
-  });
-  return eyes;
-}
+/* ---------- drawing helpers used by the runtime ---------- */
+export { clip, outline, strokeShape };

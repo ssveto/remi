@@ -1,0 +1,31 @@
+{
+  "permissions": {
+    "allow": [
+      "Shell(file:*)",
+      "Shell(node -e const{execSync}=require('child_process');)",
+      "Shell(node -e console.log(require('sharp/package.json').version) 2 > /dev/null)",
+      "Shell(node -e console.log(require('./node_modules/phaser/package.json').version))",
+      "Shell(mkdir:*)",
+      "Shell(node -e  const sharp=require('sharp'); const src='public/assets/images/spritesheet.png'; (async()=>{ const meta=await sharp(src).metadata(); console.log('source', meta.width, meta.height, meta.hasAlpha, meta.channels, meta.format); const variants=[ ['lossless',{lossless:true,effort:6}], ['q90',{quality:90,effort:6}], ['q80',{quality:80,effort:6}], ]; for(const [name,opts] of variants){ const out=process.env.COMMANDCODE_SCRATCHPAD+'/webp/spritesheet-'+name+'.webp'; const info=await sharp(src).webp(opts).toFile(out); console.log(name, info.size, (info.size/467528*100).toFixed(1)+'%'); } const half=await sharp(src).resize({width:1024, kernel:'lanczos3'}).webp({lossless:true,effort:6}).toFile(process.env.COMMANDCODE_SCRATCHPAD+'/webp/spritesheet-half-lossless.webp'); console.log('half-lossless', half.width, half.height, half.size); })(); )",
+      "Shell(ls:*)",
+      "Shell(node -e console.log(require('./node_modules/compression/package.json').version) 2 > /dev/null)",
+      "Shell(npm:*)",
+      "Shell(for:*)",
+      "Shell(do:*)",
+      "Shell(done:*)",
+      "Shell(node -e const s=require('sharp');s(process.argv[1]).metadata().then(m=>console.log(m.width+'x'+m.height, m.hasAlpha?'alpha':'noalpha', m.channels+'ch', m.format)) )",
+      "Shell(git:*)",
+      "Shell(NODE_ENV=production PORT=3311 HOST=127.0.0.1 DATABASE_URL=postgresql://remi:remi@localhost:5432/remi_dev?sslmode=disable CORS_ORIGIN=http://localhost:3311 JWT_SECRET=0123456789abcdef0123456789abcdef SESSION_SECRET=0123456789abcdef0123456789abcdef node server/dist/server/src/index.js)"
+    ],
+    "ask": [],
+    "deny": [
+      "Shell(chromium *)",
+      "Shell(chromium:*)",
+      "Shell(/usr/lib/chromium/chromium *)",
+      "Shell(/usr/bin/chromium *)",
+      "Shell(*--remote-debugging-port*)",
+      "Shell(*--user-data-dir*)"
+    ],
+    "defaultMode": "default"
+  }
+}

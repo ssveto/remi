@@ -1,46 +1,25 @@
 // client/lib/familiar.ts
 //
-// The theme's companion: a small Graphics-only creature that tags along on the
-// menu. Like `eyes.ts` it uses no textures — just Graphics + transform-only
-// animation — so it stays cheap. A familiar watches the same target the eyes
-// do (so the face and its pet feel like one character), bobs, blinks, and can
-// react to game/UI state through `setMood`.
+// The theme's companion: a small creature that tags along on the menu. Like
+// `eyes.ts` it uses no textures — only pen primitives — so it stays cheap and
+// can be painted by either renderer. A familiar watches the same target the
+// eyes do (so the face and its pet feel like one character), bobs, blinks, and
+// can react to game/UI state through `setMood`.
 //
-//   const pet = createFamiliar(this, x, y, {
-//     species: themeIdentity(p.id).familiar,
-//     target: () => this.getGazeTarget(),
-//   });
-//   pet.setMood("happy");
-import * as Phaser from "phaser";
-import { getActivePalette, mix } from "./palette";
+// This module holds the art only. The runtime lives in `familiar-2d.ts`.
+//
+//   const pet = createFamiliar({ species: themeIdentity(p.id).familiar });
+import { mix } from "./palette";
+import type { Pen } from "./pen";
 import type { Familiar as FamiliarSpecies } from "./theme-identity";
 
-type G = Phaser.GameObjects.Graphics;
-type Pt = { x: number; y: number };
+type G = Pen;
 
 /** Emotional states the familiar can wear. */
 export type FamiliarMood = "idle" | "curious" | "happy" | "sad";
 
-/** Per-mood animation dials. */
-const MOODS: Record<
-  FamiliarMood,
-  {
-    bob: number;
-    speed: number;
-    lean: number;
-    pupil: number;
-    droop: number;
-    lid: number;
-  }
-> = {
-  idle: { bob: 2.2, speed: 700, lean: 0.1, pupil: 1, droop: 0, lid: 0 },
-  curious: { bob: 2.6, speed: 620, lean: 0.17, pupil: 1.4, droop: 0, lid: 0 },
-  happy: { bob: 4, speed: 420, lean: 0.12, pupil: 1.1, droop: 0, lid: 0 },
-  sad: { bob: 1.4, speed: 1100, lean: 0.05, pupil: 0.7, droop: 0.22, lid: 0.5 },
-};
-
 /** How each species is drawn + where its eyes sit (fractions of R). */
-interface Species {
+export interface Species {
   /** Draw the body, centred on the origin, filling roughly a 2R box. */
   body: (g: G, R: number, color: number, accent: number) => void;
   /** Eye anchors as [x, y] fractions of R. */
@@ -56,7 +35,7 @@ const aura = (g: G, R: number, color: number): void => {
   }
 };
 
-const SPECIES: Record<FamiliarSpecies, Species> = {
+export const SPECIES: Record<FamiliarSpecies, Species> = {
   wisp: {
     eyes: [
       [-0.24, -0.02],
@@ -251,163 +230,3 @@ const SPECIES: Record<FamiliarSpecies, Species> = {
     },
   },
 };
-
-export interface CreateFamiliarOptions {
-  species?: FamiliarSpecies; // default "wisp"
-  radius?: number; // half-extent of the creature in px (default 26)
-  color?: number; // body colour; defaults to the active theme primary
-  accent?: number; // highlight; defaults to a lightened body colour
-  lidColor?: number; // blink / sleepy-lid colour
-  target?: () => Pt; // what to watch (defaults to the pointer)
-  mood?: FamiliarMood;
-  depth?: number;
-}
-
-/** A small mouse-aware companion. Transform-only animation (no redraws). */
-export class Familiar extends Phaser.GameObjects.Container {
-  private art: Phaser.GameObjects.Container;
-  private pupil: G;
-  private lid: G;
-  private readonly R: number;
-  private readonly pupilR: number;
-  private mood: FamiliarMood;
-
-  private px = 0;
-  private py = 0;
-  private lean = 0;
-  private blinkT = -1;
-  private blinkAt: number;
-
-  constructor(
-    scene: Phaser.Scene,
-    x: number,
-    y: number,
-    species: FamiliarSpecies,
-    color: number,
-    accent: number,
-    R: number,
-    lidColor: number,
-    mood: FamiliarMood,
-    private getTarget?: () => Pt,
-  ) {
-    super(scene, x, y);
-    this.R = R;
-    this.mood = mood;
-
-    const art = SPECIES[species];
-    this.pupilR = art.pupilR;
-
-    const body = scene.add.graphics();
-    art.body(body, R, color, accent);
-
-    const eyes = scene.add.graphics();
-    eyes.fillStyle(0xffffff, 1);
-    for (const [fx, fy] of art.eyes)
-      eyes.fillCircle(fx * R, fy * R, art.eyeR * R);
-
-    this.pupil = scene.add.graphics();
-    this.pupil.fillStyle(0x0a0a12, 1);
-    for (const [fx, fy] of art.eyes)
-      this.pupil.fillCircle(fx * R, fy * R, art.pupilR * R);
-
-    this.lid = scene.add.graphics();
-    this.lid.fillStyle(lidColor, 1);
-    for (const [fx, fy] of art.eyes)
-      this.lid.fillEllipse(
-        fx * R,
-        fy * R,
-        art.eyeR * R * 2.3,
-        art.eyeR * R * 2.3,
-      );
-    this.lid.setAlpha(0);
-
-    this.art = scene.add.container(0, 0, [body, eyes, this.pupil, this.lid]);
-    this.add(this.art);
-
-    this.blinkAt = scene.time.now + Phaser.Math.Between(1200, 4200);
-    scene.events.on(Phaser.Scenes.Events.UPDATE, this.tick, this);
-    this.once(Phaser.GameObjects.Events.DESTROY, () =>
-      scene.events.off(Phaser.Scenes.Events.UPDATE, this.tick, this),
-    );
-  }
-
-  /** Switch expression (e.g. "happy" while hovering the theme button). */
-  setMood(mood: FamiliarMood): this {
-    this.mood = mood;
-    return this;
-  }
-
-  private tick(time: number, delta: number): void {
-    if (!this.active) return;
-    const spec = MOODS[this.mood];
-    const R = this.R;
-    const dt = Math.min(delta, 33) / 1000;
-
-    // --- watch the target, springing the pupils toward it ---
-    const m = this.getWorldTransformMatrix();
-    const p = this.scene.input.activePointer;
-    const t = this.getTarget ? this.getTarget() : { x: p.worldX, y: p.worldY };
-    const dx = t.x - m.tx;
-    const dy = t.y - m.ty;
-    const a = Math.atan2(dy, dx);
-    const k = Math.min(Math.hypot(dx, dy) / 200, 1);
-    const rx = (1 - this.pupilR * 1.6) * R * 0.32 * spec.pupil * k;
-    const ry = (1 - this.pupilR * 1.6) * R * 0.32 * spec.pupil * k;
-    const approach = Math.min(1, dt * 8);
-    this.px += (Math.cos(a) * rx - this.px) * approach;
-    this.py += (Math.sin(a) * ry - this.py) * approach;
-    this.pupil.setPosition(this.px, this.py);
-
-    // --- lean toward the target (and droop when sad) ---
-    const leanTarget =
-      Math.cos(a) * k * spec.lean + (this.mood === "sad" ? -0.12 : 0);
-    this.lean += (leanTarget - this.lean) * Math.min(1, dt * 6);
-    this.art.rotation = this.lean;
-
-    // --- idle bob (plus a slow whole-creature sway) ---
-    const bob = Math.sin((time / spec.speed) * Math.PI * 2) * spec.bob;
-    this.art.y = bob + spec.droop * R * 0.4;
-
-    // --- blinking, sharing the lid with the sleepy (sad) half-lid ---
-    if (this.blinkT < 0 && time >= this.blinkAt) this.blinkT = 0;
-    let blinkPr = 0;
-    if (this.blinkT >= 0) {
-      this.blinkT += delta;
-      blinkPr =
-        this.blinkT < 70 ? this.blinkT / 70 : 1 - (this.blinkT - 70) / 100;
-      if (this.blinkT >= 170) {
-        blinkPr = 0;
-        this.blinkT = -1;
-        this.blinkAt = time + Phaser.Math.Between(2400, 6000);
-      }
-    }
-    this.lid.setAlpha(Math.max(blinkPr, spec.lid));
-  }
-}
-
-/** Create a themed companion. Returns the widget (already added to the scene). */
-export function createFamiliar(
-  scene: Phaser.Scene,
-  x: number,
-  y: number,
-  o: CreateFamiliarOptions = {},
-): Familiar {
-  const palette = getActivePalette();
-  const color = o.color ?? palette.primary;
-  const accent = o.accent ?? mix(color, 0xffffff, 0.45);
-  const pet = new Familiar(
-    scene,
-    x,
-    y,
-    o.species ?? "wisp",
-    color,
-    accent,
-    o.radius ?? 26,
-    o.lidColor ?? 0x151a2b,
-    o.mood ?? "idle",
-    o.target,
-  );
-  scene.add.existing(pet);
-  if (o.depth !== undefined) pet.setDepth(o.depth);
-  return pet;
-}

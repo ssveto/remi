@@ -31,7 +31,14 @@ const HOST =
   ENV.HOST || (ENV.NODE_ENV === "production" ? "0.0.0.0" : "127.0.0.1");
 httpServer.listen(PORT, HOST, () => {
   logger.info(
-    { port: PORT, host: HOST, nodeEnv: process.env.NODE_ENV },
+    {
+      port: PORT,
+      host: HOST,
+      nodeEnv: ENV.NODE_ENV,
+      // Surfaced because NODE_ENV inherited from the shell wins over .env
+      // (dotenv never overrides), which silently disables the dev login.
+      devAuthEnabled: ENV.DEV_AUTH_ENABLED,
+    },
     "Server started",
   );
   cleanupOldLogs();
