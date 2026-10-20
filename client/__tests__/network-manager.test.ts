@@ -225,6 +225,58 @@ describe("NetworkManager", () => {
         expect.objectContaining({ roomId: "ROOM1", playerId: "player-1" }),
       );
     });
+
+    it("requestRoomState asks the server to resend the live room", async () => {
+      const { net, socket } = await connectedManager();
+      net.createRoom("Alice", 4, false);
+      socket.fire(SocketEvent.ROOM_CREATED, {
+        roomId: "ROOM1",
+        playerId: "player-1",
+        sessionToken: "tok",
+      });
+
+      net.requestRoomState();
+
+      expect(socket.emissions(SocketEvent.REJOIN_ROOM)).toEqual([
+        [
+          {
+            roomId: "ROOM1",
+            playerId: "player-1",
+            playerName: "Alice",
+            sessionToken: "tok",
+          },
+        ],
+      ]);
+    });
+
+    it("requestRoomState falls back to storage when the manager is empty", async () => {
+      const { net, socket } = await connectedManager();
+      installLocalStorage({
+        currentRoomId: "STORED",
+        playerId: "player-stored",
+        playerName: "Stored",
+        sessionToken: "stored-tok",
+      });
+
+      net.requestRoomState();
+
+      expect(socket.emissions(SocketEvent.REJOIN_ROOM)).toEqual([
+        [
+          {
+            roomId: "STORED",
+            playerId: "player-stored",
+            playerName: "Stored",
+            sessionToken: "stored-tok",
+          },
+        ],
+      ]);
+    });
+
+    it("requestRoomState does nothing without a room", async () => {
+      const { net, socket } = await connectedManager();
+      net.requestRoomState();
+      expect(socket.emissions(SocketEvent.REJOIN_ROOM)).toEqual([]);
+    });
   });
 
   describe("game action gating", () => {

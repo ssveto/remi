@@ -148,6 +148,8 @@ const STATE_HEADINGS: Record<ScreenState, string> = {
 
 const CHAT_DEFAULTS = ["Djes", "Ide li?", "LOL", "Mrs", "Botina", "GG"];
 const CHAT_SLOTS = 6;
+/** Vertical space the rankings tabs take above the panel (tabs + gap). */
+const RANKINGS_TABS_RESERVE = 76;
 const NAME_SANITY_REGEX =
   /[\p{Cc}\p{Cf}\p{Co}\p{Cs}\p{Extended_Pictographic}]/u;
 
@@ -170,6 +172,7 @@ export function createSettingsScreen(
   let heading: HTMLElement | null = null;
   let toast: HTMLElement | null = null;
   let toastTimer: number | undefined;
+  let shiftFrame = 0;
   let state: ScreenState = "main";
   let rankingsMetric: "wins" | "elo" = "wins";
   let avatarFileInput: HTMLInputElement | null = null;
@@ -219,6 +222,43 @@ export function createSettingsScreen(
     else if (state === "history") body.append(buildHistory());
     else if (state === "rankings") body.append(buildRankings());
     else body.append(buildChat());
+
+    schedulePanelShift();
+  }
+
+  /**
+   * Lift the history/rankings content 50px, unless the header is closer than
+   * that — then lift only as far as the gap allows. Measured from layout
+   * (`offsetHeight`, the body's own rect), all of which ignore the content's
+   * transform, so re-measuring never compounds.
+   */
+  function applyPanelShift(): void {
+    if (!root || !body) return;
+    const content = body.firstElementChild as HTMLElement | null;
+    const header = root.querySelector<HTMLElement>(".settings-header");
+    if (!content || !header) {
+      body.style.removeProperty("--settings-panel-shift");
+      return;
+    }
+
+    const style = getComputedStyle(body);
+    const paddingTop = parseFloat(style.paddingTop) || 0;
+    const paddingBottom = parseFloat(style.paddingBottom) || 0;
+    const available = body.clientHeight - paddingTop - paddingBottom;
+    const free = Math.max(0, available - content.offsetHeight);
+
+    const gap =
+      body.getBoundingClientRect().top -
+      header.getBoundingClientRect().bottom +
+      paddingTop +
+      free / 2;
+    const shift = Math.min(50, Math.max(0, Math.round(gap - 8)));
+    body.style.setProperty("--settings-panel-shift", `${shift}px`);
+  }
+
+  function schedulePanelShift(): void {
+    cancelAnimationFrame(shiftFrame);
+    shiftFrame = requestAnimationFrame(applyPanelShift);
   }
 
   function goBack(): void {
@@ -501,15 +541,32 @@ export function createSettingsScreen(
 
   // ── match history ─────────────────────────────────────────────────────────
 
-  function panelSize(): { width: number; height: number } {
-    return {
-      width: Math.round(Math.min(900, window.innerWidth * 0.78)),
-      height: Math.round(Math.min(560, window.innerHeight * 0.56)),
-    };
+  /**
+   * 70% of the viewport width and 60% of its height, capped to whatever fits
+   * under the header once `reserve` px is set aside for sibling chrome (the
+   * rankings tabs). Without the cap a short landscape phone has more content
+   * than viewport and the tabs ride up over the title.
+   */
+  function panelSize(reserve = 0): { width: number; height: number } {
+    const width = Math.round(window.innerWidth * 0.7);
+    let height = Math.round(window.innerHeight * 0.6);
+
+    const header = root?.querySelector<HTMLElement>(".settings-header");
+    if (header) {
+      const available = Math.round(
+        window.innerHeight -
+          header.getBoundingClientRect().bottom -
+          reserve -
+          16,
+      );
+      if (available > 160) height = Math.min(height, available);
+    }
+
+    return { width, height };
   }
 
-  function panelShell(inner: string): HTMLElement {
-    const { width, height } = panelSize();
+  function panelShell(inner: string, reserve = 0): HTMLElement {
+    const { width, height } = panelSize(reserve);
     const host = el("div", "settings-panel-host");
     host.innerHTML = panelHtml({
       width,
@@ -639,7 +696,7 @@ export function createSettingsScreen(
       tabs.append(btn);
     }
 
-    const host = panelShell(skeletonRows(6));
+    const host = panelShell(skeletonRows(6), RANKINGS_TABS_RESERVE);
     wrap.append(tabs, host);
     void loadRankings(host, rankingsMetric);
     return wrap;
@@ -656,7 +713,7 @@ export function createSettingsScreen(
 
     const me = readCachedIdentity().displayName;
     const colors = uiColors();
-    const { width, height } = panelSize();
+    const { width, height } = panelSize(RANKINGS_TABS_RESERVE);
     const valueOf = (e: (typeof entries)[number]): number =>
       metric === "elo" ? (e.elo ?? 1000) : e.wins;
 
@@ -803,6 +860,7 @@ export function createSettingsScreen(
       setOverlayOpen("settings", false);
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("resize", onResize);
+      cancelAnimationFrame(shiftFrame);
       window.clearTimeout(toastTimer);
       root.remove();
       root = null;
@@ -821,6 +879,7 @@ export function createSettingsScreen(
       setOverlayOpen("settings", false);
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("resize", onResize);
+      cancelAnimationFrame(shiftFrame);
       window.clearTimeout(toastTimer);
       root?.remove();
       root = null;

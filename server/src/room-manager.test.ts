@@ -338,6 +338,24 @@ describe("RoomManager", () => {
         hasStarted: false,
       });
     });
+
+    it("re-lists and reopens a room once its match has finished", async () => {
+      const room = await manager.createRoom(player("h1"), 4);
+      await manager.joinRoom(room.id, player("p2"));
+      room.startGame();
+
+      expect(manager.getPublicRooms().map((r) => r.id)).not.toContain(room.id);
+      // What the game-over handler does: the room survives, joinable again.
+      room.hasStarted = false;
+
+      expect(manager.getPublicRooms().map((r) => r.id)).toContain(room.id);
+      const joined = await manager.joinRoom(room.id, player("p3"));
+      expect(joined.success).toBe(true);
+      expect(room.getPlayer("p3")).toBeDefined();
+      // The original players kept their seats for the rematch.
+      expect(room.getPlayer("h1")).toBeDefined();
+      expect(room.getPlayer("p2")).toBeDefined();
+    });
   });
 
   describe("getStats", () => {

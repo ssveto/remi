@@ -105,6 +105,18 @@ export class RoundHandlers {
           this.deps.gameStates.delete(roomId);
           this.deps.aiManagers.delete(roomId);
           room.hasStarted = false;
+
+          // The room is joinable again — `hasStarted` gates both joining and
+          // the public list, and this is the only place it flips back. Push
+          // both so a lobby that is open elsewhere ("Igraj opet" from another
+          // player, or someone browsing rooms) sees the room reappear instead
+          // of waiting for an unrelated membership change.
+          broadcaster.broadcastRoomUpdate(roomId);
+          broadcaster.broadcastPublicRooms();
+          // A rematch reuses this roomId, so the cached hand signatures from
+          // the finished match must not suppress the new game's first hand
+          // broadcast.
+          broadcaster.clearRoom(roomId);
         },
         ROUND_END_DELAY_MS,
       );

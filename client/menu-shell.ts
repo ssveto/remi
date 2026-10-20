@@ -181,9 +181,64 @@ export function createMenuShell(): MenuShell {
   let sessionVersion = 0;
   let devEnabled = false;
   let gameReady = false;
+  let liftFrame = 0;
+  /** Last applied lift, in px; measured against layout excluding the translate. */
+  let currentLift = 0;
+
+  /**
+   * Pull the centred menu stack up toward the title.
+   *
+   * 50px reads well on a normal screen. On a short viewport that would clip the
+   * top of the stack, so the lift is reduced to the free space that is actually
+   * there. The gap is read with the current lift added back, so re-running on
+   * every resize never compounds.
+   */
+  const applyLift = (): void => {
+    if (!els || els.root.hidden) return;
+    const root = els.root;
+    const flow = Array.from(root.children).filter(
+      (child): child is HTMLElement =>
+        child instanceof HTMLElement &&
+        !child.classList.contains("shell-theme"),
+    );
+    const first = flow[0];
+    const last = flow[flow.length - 1];
+    if (!first || !last) return;
+
+    const paddingTop = parseFloat(getComputedStyle(root).paddingTop) || 0;
+    const topGap =
+      first.getBoundingClientRect().top -
+      root.getBoundingClientRect().top -
+      paddingTop +
+      currentLift;
+
+    // The theme button is fixed to the bottom-left and overlaps the stack
+    // horizontally, so on a very short screen the lift must also clear it.
+    // `bottomNeed` is how far the stack has to move up to sit above it.
+    const theme = els.theme.getBoundingClientRect();
+    const stackBottom = last.getBoundingClientRect().bottom + currentLift;
+    const bottomNeed = stackBottom - (theme.top - 8);
+
+    const ceiling = Math.max(0, Math.round(topGap - 8));
+    currentLift = Math.min(ceiling, Math.max(50, Math.round(bottomNeed)));
+    currentLift = Math.max(0, currentLift);
+    root.style.setProperty("--shell-lift", `${currentLift}px`);
+
+    // The Phaser-drawn face anchors to the eye gap, which has just moved.
+    window.dispatchEvent(new CustomEvent("menu-shell-layout"));
+  };
+
+  const scheduleLift = (): void => {
+    cancelAnimationFrame(liftFrame);
+    liftFrame = requestAnimationFrame(applyLift);
+  };
 
   const applySession = (): void => {
     if (!els) return;
+    // Signed in/out swaps the secondary row's height (name plate vs. Google),
+    // so the free space above the stack changes with it. Scheduled up front:
+    // the measurement runs after this function's DOM updates have landed.
+    scheduleLift();
     const signedIn = session !== null;
 
     // Signed in the avatar takes the Google button's place (as it did in the
@@ -302,7 +357,6 @@ export function createMenuShell(): MenuShell {
 
       host.append(title, subtitle, rule, eyeGap, grid, secondary, themeBtn);
       host.hidden = false;
-
       // Seed from the stored token before the first paint. A player who logged
       // in on an earlier visit is signed in from this frame on, so the avatar
       // never starts in the corner (beside the Google button) and jumps to the
@@ -337,12 +391,21 @@ export function createMenuShell(): MenuShell {
       };
 
       applySession();
+
+      window.addEventListener("resize", scheduleLift, { passive: true });
+      window.addEventListener("orientationchange", scheduleLift, {
+        passive: true,
+      });
+      // A late webfont changes the title's height, and with it the free space.
+      void (document.fonts?.ready ?? Promise.resolve()).then(scheduleLift);
     },
 
     show(): void {
       if (!els) return;
       els.root.hidden = false;
       els.root.classList.remove("is-hidden");
+      // Hidden elements have no layout: recompute once visible again.
+      scheduleLift();
     },
 
     hide(): void {
@@ -351,6 +414,9 @@ export function createMenuShell(): MenuShell {
     },
 
     destroy(): void {
+      cancelAnimationFrame(liftFrame);
+      window.removeEventListener("resize", scheduleLift);
+      window.removeEventListener("orientationchange", scheduleLift);
       if (!els) return;
       els.root.innerHTML = "";
       els = null;
@@ -380,6 +446,8 @@ export function createMenuShell(): MenuShell {
       // occupy is collapsed, matching how the canvas layout behaved before the
       // menu moved into the DOM.
       els.root.dataset.eyes = isModuleEnabled("eyes") ? "1" : "0";
+      // Turning the face module off collapses the gap it reserved.
+      scheduleLift();
     },
 
     setSession(user: SessionView | null): void {

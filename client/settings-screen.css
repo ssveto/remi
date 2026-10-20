@@ -39,12 +39,12 @@
   flex-direction: column;
   align-items: center;
   gap: 4px;
-  padding-top: clamp(18px, 3vh, 40px);
+  padding-top: var(--ui-title-top);
 }
 
 .settings-title {
   margin: 0;
-  font-size: clamp(30px, 2.9vw, 50px);
+  font-size: var(--ui-title-size);
   font-weight: 700;
   letter-spacing: 0.06em;
   line-height: 1;
@@ -69,11 +69,11 @@
 
 .settings-back {
   position: absolute;
-  top: calc(env(safe-area-inset-top, 0px) + clamp(16px, 2.6vh, 34px));
-  left: calc(env(safe-area-inset-left, 0px) + clamp(16px, 2vw, 34px));
+  top: var(--ui-back-top);
+  left: var(--ui-back-left);
 
   box-sizing: border-box;
-  min-height: clamp(42px, 4.4vh, 54px);
+  min-height: var(--ui-back-h);
   padding: 0 1.2em;
 
   border: 2px solid rgba(154, 163, 178, 0.55);
@@ -81,7 +81,7 @@
   background: rgba(0, 0, 0, 0.8);
   color: #ffffff;
   font: inherit;
-  font-size: calc(clamp(42px, 4.4vh, 54px) * 0.4);
+  font-size: var(--ui-back-font);
   font-weight: 700;
   text-shadow: 0 2px 4px rgba(0, 0, 0, 0.5);
   cursor: pointer;
@@ -148,7 +148,7 @@
 .settings-input {
   box-sizing: border-box;
   width: 100%;
-  min-height: clamp(44px, 4.8vh, 56px);
+  min-height: var(--ui-field-h);
   padding: 8px 12px;
 
   border: 2px solid var(--set-accent);
@@ -156,7 +156,7 @@
   background: #1a1a1a;
   color: #ffffff;
   font-family: "DM Sans", "Arial", sans-serif;
-  font-size: clamp(15px, 1.1vw, 21px);
+  font-size: var(--ui-field-font);
   text-align: center;
 
   /* Text fields must stay selectable even though the screen is not. */
@@ -181,7 +181,7 @@
 
   position: relative;
   box-sizing: border-box;
-  min-height: clamp(44px, 4.8vh, 56px);
+  min-height: var(--ui-btn-h-sm);
   padding: 0.25em 1.1em;
 
   border: 2px solid color-mix(in srgb, var(--btn) 85%, transparent);
@@ -189,7 +189,7 @@
   background: rgba(0, 0, 0, 0.8);
   color: #ffffff;
   font: inherit;
-  font-size: clamp(15px, 1.15vw, 21px);
+  font-size: var(--ui-btn-font-sm);
   font-weight: 700;
   letter-spacing: 0.02em;
   line-height: 1.2;
@@ -236,8 +236,8 @@
 
 .settings-btn--nav {
   --btn: var(--set-accent);
-  min-height: clamp(52px, 6vh, 74px);
-  font-size: clamp(16px, 1.3vw, 24px);
+  min-height: var(--ui-btn-h);
+  font-size: var(--ui-btn-font);
   text-align: center;
 }
 
@@ -361,7 +361,9 @@
   flex-direction: column;
   align-items: center;
   gap: clamp(12px, 2vh, 22px);
-  width: min(900px, 100%);
+  /* Size to the panel inside; the panel itself is 70% of the viewport. */
+  width: fit-content;
+  max-width: 100%;
   min-height: 0;
 }
 
@@ -374,7 +376,7 @@
   --btn: var(--set-accent);
 
   box-sizing: border-box;
-  min-height: clamp(40px, 4.4vh, 54px);
+  min-height: var(--ui-btn-h-xs);
   min-width: clamp(140px, 13vw, 220px);
   padding: 0 1.1em;
 
@@ -383,7 +385,7 @@
   background: rgba(0, 0, 0, 0.8);
   color: #ffffff;
   font: inherit;
-  font-size: clamp(14px, 1.05vw, 19px);
+  font-size: var(--ui-btn-font-xs);
   font-weight: 700;
   cursor: pointer;
   transition:
@@ -416,6 +418,17 @@
   min-height: 0;
   max-width: 100%;
   overflow: auto;
+}
+
+/*
+ * Match history and rankings fill the viewport proportionally (the size itself
+ * is computed in `panelSize`) and sit a little above the centred position. The
+ * offset is clamped in JS on short viewports so the content never rides up
+ * into the header.
+ */
+.settings-body[data-state="history"] > *,
+.settings-body[data-state="rankings"] > * {
+  transform: translateY(calc(-1 * var(--settings-panel-shift, 50px)));
 }
 
 .settings-panel-host .panel {
@@ -475,7 +488,13 @@
 
 /* --- narrow screens ------------------------------------------------------ */
 
-@media (max-width: 900px) {
+/*
+ * Portrait only: the one-column stack is what a phone held upright needs. A
+ * phone on its side has plenty of width and very little height, so it keeps
+ * the three columns (profile/stats left, avatar centre, nav right) — see the
+ * compact landscape block below.
+ */
+@media (max-width: 900px) and (orientation: portrait) {
   .settings-main {
     grid-template-columns: minmax(0, 1fr);
     gap: clamp(16px, 3vh, 28px);
@@ -503,14 +522,65 @@
   .settings-chat {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+}
 
-  .settings-back {
-    min-height: 38px;
-    font-size: 15px;
+/*
+ * Short landscape: keep the original three-column arrangement — profile and
+ * stats on the left, the avatar in the middle, the three navigation buttons on
+ * the right — but compressed vertically so it fits without scrolling. Sizes are
+ * tied to `vh` because height, not width, is what runs out here.
+ */
+@media (orientation: landscape) and (max-height: 480px) {
+  .settings-heading {
+    font-size: clamp(11px, 2vh, 15px);
   }
 
-  .settings-header {
-    padding-top: clamp(62px, 9vh, 96px);
+  .settings-body {
+    padding: clamp(4px, 1.2vh, 12px) clamp(12px, 2.4vw, 34px);
+  }
+
+  .settings-main {
+    /* Both outer tracks may shrink so a 568px-wide phone still fits. */
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    gap: clamp(16px, 3.4vw, 48px);
+    width: min(1000px, 100%);
+  }
+
+  .settings-profile {
+    gap: clamp(3px, 1vh, 7px);
+  }
+
+  .settings-label {
+    margin-bottom: 0;
+    font-size: clamp(12px, 1.9vh, 15px);
+  }
+
+  .settings-id {
+    margin-top: 0;
+    font-size: clamp(9px, 1.5vh, 12px);
+  }
+
+  .settings-stats {
+    gap: 1px;
+    margin-top: 2px;
+    padding: clamp(4px, 1.2vh, 9px) clamp(8px, 1.2vw, 14px);
+  }
+
+  .settings-stat {
+    font-size: clamp(11px, 1.7vh, 14px);
+  }
+
+  .settings-avatar {
+    gap: clamp(6px, 1.6vh, 12px);
+  }
+
+  .settings-avatar__frame {
+    width: clamp(88px, 26vh, 150px);
+    height: clamp(88px, 26vh, 150px);
+  }
+
+  .settings-nav {
+    gap: clamp(8px, 1.8vh, 14px);
   }
 }
 

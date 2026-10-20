@@ -1,0 +1,370 @@
+/* client/lib/chat-overlay.css
+ *
+ * The quick-chat wheel and the incoming-message stack.
+ *
+ * Both widgets are mounted on <body> rather than inside a screen, because they
+ * outlive any single screen (they are used by the lobby *and* by a match).
+ * That means they cannot live in `lobby-screen.css`: a player who goes Solo →
+ * Start would never load that stylesheet and the overlays would render
+ * unstyled. Each widget imports this file instead, so wherever a widget is
+ * mounted its styles come with it.
+ *
+ * Theme colours come from the hosting screen (`--lob-*` in the lobby). Every
+ * use has a fallback, because a match does not set them.
+ */
+
+/* --- quick-chat wheel ---------------------------------------------------- */
+
+/*
+ * The wheel is mounted on <body>, not inside `.lobby-screen`, so it does not
+ * inherit that screen's `user-select: none`. Without these it was possible to
+ * long-press the trigger (or a pill) and get the browser's text-selection /
+ * copy callout instead of the quick-chat gesture.
+ */
+.lobby-wheel,
+.lobby-wheel__trigger,
+.lobby-wheel__menu,
+.lobby-wheel__pill {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+
+.lobby-wheel {
+  /* Distance from the trigger to the pill column; tightened on small screens. */
+  --wheel-gap: 96px;
+
+  position: fixed;
+  /* Left corner: the player list lives on the right, and the trigger used to
+     be drawn on top of it. */
+  left: calc(env(safe-area-inset-left, 0px) + 28px);
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 28px);
+  z-index: 35;
+  pointer-events: none;
+}
+
+.lobby-wheel__trigger {
+  pointer-events: auto;
+  width: 72px;
+  height: 72px;
+  padding: 0;
+
+  border: 2px solid rgba(255, 255, 255, 0.5);
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.5);
+  color: #ffffff;
+  font-size: 30px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0.75;
+  transition:
+    background-color 140ms ease,
+    opacity 140ms ease,
+    transform 140ms ease;
+}
+
+.lobby-wheel__trigger:hover,
+.lobby-wheel.is-open .lobby-wheel__trigger {
+  background: rgba(255, 255, 255, 0.85);
+  opacity: 1;
+}
+
+.lobby-wheel__menu {
+  position: absolute;
+  /*
+   * The column opens away from the screen edge, so it is never clipped:
+   * rightward from the left-corner lobby trigger, leftward from the in-game
+   * one, which sits near the right edge (see `[data-variant="game"]` below).
+   */
+  inset-inline-start: var(--wheel-gap);
+  inset-inline-end: auto;
+  bottom: 0;
+  display: flex;
+  flex-direction: column-reverse;
+  gap: 6px;
+  /* Never taller than the space above the trigger, so the top pill cannot be
+     clipped on a short screen. Scrollable when it still does not fit. */
+  max-height: min(calc(100dvh - 96px), 520px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  /* Scrollable: the menu only exists while open, so capturing touches here
+     cannot block anything behind it. */
+  pointer-events: auto;
+}
+
+/*
+ * In game the trigger keeps its old Phaser anchor near the right edge
+ * (`safeZone.right - 0.1 * width`), so the pills must fan back to the left to
+ * stay on screen.
+ */
+.lobby-wheel[data-variant="game"] .lobby-wheel__menu {
+  inset-inline-start: auto;
+  inset-inline-end: var(--wheel-gap);
+}
+
+.lobby-wheel__menu[hidden] {
+  display: none;
+}
+
+.lobby-wheel__pill {
+  pointer-events: auto;
+  box-sizing: border-box;
+  min-width: 150px;
+  min-height: 42px;
+  padding: 0 16px;
+
+  border: 2px solid rgba(255, 255, 255, 0.9);
+  border-radius: 18px;
+  background: rgba(14, 17, 22, 0.92);
+  color: #ffffff;
+  font-family: "DM Sans", "Arial", sans-serif;
+  font-size: 17px;
+  text-align: center;
+  white-space: nowrap;
+  cursor: pointer;
+
+  box-shadow:
+    0 8px 18px rgba(0, 0, 0, 0.45),
+    0 0 18px rgba(255, 255, 255, 0.12);
+
+  /* Staggered entrance, mirroring the old per-pill fan-out. */
+  animation: lobby-wheel-in 180ms cubic-bezier(0.34, 1.2, 0.64, 1) both;
+  animation-delay: var(--stagger, 0ms);
+}
+
+.lobby-wheel__pill:hover,
+.lobby-wheel__pill.is-hovered {
+  background: color-mix(
+    in srgb,
+    var(--lob-primary, #8b5cf6) 55%,
+    rgba(14, 17, 22, 0.92)
+  );
+}
+
+.lobby-wheel__pill--ptt {
+  min-height: 64px;
+  white-space: normal;
+  line-height: 1.2;
+  font-size: 15px;
+  order: 1;
+}
+
+.lobby-wheel__pill--ptt.is-active {
+  background: color-mix(in srgb, #e74c3c 55%, rgba(14, 17, 22, 0.92));
+  border-color: #ff8f85;
+}
+
+@keyframes lobby-wheel-in {
+  from {
+    opacity: 0;
+    transform: translateX(-18px) scale(0.85);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
+/* --- incoming chat ------------------------------------------------------- */
+
+.lobby-chat-messages {
+  /*
+   * The widget sets left/top/translate inline from `overlay-anchors.ts`, which
+   * reproduces the old Phaser anchor (centred, just below the middle). These
+   * are only the pre-JS fallback, and the max width the stack may occupy.
+   */
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  translate: -50% 0;
+  z-index: 34;
+
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: max-content;
+  max-width: min(300px, 60vw);
+  pointer-events: none;
+}
+
+.lobby-chat-message {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 10px 12px 10px 14px;
+  border-radius: 12px;
+
+  background: color-mix(in srgb, var(--msg-surface, #151922) 92%, transparent);
+  border-left: 4px solid var(--msg-other, #4aa8c0);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.42);
+
+  opacity: 0;
+  transform: translateX(-40px);
+  transition:
+    opacity 220ms ease,
+    transform 220ms cubic-bezier(0.34, 1.2, 0.64, 1);
+}
+
+.lobby-chat-message.is-me {
+  border-left-color: var(--msg-me, #10b981);
+}
+
+.lobby-chat-message.is-in {
+  opacity: 1;
+  transform: translateX(0);
+}
+
+.lobby-chat-message.is-leaving {
+  opacity: 0;
+  transform: translateX(-20px);
+}
+
+.lobby-chat-message__name {
+  font-family: "Outfit", "Arial", sans-serif;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.1;
+  color: var(--msg-other, #4aa8c0);
+}
+
+.lobby-chat-message.is-me .lobby-chat-message__name {
+  color: var(--msg-me, #10b981);
+}
+
+.lobby-chat-message__text {
+  font-family: "DM Sans", "Arial", sans-serif;
+  font-size: 16px;
+  line-height: 1.25;
+  color: #ffffff;
+  overflow-wrap: anywhere;
+}
+
+/* --- phones -------------------------------------------------------------- */
+
+/*
+ * The widget is fixed-position and outside the screens' shared scale, so it
+ * needs its own step-down: on a 390px-wide phone the 17px pills and 16px
+ * message text read oversized next to the rest of the UI.
+ */
+@media (max-width: 720px) {
+  .lobby-wheel {
+    left: 14px;
+    bottom: 14px;
+  }
+
+  /*
+   * Smaller than the desktop dot: on a phone it sits over the play area, and
+   * 72px of always-on chrome is a lot of the screen. 52px still clears the
+   * 44px minimum tap target.
+   */
+  .lobby-wheel__trigger {
+    width: 52px;
+    height: 52px;
+    font-size: 21px;
+  }
+
+  /* Track the trigger: the pills open 10px clear of it, as on desktop. */
+  .lobby-wheel__menu {
+    --wheel-gap: 62px;
+    gap: 5px;
+  }
+
+  .lobby-wheel__pill {
+    min-width: 132px;
+    min-height: 38px;
+    padding: 0 14px;
+    font-size: 15px;
+    border-radius: 16px;
+  }
+
+  .lobby-wheel__pill--ptt {
+    min-height: 54px;
+    font-size: 13px;
+  }
+
+  .lobby-chat-messages {
+    gap: 8px;
+    max-width: 66vw;
+  }
+
+  .lobby-chat-message {
+    gap: 2px;
+    padding: 8px 10px 8px 12px;
+    border-radius: 10px;
+    border-left-width: 3px;
+  }
+
+  .lobby-chat-message__name {
+    font-size: 12px;
+  }
+
+  .lobby-chat-message__text {
+    font-size: 14px;
+    line-height: 1.3;
+  }
+}
+
+/* --- phones on their side ------------------------------------------------ */
+
+/*
+ * Seven pills have to fit in ~330px here. At the desktop sizes the stack was
+ * ~350px tall, so the menu scrolled and clipped its top entry ("Drži da
+ * govoriš"); at these sizes the whole column fits.
+ */
+@media (orientation: landscape) and (max-height: 480px) {
+  .lobby-wheel__trigger {
+    width: 46px;
+    height: 46px;
+    font-size: 19px;
+  }
+
+  .lobby-wheel__menu {
+    --wheel-gap: 56px;
+    gap: 4px;
+    max-height: calc(100dvh - 72px);
+  }
+
+  .lobby-wheel__pill {
+    min-width: 118px;
+    min-height: 30px;
+    padding: 0 12px;
+    font-size: 13px;
+    border-radius: 14px;
+    border-width: 1.5px;
+  }
+
+  .lobby-wheel__pill--ptt {
+    min-height: 40px;
+    font-size: 11px;
+  }
+
+  .lobby-chat-messages {
+    max-width: min(280px, 42vw);
+  }
+
+  .lobby-chat-message {
+    padding: 6px 8px 6px 10px;
+    gap: 1px;
+  }
+
+  .lobby-chat-message__name {
+    font-size: 11px;
+  }
+
+  .lobby-chat-message__text {
+    font-size: 13px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lobby-wheel__trigger,
+  .lobby-chat-message {
+    transition: none;
+  }
+
+  .lobby-wheel__pill {
+    animation: none;
+  }
+}

@@ -95,6 +95,12 @@ describe("RoundHandlers", () => {
       ],
       hasStarted: true,
       updateActivity: jest.fn(),
+      toJSON: jest.fn().mockReturnValue({
+        id: "ABC123",
+        hostId: "socket-1",
+        hasStarted: false,
+        players: [],
+      }),
     };
     const gameState = createMockGameState({
       discardCard: jest.fn().mockReturnValue({
@@ -128,6 +134,62 @@ describe("RoundHandlers", () => {
       expect.any(Object),
     );
     expect(h.gameStates.has("ABC123")).toBe(false);
+  });
+
+  it("reopens the room for a rematch after game over", () => {
+    const h = createHandlerHarness();
+    const socket = createMockSocket("socket-1");
+    // Broadcast the room itself, so assert on its serialized form.
+    const room = {
+      id: "ABC123",
+      players: [{ id: "socket-1", isConnected: true }],
+      hasStarted: true,
+      updateActivity: jest.fn(),
+      toJSON: jest.fn().mockReturnValue({
+        id: "ABC123",
+        hostId: "socket-1",
+        hasStarted: false,
+        players: [{ id: "socket-1", isConnected: true }],
+      }),
+    };
+    const gameState = createMockGameState({
+      discardCard: jest.fn().mockReturnValue({
+        success: true,
+        card: { id: "card-1" },
+        roundOver: true,
+        winner: "socket-1",
+      }),
+      handleRoundEnd: jest.fn().mockReturnValue({
+        roundScores: new Map(),
+        cumulativeScores: new Map(),
+        isFinalRound: true,
+      }),
+    });
+
+    (h.roomManager.getRoom as jest.Mock).mockReturnValue(room);
+    (h.roomManager.getRoomIdForPlayer as jest.Mock).mockReturnValue("ABC123");
+    h.gameStates.set("ABC123", gameState as any);
+    h.sockets.setMapping("socket-1", "socket-1");
+
+    h.actionHandlers.handleDiscardCard(socket as any, {
+      roomId: "ABC123",
+      cardId: "card-1",
+    });
+    jest.advanceTimersByTime(3000);
+
+    // The room survives the match and is joinable again: `hasStarted` is what
+    // gates both joining and the public list.
+    expect(room.hasStarted).toBe(false);
+    expect(h.roomManager.getRoom("ABC123")).toBe(room);
+    expect(h.io.emit).toHaveBeenCalledWith(
+      SocketEvent.ROOM_UPDATED,
+      expect.objectContaining({ id: "ABC123", hasStarted: false }),
+    );
+    // ...and browsers already showing the lobby are told about it.
+    expect(h.io.emit).toHaveBeenCalledWith(
+      SocketEvent.ROOM_LIST,
+      expect.any(Array),
+    );
   });
 
   describe("Start New Round (Manual)", () => {

@@ -1,12 +1,17 @@
 // client/lib/chat-messages-dom.ts
 //
-// Incoming lobby chat, stacked in the top-left. A DOM port of
+// Incoming chat, stacked in the middle of the screen. A DOM port of
 // `chat-message-display.ts`: same three-message cap, same four-second fade,
 // same slide-in and reflow so older messages push down by their real height.
 //
 // DOM makes the reflow trivial — the browser measures the message boxes — so
 // the old fixed-height assumption and manual y accumulation are gone.
+//
+// The styles ship with the widget rather than with the lobby: a match can be
+// reached without ever opening the lobby.
+import "./chat-overlay.css";
 import { getActivePalette, hex, lighten } from "./palette";
+import { chatMessagesPoint } from "./overlay-anchors";
 
 interface ActiveMessage {
   node: HTMLElement;
@@ -33,6 +38,31 @@ export function createChatMessages(): ChatMessages {
 
   const messages: ActiveMessage[] = [];
   let destroyed = false;
+
+  /**
+   * Anchor the stack in the middle of the screen, as both the lobby and the
+   * match used to.
+   *
+   * `top` rather than `bottom`, so the newest message stays put at the anchor
+   * and older ones move down — which is what the canvas version did. The
+   * horizontal anchor is the centre: the old scene pinned the *left edge* at
+   * `centerX - 120`, the middle of the 240px box it drew.
+   *
+   * The corner is not an option any more: the quick-chat trigger lives there
+   * in the lobby, and on a phone the two were touching. Messages are short
+   * lived, so overlapping the content behind them for four seconds is fine.
+   */
+  function place(): void {
+    const point = chatMessagesPoint();
+    root.style.left = `${point.x}px`;
+    root.style.top = `${point.y}px`;
+    root.style.translate = "-50% 0";
+    root.style.right = "auto";
+    root.style.bottom = "auto";
+  }
+  place();
+  window.addEventListener("resize", place, { passive: true });
+  window.addEventListener("orientationchange", place, { passive: true });
 
   function applyTheme(): void {
     const p = getActivePalette();
@@ -96,6 +126,8 @@ export function createChatMessages(): ChatMessages {
     destroy(): void {
       destroyed = true;
       this.clear();
+      window.removeEventListener("resize", place);
+      window.removeEventListener("orientationchange", place);
       root.remove();
     },
   };

@@ -27,7 +27,7 @@
    * the grid columns use the width, the dev button is one third of it.
    */
   --shell-btn-w: clamp(190px, 17vw, 300px);
-  --shell-btn-h: clamp(52px, 6.4vh, 76px);
+  --shell-btn-h: var(--ui-btn-h);
   /**
    * The canvas avatar was `100 * uiScale` across against an `80 * uiScale`
    * button height — exactly 1.25×. Deriving it keeps the old proportion.
@@ -49,16 +49,42 @@
   pointer-events: none;
   user-select: none;
   -webkit-tap-highlight-color: transparent;
-  transition: opacity 220ms ease;
+  transition:
+    opacity 220ms ease,
+    visibility 0s;
 }
 
 #menu-shell[hidden] {
   display: none;
 }
 
+/**
+ * A hidden menu must not be a hit target.
+ *
+ * `pointer-events: none` on its own is NOT enough: `pointer-events` is
+ * inherited, but `.shell-btn`, `.shell-theme` and `.shell-avatar` each set
+ * `pointer-events: auto` for themselves, and a child's own value beats the
+ * inherited one. With the shell faded out during a match, the invisible
+ * buttons were still the topmost hit target over the canvas — clicking where
+ * "Nalog" sits opened Settings in the middle of a game.
+ *
+ * `visibility: hidden` removes the whole subtree from hit testing (and from
+ * the accessibility tree), which no child opts back into. The delayed
+ * transition lets the 220ms fade finish first.
+ */
 #menu-shell.is-hidden {
   opacity: 0;
+  visibility: hidden;
   pointer-events: none;
+  transition:
+    opacity 220ms ease,
+    visibility 0s 220ms;
+}
+
+/* Belt and braces: nothing inside a hidden shell may opt back into hit
+   testing, whatever it declares for itself. */
+#menu-shell.is-hidden * {
+  pointer-events: none !important;
 }
 
 /**
@@ -126,6 +152,22 @@
 .shell-eye-gap {
   height: clamp(96px, 17vh, 210px);
   width: 1px;
+}
+
+/**
+ * The stack is centred in the shell; `--shell-lift` is measured on mount and on
+ * resize to pull it up to 50px toward the top (less when a short viewport has
+ * no room, so nothing is ever clipped). `translate` rather than `transform` so
+ * it composes with the buttons' own hover/press transforms. The absolutely
+ * positioned theme button is not part of the flow and stays where it was.
+ */
+.shell-title,
+.shell-subtitle,
+.shell-rule,
+.shell-eye-gap,
+.shell-grid,
+.shell-secondary {
+  translate: 0 calc(-1 * var(--shell-lift, 0px));
 }
 
 /* The face is an optional module; collapse its band when it's off. */
@@ -529,5 +571,82 @@
   }
   .shell-avatar:hover {
     transform: translate(-50%, -50%);
+  }
+}
+
+/**
+ * Landscape phones such as 667x375 are narrow enough to trip the single-column
+ * rule above, but far too short for the four-button stack: the grid alone needs
+ * ~238px and the sign-in row another ~102px, so the bottom of the menu was cut
+ * off with no way to scroll (the shell is `position: fixed`, the page never
+ * scrolls). There is plenty of width here, so keep the two columns and the
+ * one-row sign-in strip — the same layout wide landscape gets.
+ */
+@media (orientation: landscape) and (max-height: 480px) and (max-width: 720px) {
+  #menu-shell {
+    /* Two columns plus the row gap must leave a margin on a 568px-wide phone,
+       so the column is capped at 40vw rather than a flat 300px. */
+    --shell-btn-w: min(40vw, 300px);
+  }
+
+  .shell-grid {
+    grid-template-columns: repeat(2, minmax(0, var(--shell-btn-w)));
+    width: auto;
+  }
+
+  .shell-column {
+    order: 0;
+  }
+
+  .shell-secondary {
+    grid-template-columns: 1fr auto 1fr;
+    justify-items: stretch;
+    row-gap: 0;
+    width: min(100%, 660px);
+  }
+
+  /* Restore the middle slot: the narrow-screen rule above moves it to
+     column 1, which would leave the auto column empty (0px) and push the
+     Google button under the Theme button. */
+  .shell-secondary__slot {
+    grid-column: 2;
+  }
+
+  .shell-secondary .shell-btn--compact {
+    grid-column: 3;
+    justify-self: start;
+  }
+
+  .shell-name {
+    max-width: 24vw;
+  }
+}
+
+/**
+ * Short landscape (phones on their side). Vertical space is the scarce resource
+ * here — the title, the face band, the button grid, the sign-in row and the
+ * fixed theme button all have to share ~370px — so every control gets smaller
+ * and the stack tightens up. This sits after the narrow-screen rules above so
+ * it also applies to 667x375-class phones, which those rules had already
+ * widened.
+ */
+@media (orientation: landscape) and (max-height: 480px) {
+  #menu-shell {
+    --shell-btn-w: clamp(150px, 21vw, 230px);
+    gap: clamp(6px, 1.2vh, 12px);
+  }
+
+  /* The gap reserves room for the face; a third less is still comfortable. */
+  .shell-eye-gap {
+    height: clamp(48px, 12vh, 96px);
+  }
+
+  .shell-grid,
+  .shell-column {
+    gap: clamp(8px, 1.2vh, 14px) clamp(12px, 1.6vw, 24px);
+  }
+
+  .shell-secondary__slot {
+    width: clamp(110px, 9vw, 160px);
   }
 }

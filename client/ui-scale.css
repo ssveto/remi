@@ -1,0 +1,87 @@
+/* client/ui-scale.css
+ *
+ * One shared sizing scale for every DOM screen except the Phaser game scene.
+ *
+ * These used to be independent `clamp()`s in each stylesheet, which drifted:
+ * the main menu's buttons were 76px tall while the lobby's were 58px and the
+ * settings screen's 56px, and on a landscape phone the menu dropped to 43px
+ * while the lobby stayed at its 52px floor. Walking from one screen to the next
+ * changed the control size under your finger.
+ *
+ * Everything downstream derives from these four heights, so a screen only has
+ * to pick a role:
+ *
+ *   --ui-btn-h      primary action      (menu buttons, nav, start)
+ *   --ui-btn-h-sm   secondary action    (save, add bot, tabs, room rows)
+ *   --ui-btn-h-xs   compact chrome      (list toggles)
+ *   --ui-back-h     the top-left "Nazad" button
+ *
+ * Fonts are a fixed fraction of their height, so text scales with the control
+ * instead of being clamped separately.
+ */
+:root {
+  --ui-btn-h: clamp(52px, 6.4vh, 76px);
+  /* Floors keep the derived sizes tappable on the shortest screens; on a
+     desktop the ratios are what win, exactly as before. */
+  --ui-btn-h-sm: max(34px, calc(var(--ui-btn-h) * 0.8));
+  --ui-btn-h-xs: max(30px, calc(var(--ui-btn-h) * 0.7));
+  /*
+   * The back button is the top-left anchor of every sub-screen. Its height and
+   * offset are the same in portrait and landscape, so rotating does not resize
+   * the header. (It used to be 42px upright and 32px on its side.)
+   */
+  --ui-back-h: clamp(38px, 4.6vh, 52px);
+  --ui-back-top: calc(env(safe-area-inset-top, 0px) + clamp(16px, 2.6vh, 34px));
+  --ui-back-left: calc(env(safe-area-inset-left, 0px) + clamp(16px, 2vw, 34px));
+  --ui-field-h: clamp(44px, 4.8vh, 56px);
+  --ui-arrow-size: clamp(40px, 3.6vw, 56px);
+
+  /*
+   * Screen title. Every sub-screen (lobby, settings, solo setup) draws its
+   * title at the same distance from the top with the same size, so moving
+   * between them does not make the header jump.
+   *
+   * On a wide screen the title shares the row with the back button (there is
+   * room beside it). On a phone-width screen the two are stacked instead, and
+   * `--ui-title-top` is derived from the back button's own box so the title
+   * lands at the same relative spot upright and on its side.
+   */
+  --ui-title-size: clamp(30px, 2.9vw, 50px);
+  --ui-title-top: clamp(18px, 3vh, 40px);
+  --ui-title-gap: clamp(6px, 1.2vh, 12px);
+
+  --ui-btn-font: calc(var(--ui-btn-h) * 0.4);
+  --ui-btn-font-sm: calc(var(--ui-btn-h) * 0.26);
+  --ui-btn-font-xs: calc(var(--ui-btn-h) * 0.23);
+  --ui-back-font: calc(var(--ui-back-h) * 0.4);
+  --ui-field-font: clamp(15px, 1.1vw, 21px);
+  --ui-arrow-font: calc(var(--ui-arrow-size) * 0.44);
+}
+
+/*
+ * Phones on their side: height is the scarce dimension, so the whole scale
+ * tightens. Every screen follows because they all read these same values.
+ */
+@media (orientation: landscape) and (max-height: 480px) {
+  :root {
+    --ui-btn-h: clamp(38px, 11vh, 52px);
+    --ui-field-h: clamp(32px, 8.4vh, 42px);
+    --ui-arrow-size: clamp(28px, 7.6vh, 38px);
+    --ui-field-font: clamp(12px, 1.9vh, 15px);
+    --ui-title-size: clamp(20px, 5.4vh, 32px);
+  }
+}
+
+/*
+ * Phone-width screens: stack the title under the back button, at a fixed gap.
+ * Because both sides of the sum are shared, the title starts at nearly the same
+ * height whether the phone is upright or on its side (the only difference is
+ * the viewport-derived top inset).
+ */
+@media (max-width: 900px) {
+  :root {
+    --ui-title-top: calc(
+      var(--ui-back-top) + var(--ui-back-h) + var(--ui-title-gap)
+    );
+  }
+}

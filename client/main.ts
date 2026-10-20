@@ -5,6 +5,9 @@
 // That makes the menu interactive in ~300ms instead of waiting for the 1.2MB
 // Phaser chunk to parse and evaluate (~2s on desktop, ~8.5s on a slow phone).
 // Phaser then fades in behind the HTML as a backdrop-only scene.
+// Shared control sizing for every DOM screen; load it before any of them so
+// the custom properties exist on first paint.
+import "./ui-scale.css";
 import type * as PhaserNS from "phaser";
 import {
   getMenuShell,
@@ -94,9 +97,31 @@ document.getElementById("rules-close-btn")?.addEventListener("click", () => {
   setRulesVisible(false);
 });
 
+// ── Navigation guard ────────────────────────────────────────────────────────
+// Opening a screen or starting a match is asynchronous: a lazily imported
+// chunk has to load, and a match start may be queued behind the engine boot.
+// Both used to complete even when the player had already moved on, which is
+// how a slow restore of an old room (or a double click) could end with two
+// screens mounted at once, or a match starting over the menu.
+//
+// Every navigation bumps `navigation`. Async work captures the value it began
+// under and bails if it has changed by the time it is ready.
+let navigation = 0;
+
+/** Begin a navigation, invalidating anything still in flight. */
+function beginNavigation(): number {
+  return ++navigation;
+}
+
+/** Navigate away without opening anything: voids whatever was pending. */
+function cancelPendingNavigation(): void {
+  navigation++;
+}
+
 // ── Shell actions ────────────────────────────────────────────────────────────
 // `gate.run` queues the ones that need the engine, so a click during the first
 // second still lands once Phaser is up instead of being ignored.
+
 /**
  * Start a match. `GameScene` is imported here so the largest scene in the
  * project is only fetched when a game actually begins.
@@ -105,7 +130,13 @@ async function launchGame(options: GameLaunchOptions): Promise<void> {
   const instance = game;
   if (!instance) return;
 
+  const nav = navigation;
   const { GameScene } = await import("./scenes/game-scene");
+  // The player returned to the menu while the chunk was loading.
+  if (nav !== navigation) return;
+
+  // A match owns the screen: no menu popover may stay on top of it.
+  dismissMenuOverlays();
 
   const existing = instance.scene.getScene(SCENE_KEYS.GAME);
   if (existing) {
@@ -132,6 +163,9 @@ async function launchGame(options: GameLaunchOptions): Promise<void> {
 
 /** Leave the match: tear the scene down and reveal the menu chrome again. */
 function showMenu(): void {
+  // Anything still in flight (a screen import, a queued match start) belongs
+  // to the match we are leaving.
+  cancelPendingNavigation();
   const instance = game;
   if (instance) {
     const running = instance.scene.getScene(SCENE_KEYS.GAME);
@@ -212,14 +246,31 @@ function applyThemeChange(): void {
   lobbyScreen?.applyTheme();
 }
 
+/**
+ * Close the menu's own popovers before another screen or a match takes over.
+ *
+ * They are fixed overlays stacked above every screen (the theme panel is
+ * z-index 40, the rules sheet 9998), so leaving one open let it float over the
+ * lobby or the game. Screens and matches are mutually exclusive, so anything
+ * belonging to the menu goes away with it.
+ */
+function dismissMenuOverlays(): void {
+  themePanel.close();
+  setRulesVisible(false);
+}
+
 // ── Single-player setup (pure DOM) ──────────────────────────────────────────
 // The screen is DOM, so opening it costs nothing and closes the last reason the
 // engine was on the menu's critical path. Only "Start Game" boots the engine.
 const setupScreen = createSetupScreen({
   onStart: (config: SinglePlayerConfig) => {
+    // Capture this screen's generation: backing out while the engine boots
+    // must not launch a match over the menu.
+    const startNav = navigation;
     setupScreen.setPending(true);
     startEngine();
     gate.run(() => {
+      if (startNav !== navigation) return;
       setupScreen.close();
       requestGameStart({ isMultiplayer: false, gameConfig: config });
     });
@@ -229,6 +280,8 @@ const setupScreen = createSetupScreen({
 
 /** Hide the menu chrome and the face so the form sits on the bare backdrop. */
 function openSetup(): void {
+  beginNavigation();
+  dismissMenuOverlays();
   // They will press Start in a moment: warm the engine while they configure.
   startEngine();
   shell.hide();
@@ -237,6 +290,7 @@ function openSetup(): void {
 }
 
 function closeSetup(): void {
+  cancelPendingNavigation();
   setupScreen.close();
   shell.show();
   backdrop?.setOverlay(creatures);
@@ -250,8 +304,17 @@ let settingsModule: SettingsScreenModule | null = null;
 let settingsScreen: ReturnType<
   SettingsScreenModule["createSettingsScreen"]
 > | null = null;
+/** Shared in-flight load, so two quick opens cannot build two screens. */
+let settingsModulePromise: Promise<SettingsScreenModule> | null = null;
+
+function loadSettingsModule(): Promise<SettingsScreenModule> {
+  settingsModulePromise ??= import("./settings-screen");
+  return settingsModulePromise;
+}
 
 function openSettings(): void {
+  const nav = beginNavigation();
+  dismissMenuOverlays();
   // Show the frame immediately, then fill it in — opening is never blocked on
   // the chunk, which is already warm in practice (the menu prefetches it).
   shell.hide();
@@ -261,14 +324,16 @@ function openSettings(): void {
     settingsScreen.open();
     return;
   }
-  void import("./settings-screen").then((mod) => {
+  void loadSettingsModule().then((mod) => {
     settingsModule = mod;
-    settingsScreen = mod.createSettingsScreen({
+    settingsScreen ??= mod.createSettingsScreen({
       onClose: () => closeSettings(),
       onLogout: () => {
         void signOutToShell(shell).then(() => closeSettings());
       },
     });
+    // A second click already opened it, or the player moved on.
+    if (nav !== navigation) return;
     settingsScreen.applyTheme();
     settingsScreen.open();
   });
@@ -288,35 +353,65 @@ function closeSettings(): void {
 type LobbyModule = typeof import("./lobby-screen");
 let lobbyModule: LobbyModule | null = null;
 let lobbyScreen: ReturnType<LobbyModule["createLobbyScreen"]> | null = null;
+/** Shared in-flight load, so two quick opens cannot build two lobbies. */
+let lobbyModulePromise: Promise<LobbyModule> | null = null;
+/** Navigation generation under which the lobby was last opened. */
+let lobbyOpenNav = 0;
+
+function loadLobbyModule(): Promise<LobbyModule> {
+  lobbyModulePromise ??= import("./lobby-screen");
+  return lobbyModulePromise;
+}
 
 function openLobby(existingManager?: NetworkManager): void {
+  const nav = beginNavigation();
+  dismissMenuOverlays();
   // Warm the engine while they browse rooms; only starting a match needs it.
   if (!existingManager) startEngine();
+  // "Igraj opet" arrives with the match scene stopped but the app still in
+  // match mode. Drop the fullscreen hint / pause-on-portrait and put the menu
+  // backdrop back under the lobby (it was hidden for the match).
+  displayChrome.setGameActive(false);
+  backdrop?.setVisible(true);
   shell.hide();
   backdrop?.setOverlay(null);
 
   if (lobbyScreen) {
+    lobbyOpenNav = nav;
     lobbyScreen.open(existingManager);
     return;
   }
-  void import("./lobby-screen").then((mod) => {
+  void loadLobbyModule().then((mod) => {
     lobbyModule = mod;
-    lobbyScreen = mod.createLobbyScreen({
+    lobbyScreen ??= mod.createLobbyScreen({
       onClose: () => closeLobby(),
       onStartGame: (networkManager, roomId) => {
+        // Capture the lobby's generation: if the player backs out while the
+        // engine boots, this start is stale and must not fire over the menu.
+        const startNav = lobbyOpenNav;
         startEngine();
         gate.run(() => {
+          if (startNav !== navigation) {
+            // Stale hand-off: close the socket we were given instead of
+            // launching a match on top of whatever is on screen now.
+            networkManager.disconnect();
+            return;
+          }
           lobbyScreen?.close();
           requestGameStart({ isMultiplayer: true, networkManager, roomId });
         });
       },
     });
+    // A second click already opened it, or the player moved on.
+    if (nav !== navigation) return;
+    lobbyOpenNav = nav;
     lobbyScreen.applyTheme();
     lobbyScreen.open(existingManager);
   });
 }
 
 function closeLobby(): void {
+  cancelPendingNavigation();
   lobbyScreen?.close();
   shell.show();
   backdrop?.setOverlay(creatures);
@@ -346,6 +441,9 @@ window.addEventListener("resize", anchorCreatures, { passive: true });
 window.addEventListener("orientationchange", anchorCreatures, {
   passive: true,
 });
+// The shell pulls its stack up from centre after measuring; the face follows
+// the eye gap, so re-anchor once the lift has been applied.
+window.addEventListener("menu-shell-layout", anchorCreatures);
 
 // Session + dev-auth availability: network only, never blocks first paint.
 void hydrateMenuSession(shell);

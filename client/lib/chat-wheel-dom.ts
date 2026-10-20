@@ -8,7 +8,12 @@
 // A DOM port of `chat-wheel.ts` (488 lines of Phaser). Behaviour is the same —
 // press-and-drag selection, hold-to-talk, stagger-in — but the layout is CSS,
 // so the pointer maths and per-pill Graphics redraws disappear.
+//
+// The styles ship with the widget rather than with the lobby: a match can be
+// reached without ever opening the lobby.
+import "./chat-overlay.css";
 import type { NetworkManager } from "./network-manager";
+import { chatWheelPoint } from "./overlay-anchors";
 
 export interface ChatWheelCallbacks {
   onStartTalking?: () => void;
@@ -23,15 +28,26 @@ export interface ChatWheel {
   destroy(): void;
 }
 
+/**
+ * Where the trigger lives.
+ *
+ * `game` restores the Phaser anchor inside the play area, so the button sits
+ * above the hand instead of on top of it. `lobby` parks it in the bottom-left
+ * corner, clear of the player list (which is on the right).
+ */
+export type ChatWheelVariant = "lobby" | "game";
+
 const DEFAULT_OPTIONS = ["Djes", "Ide li?", "LOL", "Mrs", "Botina", "GG"];
 
 export function createChatWheel(
   networkManager: NetworkManager,
   options: string[] = DEFAULT_OPTIONS,
   callbacks: ChatWheelCallbacks = {},
+  variant: ChatWheelVariant = "lobby",
 ): ChatWheel {
   const root = document.createElement("div");
   root.className = "lobby-wheel";
+  root.dataset.variant = variant;
 
   const menu = document.createElement("div");
   menu.className = "lobby-wheel__menu";
@@ -68,6 +84,24 @@ export function createChatWheel(
   root.append(menu, trigger);
   document.body.append(root);
 
+  /**
+   * Park the trigger centre on the old in-game anchor.
+   *
+   * The lobby is left alone: it uses the CSS corner, and the class is on the
+   * root so the stylesheet can open the pill column in the right direction.
+   */
+  function place(): void {
+    if (variant !== "game") return;
+    const point = chatWheelPoint();
+    root.style.left = `${point.x}px`;
+    root.style.top = `${point.y}px`;
+    // Anchored by the centre: the trigger is the only in-flow child.
+    root.style.translate = "-50% -50%";
+    root.style.right = "auto";
+    root.style.bottom = "auto";
+  }
+  place();
+
   let open = false;
   let talking = false;
   let destroyed = false;
@@ -78,13 +112,33 @@ export function createChatWheel(
     menu.hidden = !next;
     trigger.setAttribute("aria-expanded", String(next));
     root.classList.toggle("is-open", next);
-    if (next) callbacks.onWheelOpen?.();
-    else callbacks.onWheelClose?.();
+    if (next) {
+      keepColumnOnScreen();
+      callbacks.onWheelOpen?.();
+    } else {
+      // Reset the nudge so the next open measures from the CSS position.
+      menu.style.bottom = "";
+      callbacks.onWheelClose?.();
+    }
     if (!next && talking) {
       talking = false;
       ptt.classList.remove("is-active");
       callbacks.onStopTalking?.();
     }
+  }
+
+  /**
+   * The column grows upward from the trigger, and on a very short screen (or
+   * with the in-game trigger sitting high on the play area) its top can clear
+   * the viewport. Nudge it down by the overlap instead of clipping the
+   * push-to-talk pill.
+   */
+  function keepColumnOnScreen(): void {
+    menu.style.bottom = "";
+    const margin = 8;
+    const top = menu.getBoundingClientRect().top;
+    if (top >= margin) return;
+    menu.style.bottom = `${top - margin}px`;
   }
 
   /** Which pill is under the pointer, if any. */
@@ -147,6 +201,22 @@ export function createChatWheel(
   window.addEventListener("pointercancel", () => setOpen(false));
   window.addEventListener("blur", () => setOpen(false));
 
+  /**
+   * The wheel sits outside `.lobby-screen`, so it does not inherit that
+   * screen's `user-select: none`. CSS covers the usual selection path; this
+   * also stops the desktop right-click / Android long-press menu, which would
+   * otherwise offer to copy the pill label or the 💬 glyph.
+   */
+  function onContextMenu(event: Event): void {
+    event.preventDefault();
+  }
+  root.addEventListener("contextmenu", onContextMenu);
+
+  // The anchor is viewport-dependent (ENVELOP scale + crop), so it has to be
+  // recomputed exactly like the old scene's `updateLayout` did.
+  window.addEventListener("resize", place, { passive: true });
+  window.addEventListener("orientationchange", place, { passive: true });
+
   return {
     destroy(): void {
       if (destroyed) return;
@@ -154,6 +224,9 @@ export function createChatWheel(
       window.removeEventListener("pointerdown", onPointerDown);
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("resize", place);
+      window.removeEventListener("orientationchange", place);
+      root.removeEventListener("contextmenu", onContextMenu);
       if (talking) callbacks.onStopTalking?.();
       root.remove();
     },

@@ -426,9 +426,9 @@ export class GameScene extends Phaser.Scene {
       return;
     }
 
-    const safeZone = this.currentMetrics.safeZone;
     const networkManager = this.networkManager; // ← capture narrowed value
-    // Plain DOM overlays: they sit above the canvas and need no repositioning.
+    // Plain DOM overlays, anchored in the old design space so the wheel clears
+    // the hand and messages appear in the middle of the screen.
     this.chatMessageDisplay = createChatMessages();
     const roomId = networkManager.getRoomId();
     const playerId = networkManager.getPlayerId();
@@ -450,6 +450,7 @@ export class GameScene extends Phaser.Scene {
           onWheelOpen: () => this.voiceManager?.prepare(),
           onWheelClose: () => this.voiceManager?.release(),
         },
+        "game",
       );
     });
 

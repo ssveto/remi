@@ -30,12 +30,12 @@
   flex: 0 0 auto;
   display: flex;
   justify-content: center;
-  padding-top: clamp(18px, 3vh, 40px);
+  padding-top: var(--ui-title-top);
 }
 
 .lobby-title {
   margin: 0;
-  font-size: clamp(30px, 2.9vw, 50px);
+  font-size: var(--ui-title-size);
   font-weight: 700;
   letter-spacing: 0.06em;
   line-height: 1;
@@ -50,11 +50,11 @@
 
 .lobby-back {
   position: absolute;
-  top: calc(env(safe-area-inset-top, 0px) + clamp(16px, 2.6vh, 34px));
-  left: calc(env(safe-area-inset-left, 0px) + clamp(16px, 2vw, 34px));
+  top: var(--ui-back-top);
+  left: var(--ui-back-left);
 
   box-sizing: border-box;
-  min-height: clamp(42px, 4.4vh, 54px);
+  min-height: var(--ui-back-h);
   padding: 0 1.2em;
 
   border: 2px solid rgba(154, 163, 178, 0.55);
@@ -62,7 +62,7 @@
   background: rgba(0, 0, 0, 0.8);
   color: #ffffff;
   font: inherit;
-  font-size: calc(clamp(42px, 4.4vh, 54px) * 0.4);
+  font-size: var(--ui-back-font);
   font-weight: 700;
   text-shadow: 0 2px 4px rgba(0, 0, 0, 0.5);
   cursor: pointer;
@@ -96,6 +96,15 @@
   padding: clamp(8px, 2vh, 26px) clamp(16px, 3vw, 48px) clamp(16px, 3vh, 40px);
 }
 
+/*
+ * The body is centred in the space under the title. `--lobby-content-lift` is
+ * measured on render/resize and pulls the content one third of the way toward
+ * the title, so the gap shrinks by a third at every viewport size.
+ */
+.lobby-body > * {
+  transform: translateY(calc(-1 * var(--lobby-content-lift, 0px)));
+}
+
 /* --- main menu ----------------------------------------------------------- */
 
 .lobby-menu {
@@ -112,7 +121,7 @@
 
   position: relative;
   box-sizing: border-box;
-  min-height: clamp(52px, 6vh, 76px);
+  min-height: var(--ui-btn-h);
   padding: 0.3em 1.2em;
 
   border: 3px solid color-mix(in srgb, var(--btn) 90%, transparent);
@@ -120,7 +129,7 @@
   background: rgba(0, 0, 0, 0.8);
   color: #ffffff;
   font: inherit;
-  font-size: calc(clamp(52px, 6vh, 76px) * 0.38);
+  font-size: var(--ui-btn-font);
   font-weight: 700;
   letter-spacing: 0.02em;
   line-height: 1.15;
@@ -169,14 +178,14 @@
 }
 .lobby-btn--room {
   --btn: var(--lob-secondary);
-  min-height: clamp(44px, 5vh, 58px);
-  font-size: clamp(14px, 1.05vw, 19px);
+  min-height: var(--ui-btn-h-sm);
+  font-size: var(--ui-btn-font-sm);
 }
 
 .lobby-btn--small {
-  min-height: clamp(38px, 4.2vh, 48px);
+  min-height: var(--ui-btn-h-sm);
   padding: 0 1em;
-  font-size: clamp(13px, 0.95vw, 17px);
+  font-size: var(--ui-btn-font-sm);
   border-width: 2px;
   border-radius: 10px;
   box-shadow:
@@ -235,7 +244,7 @@
 .lobby-input {
   box-sizing: border-box;
   width: min(300px, 78vw);
-  min-height: clamp(44px, 4.8vh, 56px);
+  min-height: var(--ui-field-h);
   padding: 8px 12px;
 
   border: 2px solid var(--lob-accent);
@@ -243,7 +252,7 @@
   background: #1a1a1a;
   color: #ffffff;
   font-family: "DM Sans", "Arial", sans-serif;
-  font-size: clamp(15px, 1.1vw, 21px);
+  font-size: var(--ui-field-font);
   text-align: center;
 
   /* Text fields stay selectable even though the screen is not. */
@@ -259,8 +268,8 @@
 
 .lobby-input--code {
   width: min(250px, 60vw);
-  min-height: clamp(52px, 5.6vh, 64px);
-  font-size: clamp(22px, 1.8vw, 32px);
+  min-height: calc(var(--ui-field-h) * 1.15);
+  font-size: calc(var(--ui-field-font) * 1.45);
   font-weight: 700;
   letter-spacing: 0.3em;
   text-indent: 0.3em;
@@ -511,15 +520,15 @@
   align-items: center;
   justify-content: center;
   box-sizing: border-box;
-  width: clamp(38px, 3.2vw, 50px);
-  height: clamp(38px, 3.2vw, 50px);
+  width: var(--ui-arrow-size);
+  height: var(--ui-arrow-size);
 
   border: 2px solid color-mix(in srgb, var(--lob-primary) 85%, transparent);
   border-radius: 50%;
   background: rgba(0, 0, 0, 0.8);
   color: #ffffff;
   font: inherit;
-  font-size: clamp(16px, 1.3vw, 22px);
+  font-size: var(--ui-arrow-font);
   font-weight: 700;
   cursor: pointer;
   transition:
@@ -595,197 +604,28 @@
   }
 }
 
-/* --- quick-chat wheel ---------------------------------------------------- */
-
-.lobby-wheel {
-  position: fixed;
-  right: calc(env(safe-area-inset-right, 0px) + 28px);
-  bottom: calc(env(safe-area-inset-bottom, 0px) + 28px);
-  z-index: 35;
-  pointer-events: none;
-}
-
-.lobby-wheel__trigger {
-  pointer-events: auto;
-  width: 72px;
-  height: 72px;
-  padding: 0;
-
-  border: 2px solid rgba(255, 255, 255, 0.5);
-  border-radius: 50%;
-  background: rgba(255, 255, 255, 0.5);
-  color: #ffffff;
-  font-size: 30px;
-  line-height: 1;
-  cursor: pointer;
-  opacity: 0.75;
-  transition:
-    background-color 140ms ease,
-    opacity 140ms ease,
-    transform 140ms ease;
-}
-
-.lobby-wheel__trigger:hover,
-.lobby-wheel.is-open .lobby-wheel__trigger {
-  background: rgba(255, 255, 255, 0.85);
-  opacity: 1;
-}
-
-.lobby-wheel__menu {
-  position: absolute;
-  /* Pills open leftward, away from the screen edge, and stay clear of the
-     top of the viewport even with the talk pill in the stack. */
-  right: 96px;
-  bottom: 0;
-  display: flex;
-  flex-direction: column-reverse;
-  gap: 6px;
-  max-height: min(70vh, 520px);
-  overflow-y: auto;
-  pointer-events: none;
-}
-
-.lobby-wheel__menu[hidden] {
-  display: none;
-}
-
-.lobby-wheel__pill {
-  pointer-events: auto;
-  box-sizing: border-box;
-  min-width: 150px;
-  min-height: 42px;
-  padding: 0 16px;
-
-  border: 2px solid rgba(255, 255, 255, 0.9);
-  border-radius: 18px;
-  background: rgba(14, 17, 22, 0.92);
-  color: #ffffff;
-  font-family: "DM Sans", "Arial", sans-serif;
-  font-size: 17px;
-  text-align: center;
-  white-space: nowrap;
-  cursor: pointer;
-
-  box-shadow:
-    0 8px 18px rgba(0, 0, 0, 0.45),
-    0 0 18px rgba(255, 255, 255, 0.12);
-
-  /* Staggered entrance, mirroring the old per-pill fan-out. */
-  animation: lobby-wheel-in 180ms cubic-bezier(0.34, 1.2, 0.64, 1) both;
-  animation-delay: var(--stagger, 0ms);
-}
-
-.lobby-wheel__pill:hover,
-.lobby-wheel__pill.is-hovered {
-  background: color-mix(
-    in srgb,
-    var(--lob-primary) 55%,
-    rgba(14, 17, 22, 0.92)
-  );
-}
-
-.lobby-wheel__pill--ptt {
-  min-height: 64px;
-  white-space: normal;
-  line-height: 1.2;
-  font-size: 15px;
-  order: 1;
-}
-
-.lobby-wheel__pill--ptt.is-active {
-  background: color-mix(in srgb, #e74c3c 55%, rgba(14, 17, 22, 0.92));
-  border-color: #ff8f85;
-}
-
-@keyframes lobby-wheel-in {
-  from {
-    opacity: 0;
-    transform: translateX(-18px) scale(0.85);
-  }
-  to {
-    opacity: 1;
-    transform: translateX(0) scale(1);
-  }
-}
-
-/* --- incoming chat ------------------------------------------------------- */
-
-.lobby-chat-messages {
-  position: fixed;
-  left: calc(env(safe-area-inset-left, 0px) + 24px);
-  bottom: calc(env(safe-area-inset-bottom, 0px) + 128px);
-  z-index: 34;
-
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  max-width: min(300px, 60vw);
-  pointer-events: none;
-}
-
-.lobby-chat-message {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  padding: 10px 12px 10px 14px;
-  border-radius: 12px;
-
-  background: color-mix(in srgb, var(--msg-surface, #151922) 92%, transparent);
-  border-left: 4px solid var(--msg-other, #4aa8c0);
-  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.42);
-
-  opacity: 0;
-  transform: translateX(-40px);
-  transition:
-    opacity 220ms ease,
-    transform 220ms cubic-bezier(0.34, 1.2, 0.64, 1);
-}
-
-.lobby-chat-message.is-me {
-  border-left-color: var(--msg-me, #10b981);
-}
-
-.lobby-chat-message.is-in {
-  opacity: 1;
-  transform: translateX(0);
-}
-
-.lobby-chat-message.is-leaving {
-  opacity: 0;
-  transform: translateX(-20px);
-}
-
-.lobby-chat-message__name {
-  font-family: "Outfit", "Arial", sans-serif;
-  font-size: 14px;
-  font-weight: 700;
-  line-height: 1.1;
-  color: var(--msg-other, #4aa8c0);
-}
-
-.lobby-chat-message.is-me .lobby-chat-message__name {
-  color: var(--msg-me, #10b981);
-}
-
-.lobby-chat-message__text {
-  font-family: "DM Sans", "Arial", sans-serif;
-  font-size: 16px;
-  line-height: 1.25;
-  color: #ffffff;
-  overflow-wrap: anywhere;
-}
-
 /* --- narrow screens ------------------------------------------------------ */
 
 /*
- * Below this width the two halves no longer fit side by side (the host controls
- * alone need ~520px), so the waiting room stacks: room info and controls first,
- * then the player list underneath.
+ * Portrait only. Below this width the two halves no longer fit side by side
+ * (the host controls alone need ~520px), so the waiting room stacks: room info
+ * and controls first, then the player list underneath.
+ *
+ * A phone on its side is a different problem — plenty of width, very little
+ * height — so it keeps the two columns (controls left, players right) and just
+ * shrinks them; see the short-landscape block below.
  */
-@media (max-width: 900px) {
+@media (max-width: 900px) and (orientation: portrait) {
   .lobby-waiting {
     grid-template-columns: minmax(0, 1fr);
     row-gap: clamp(14px, 2.4vh, 26px);
+    /*
+     * The quick-chat button is pinned to the bottom-left here and the list is
+     * full width, so a full 10-player room puts its last rows underneath it.
+     * Reserving the button's footprint lets the list scroll clear of it.
+     */
+    padding-bottom: 96px;
+    scroll-padding-bottom: 96px;
   }
 }
 
@@ -794,30 +634,80 @@
     flex-direction: column;
     align-items: center;
   }
+}
 
-  .lobby-wheel {
-    right: 14px;
-    bottom: 14px;
+/*
+ * Short landscape (phones on their side). The waiting room keeps its two
+ * columns — controls and room info on the left, the player list on the right —
+ * because the width is there; everything is sized down so the whole screen fits
+ * without scrolling. Sizes track `vh`: height is the scarce dimension here.
+ */
+@media (orientation: landscape) and (max-height: 480px) {
+  .lobby-body {
+    padding: clamp(4px, 1.6vh, 12px) clamp(12px, 2.4vw, 34px);
   }
 
-  .lobby-wheel__trigger {
-    width: 60px;
-    height: 60px;
-    font-size: 24px;
+  .lobby-waiting {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    column-gap: clamp(16px, 3.4vw, 44px);
+    width: min(900px, 100%);
+    align-items: start;
+    overflow: visible;
+    padding-bottom: 0;
   }
 
-  .lobby-wheel__menu {
-    right: 76px;
+  .lobby-side {
+    gap: clamp(4px, 1.2vh, 10px);
   }
 
-  .lobby-chat-messages {
-    left: 14px;
-    bottom: 96px;
-    max-width: 66vw;
+  .lobby-roomcode__label,
+  .lobby-label {
+    font-size: clamp(11px, 2vh, 14px);
   }
 
-  .lobby-header {
-    padding-top: clamp(62px, 9vh, 96px);
+  .lobby-roomcode__value {
+    font-size: clamp(16px, 4vh, 26px);
+  }
+
+  .lobby-hint {
+    font-size: clamp(10px, 1.7vh, 13px);
+  }
+
+  /*
+   * The three lobby choices are full-width on a monitor, which reads as much
+   * bigger than the menu buttons they were reached from. Narrow them here.
+   */
+  .lobby-menu,
+  .lobby-form {
+    width: min(340px, 100%);
+    gap: clamp(8px, 1.6vh, 14px);
+  }
+
+  .lobby-controls {
+    margin-top: clamp(2px, 0.8vh, 8px);
+    gap: clamp(8px, 1.4vw, 16px);
+  }
+
+  .lobby-stepper__label {
+    font-size: clamp(10px, 1.7vh, 13px);
+  }
+
+  .lobby-stepper__value {
+    font-size: clamp(14px, 3vh, 22px);
+  }
+
+  .lobby-players {
+    gap: 4px;
+  }
+
+  .lobby-player-list {
+    width: min(400px, 100%);
+    gap: 4px;
+  }
+
+  .lobby-player {
+    padding: clamp(3px, 1.1vh, 7px) clamp(8px, 1.2vw, 14px);
+    font-size: clamp(11px, 2vh, 14px);
   }
 }
 
@@ -825,9 +715,7 @@
   .lobby-btn,
   .lobby-arrow,
   .lobby-back,
-  .lobby-wheel__trigger,
-  .lobby-player__remove,
-  .lobby-chat-message {
+  .lobby-player__remove {
     transition: none;
   }
   .lobby-btn:hover:not(:disabled),
@@ -836,7 +724,6 @@
   .lobby-player__remove:hover {
     transform: none;
   }
-  .lobby-wheel__pill,
   .lobby-toast {
     animation: none;
   }

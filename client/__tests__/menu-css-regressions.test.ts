@@ -51,6 +51,36 @@ describe("theme panel pointer handling", () => {
   });
 });
 
+describe("hidden shell is not clickable", () => {
+  const CSS = read("../menu-shell.css");
+
+  /*
+   * `pointer-events` is inherited, but `.shell-btn`, `.shell-theme` and
+   * `.shell-avatar` each set `pointer-events: auto` for themselves, and a
+   * child's own value wins. With only `pointer-events: none` on the faded-out
+   * shell, those invisible buttons stayed the topmost hit target over the game
+   * canvas: clicking where "Nalog" sits opened Settings mid-match.
+   */
+  it("removes the hidden shell from hit testing", () => {
+    const hidden = rule("#menu-shell.is-hidden", CSS);
+    expect(hidden).not.toBeNull();
+    expect(hidden).toMatch(/visibility:\s*hidden/);
+    expect(hidden).toMatch(/pointer-events:\s*none/);
+  });
+
+  it("neutralises descendants that opt back into hit testing", () => {
+    const descendants = rule("#menu-shell.is-hidden *", CSS);
+    expect(descendants).not.toBeNull();
+    expect(descendants).toMatch(/pointer-events:\s*none/);
+  });
+
+  it("lets the fade finish before hiding", () => {
+    const hidden = rule("#menu-shell.is-hidden", CSS);
+    // The delayed transition keeps the 220ms fade visible.
+    expect(hidden).toMatch(/visibility\s+0s\s+220ms/);
+  });
+});
+
 describe("signed-out profile", () => {
   const CSS = read("../menu-shell.css");
 

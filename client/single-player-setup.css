@@ -14,10 +14,16 @@
   inset: 0;
   z-index: 30;
 
+  /*
+   * Same vertical rhythm as the lobby and settings: the title sits at the
+   * shared top offset and the content block is centred in the space below it.
+   * Previously this screen centred everything, so its title landed in the
+   * middle while the other sub-screens drew theirs at the top.
+   */
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-start;
   gap: clamp(14px, 2vh, 26px);
   padding: env(safe-area-inset-top, 0) env(safe-area-inset-right, 0)
     env(safe-area-inset-bottom, 0) env(safe-area-inset-left, 0);
@@ -31,8 +37,10 @@
 /* --- title --------------------------------------------------------------- */
 
 .setup-title {
+  flex: 0 0 auto;
   margin: 0;
-  font-size: clamp(30px, 2.8vw, 48px);
+  padding-top: var(--ui-title-top);
+  font-size: var(--ui-title-size);
   font-weight: 700;
   letter-spacing: 0.04em;
   line-height: 1;
@@ -45,10 +53,30 @@
 /* --- stack --------------------------------------------------------------- */
 
 .setup-stack {
+  flex: 1 1 auto;
   display: flex;
   flex-direction: column;
   align-items: center;
+  /*
+   * Centred when it fits, scrollable when it does not. `justify-content:
+   * center` on a scrolling flex container clips the start of the overflow, so
+   * the centring lives on `margin: auto` instead: that centres the free space
+   * and still leaves the first item reachable once there is none.
+   */
+  justify-content: flex-start;
+  width: 100%;
+  min-height: 0;
+  overflow-y: auto;
+  padding: clamp(4px, 1.2vh, 12px) 0;
   gap: clamp(6px, 1vh, 12px);
+}
+
+.setup-stack > :first-child {
+  margin-top: auto;
+}
+
+.setup-stack > :last-child {
+  margin-bottom: auto;
 }
 
 /* --- stepper rows -------------------------------------------------------- */
@@ -90,15 +118,15 @@
   align-items: center;
   justify-content: center;
   box-sizing: border-box;
-  width: clamp(48px, 4vw, 66px);
-  height: clamp(48px, 4vw, 66px);
+  width: var(--ui-arrow-size);
+  height: var(--ui-arrow-size);
 
   border: 3px solid color-mix(in srgb, var(--setup-primary) 90%, transparent);
   border-radius: 50%;
   background: rgba(0, 0, 0, 0.8);
   color: #ffffff;
   font: inherit;
-  font-size: clamp(20px, 1.6vw, 28px);
+  font-size: var(--ui-arrow-font);
   font-weight: 700;
   line-height: 1;
   text-shadow: 0 2px 4px rgba(0, 0, 0, 0.5);
@@ -224,7 +252,7 @@
 
   position: relative;
   box-sizing: border-box;
-  min-height: clamp(52px, 6.4vh, 76px);
+  min-height: var(--ui-btn-h);
   padding: 0.3em 2em;
   margin-top: clamp(14px, 2vh, 24px);
 
@@ -233,7 +261,7 @@
   background: rgba(0, 0, 0, 0.8);
   color: #ffffff;
   font: inherit;
-  font-size: calc(clamp(52px, 6.4vh, 76px) * 0.4);
+  font-size: var(--ui-btn-font);
   font-weight: 700;
   letter-spacing: 0.02em;
   line-height: 1.15;
@@ -299,12 +327,12 @@
   --btn: #9aa3b2;
 
   position: absolute;
-  top: calc(env(safe-area-inset-top, 0px) + clamp(16px, 2.6vh, 34px));
-  left: calc(env(safe-area-inset-left, 0px) + clamp(16px, 2vw, 34px));
+  top: var(--ui-back-top);
+  left: var(--ui-back-left);
   margin: 0;
-  min-height: clamp(42px, 4.6vh, 56px);
+  min-height: var(--ui-back-h);
   padding: 0 1.2em;
-  font-size: calc(clamp(42px, 4.6vh, 56px) * 0.4);
+  font-size: var(--ui-back-font);
   border-width: 2px;
   border-radius: 12px;
   box-shadow:
@@ -320,6 +348,41 @@
 
   .setup-btn--start {
     min-width: min(78vw, 320px);
+  }
+}
+
+/*
+ * Short landscape. Even with the shared compact scale this screen is the
+ * densest one (two steppers, a checkbox and a start button), so the intra-item
+ * margins tighten too — otherwise a 320px-tall phone has to scroll to reach
+ * "Start Game".
+ */
+@media (orientation: landscape) and (max-height: 480px) {
+  .setup-stack {
+    gap: clamp(2px, 0.8vh, 8px);
+  }
+
+  .setup-label {
+    margin-top: clamp(2px, 0.8vh, 8px);
+    font-size: clamp(11px, 2vh, 14px);
+  }
+
+  .setup-stepper__value {
+    font-size: clamp(16px, 3.4vh, 24px);
+  }
+
+  .setup-check {
+    margin-top: clamp(4px, 1.2vh, 12px);
+    padding: 2px 12px;
+  }
+
+  .setup-check__label {
+    font-size: clamp(11px, 2vh, 14px);
+  }
+
+  /* Only the action buttons in the stack; the back button keeps margin: 0. */
+  .setup-stack > .setup-btn {
+    margin-top: clamp(4px, 1.2vh, 12px);
   }
 }
 

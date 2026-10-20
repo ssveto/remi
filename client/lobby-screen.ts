@@ -96,6 +96,7 @@ export function createLobbyScreen(callbacks: LobbyCallbacks): LobbyScreen {
   let body: HTMLElement | null = null;
   let toast: HTMLElement | null = null;
   let toastTimer: number | undefined;
+  let liftFrame = 0;
 
   let networkManager: NetworkManager | null = null;
   let state: LobbyState = "main";
@@ -149,6 +150,44 @@ export function createLobbyScreen(callbacks: LobbyCallbacks): LobbyScreen {
     else if (state === "join") body.append(buildJoin());
     else if (state === "waiting") body.append(buildWaiting());
     else body.append(buildPublic());
+
+    scheduleContentLift();
+  }
+
+  /**
+   * Pull the centred body content one third of the way toward the title.
+   *
+   * The gap is measured from the title's bottom to where the content would sit
+   * without the lift, so re-measuring never compounds: the offset is read from
+   * layout (`offsetHeight`/rects), all of which ignore the content transform.
+   */
+  function applyContentLift(): void {
+    if (!root || !body) return;
+    const content = body.firstElementChild as HTMLElement | null;
+    const title = root.querySelector<HTMLElement>(".lobby-title");
+    if (!content || !title) {
+      body.style.setProperty("--lobby-content-lift", "0px");
+      return;
+    }
+
+    const style = getComputedStyle(body);
+    const paddingTop = parseFloat(style.paddingTop) || 0;
+    const paddingBottom = parseFloat(style.paddingBottom) || 0;
+    const available = body.clientHeight - paddingTop - paddingBottom;
+    const free = available - content.offsetHeight;
+
+    const gap =
+      body.getBoundingClientRect().top -
+      title.getBoundingClientRect().bottom +
+      paddingTop +
+      Math.max(0, free) / 2;
+    const lift = Math.max(0, Math.round(gap / 3));
+    body.style.setProperty("--lobby-content-lift", `${lift}px`);
+  }
+
+  function scheduleContentLift(): void {
+    cancelAnimationFrame(liftFrame);
+    liftFrame = requestAnimationFrame(applyContentLift);
   }
 
   function setState(next: LobbyState): void {
@@ -479,6 +518,7 @@ export function createLobbyScreen(callbacks: LobbyCallbacks): LobbyScreen {
     const next = buildWaiting();
     // Preserve the chat messages element, which lives outside the body.
     body.replaceChildren(next);
+    scheduleContentLift();
   }
 
   function handleAddBot(): void {
@@ -572,6 +612,7 @@ export function createLobbyScreen(callbacks: LobbyCallbacks): LobbyScreen {
       });
       list.append(btn);
     }
+    scheduleContentLift();
   }
 
   // ── waiting-room chat ─────────────────────────────────────────────────────
@@ -689,6 +730,11 @@ export function createLobbyScreen(callbacks: LobbyCallbacks): LobbyScreen {
     manager.on(SocketEvent.ERROR, (error: ErrorResponse) => {
       console.error("Lobby: server error", error);
 
+      // Not an error worth surfacing: the lobby probes for a live game when it
+      // opens, and "no game running" is the normal answer between matches —
+      // including right after "Igraj opet".
+      if (error.code === "GAME_NOT_STARTED") return;
+
       // A stale saved session must be cleared, or the player loops forever.
       if (
         error.code === "ROOM_NOT_FOUND" ||
@@ -752,9 +798,7 @@ export function createLobbyScreen(callbacks: LobbyCallbacks): LobbyScreen {
       manager.rejoinRoom();
     } else {
       // Cold boot: the socket may still be handshaking.
-      manager.once("connected", () => {
-        if (currentRoomId) manager.rejoinRoom();
-      });
+      manager.once("connected", onRestoreConnected);
     }
 
     clearSessionRestoreTimer();
@@ -768,9 +812,21 @@ export function createLobbyScreen(callbacks: LobbyCallbacks): LobbyScreen {
     }, RESTORE_TIMEOUT_MS);
   }
 
+  /**
+   * Deferred restore: the socket handshakes after the lobby was opened. Dropped
+   * on close, and guarded in case the screen went away in between.
+   */
+  function onRestoreConnected(): void {
+    if (!root || !networkManager) return;
+    if (currentRoomId) networkManager.rejoinRoom();
+  }
+
   /** Hand the live socket to the engine and step out of the way. */
   function startGame(): void {
-    if (transitioning || !networkManager) return;
+    // A closed lobby must never launch a match: this is reached from socket
+    // events (ROOM_UPDATED / GAME_STATE_UPDATE) that can land after the player
+    // already pressed "Nazad", and it used to open the game over the menu.
+    if (!root || transitioning || !networkManager) return;
     transitioning = true;
     handedOff = true;
 
@@ -826,9 +882,9 @@ export function createLobbyScreen(callbacks: LobbyCallbacks): LobbyScreen {
   }
 
   function onResize(): void {
-    // A mobile keyboard resizes the viewport; re-rendering mid-typing would
-    // wipe the field. DOM reflows itself otherwise, so there is nothing to do.
-    if (document.activeElement instanceof HTMLInputElement) return;
+    // Re-measure only: re-rendering here would wipe a field mid-typing when a
+    // mobile keyboard resizes the viewport. DOM reflows itself otherwise.
+    scheduleContentLift();
   }
 
   return {
@@ -849,10 +905,13 @@ export function createLobbyScreen(callbacks: LobbyCallbacks): LobbyScreen {
       setupNetworkListeners(networkManager);
       if (existingManager) {
         // Already connected and still in a room: jump straight back in.
+        // The roster was cleared on close and this lobby has no listeners to
+        // inherit, so ask the server for the room snapshot. This is the
+        // "Igraj opet" path — the room itself stayed open on the server.
         currentRoomId = existingManager.getRoomId();
         setState("waiting");
         mountWaitingChat();
-        existingManager.getGameState();
+        existingManager.requestRoomState();
       } else {
         restoreSession(networkManager);
       }
@@ -882,6 +941,14 @@ export function createLobbyScreen(callbacks: LobbyCallbacks): LobbyScreen {
       chatMessages?.destroy();
       chatMessages = null;
 
+      // Drop our listeners before tearing the socket down. Without this a
+      // reply that was already in flight (a rejoin of an old room) could still
+      // reach the handlers below and start a match from a closed lobby.
+      if (networkManager) {
+        // Also drops the deferred "connected" restore above.
+        removeNetworkListeners(networkManager);
+      }
+
       // Only disconnect when the socket was never handed to the game scene.
       if (networkManager && !handedOff) {
         networkManager.leaveLobby();
@@ -891,6 +958,7 @@ export function createLobbyScreen(callbacks: LobbyCallbacks): LobbyScreen {
 
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("resize", onResize);
+      cancelAnimationFrame(liftFrame);
       window.clearTimeout(toastTimer);
       root.remove();
       root = null;

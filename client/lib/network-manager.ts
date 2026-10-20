@@ -548,6 +548,34 @@ export class NetworkManager extends Emitter {
 
     this.socket.emit(SocketEvent.JOIN_ROOM, request);
   }
+
+  /**
+   * Ask the server for the authoritative snapshot of the room this client is
+   * still in — without leaving it or touching the socket.
+   *
+   * Used when the lobby is reopened after a match ("Igraj opet"): the socket
+   * stayed in the room, but the lobby tore its listener set down for the
+   * hand-off and cleared its roster on close, so it has no state of its own.
+   * The server answers with ROOM_JOINED plus a ROOM_UPDATED broadcast.
+   *
+   * The in-memory identity wins over storage here: the game hands this exact
+   * manager back, and it already holds the live room/player/token.
+   */
+  requestRoomState(): void {
+    const roomId = this.roomId ?? localStorage.getItem("currentRoomId");
+    const playerId = this.playerId ?? localStorage.getItem("playerId");
+    const playerName = this.playerName ?? localStorage.getItem("playerName");
+    if (!roomId || !playerId || !playerName || !this.socket) return;
+
+    this.socket.emit(SocketEvent.REJOIN_ROOM, {
+      roomId,
+      playerId,
+      playerName,
+      sessionToken:
+        this.sessionToken ?? localStorage.getItem("sessionToken") ?? undefined,
+    });
+  }
+
   rejoinRoom(): void {
     const savedRoomId = localStorage.getItem("currentRoomId");
     const savedPlayerId = localStorage.getItem("playerId");
