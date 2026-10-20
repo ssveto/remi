@@ -20,16 +20,30 @@
  * inherit that screen's `user-select: none`. Without these it was possible to
  * long-press the trigger (or a pill) and get the browser's text-selection /
  * copy callout instead of the quick-chat gesture.
+ *
+ * `touch-action: none` is deliberate. `manipulation` still allows panning, so
+ * dragging from the trigger onto a pill was claimed by the browser as a scroll
+ * and the pointer stream was cancelled (`pointercancel`, no `pointerup`) —
+ * the wheel opened and then never sent anything. The gesture starts on the
+ * button, so this only disables scrolling for drags that begin there.
  */
 .lobby-wheel,
 .lobby-wheel__trigger,
-.lobby-wheel__menu,
 .lobby-wheel__pill {
   user-select: none;
   -webkit-user-select: none;
   -webkit-touch-callout: none;
   -webkit-tap-highlight-color: transparent;
-  touch-action: manipulation;
+  touch-action: none;
+}
+
+/* The column stays scrollable when it cannot fit (very short screens). */
+.lobby-wheel__menu {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: pan-y;
 }
 
 .lobby-wheel {

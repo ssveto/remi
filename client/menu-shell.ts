@@ -188,10 +188,14 @@ export function createMenuShell(): MenuShell {
   /**
    * Pull the centred menu stack up toward the title.
    *
-   * 50px reads well on a normal screen. On a short viewport that would clip the
-   * top of the stack, so the lift is reduced to the free space that is actually
-   * there. The gap is read with the current lift added back, so re-running on
-   * every resize never compounds.
+   * 50px reads well on a screen with room to spare. On a phone held sideways
+   * there is barely any vertical slack: the same 50px lift pushed the title to
+   * the very top edge (8–20px from it) and left the whole stack hugging the
+   * ceiling. There the lift is dropped to zero and the flex centring that
+   * already exists is allowed to do its job.
+   *
+   * The gap is read with the current lift added back, so re-running on every
+   * resize never compounds.
    */
   const applyLift = (): void => {
     if (!els || els.root.hidden) return;
@@ -212,15 +216,39 @@ export function createMenuShell(): MenuShell {
       paddingTop +
       currentLift;
 
-    // The theme button is fixed to the bottom-left and overlaps the stack
-    // horizontally, so on a very short screen the lift must also clear it.
-    // `bottomNeed` is how far the stack has to move up to sit above it.
+    // The theme button is pinned to the bottom-left. Only lift when a control
+    // actually collides with it: rows are full-width containers and the two
+    // button columns sit at different heights, so a bounding-box union reports
+    // collisions that are not there and shoves a centred stack to the top.
     const theme = els.theme.getBoundingClientRect();
-    const stackBottom = last.getBoundingClientRect().bottom + currentLift;
-    const bottomNeed = stackBottom - (theme.top - 8);
+    const collides = Array.from(root.querySelectorAll("button")).some((btn) => {
+      if (btn.classList.contains("shell-theme")) return false;
+      const r = btn.getBoundingClientRect();
+      if (r.width === 0) return false;
+      const top = r.top + currentLift;
+      const bottom = r.bottom + currentLift;
+      return (
+        r.right > theme.left &&
+        r.left < theme.right &&
+        bottom > theme.top &&
+        top < theme.bottom
+      );
+    });
+    const bottomNeed = collides
+      ? last.getBoundingClientRect().bottom + currentLift - (theme.top - 8)
+      : 0;
+
+    // Short landscape: height is the scarce dimension, so centre instead.
+    const shortLandscape = window.matchMedia(
+      "(orientation: landscape) and (max-height: 480px)",
+    ).matches;
+    const preferred = shortLandscape ? 0 : 50;
 
     const ceiling = Math.max(0, Math.round(topGap - 8));
-    currentLift = Math.min(ceiling, Math.max(50, Math.round(bottomNeed)));
+    currentLift = Math.min(
+      ceiling,
+      Math.max(preferred, Math.round(bottomNeed)),
+    );
     currentLift = Math.max(0, currentLift);
     root.style.setProperty("--shell-lift", `${currentLift}px`);
 

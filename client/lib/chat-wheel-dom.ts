@@ -105,6 +105,16 @@ export function createChatWheel(
   let open = false;
   let talking = false;
   let destroyed = false;
+  /** Where the current press started, for telling a tap from a drag. */
+  let pressStart: { x: number; y: number } | null = null;
+  /**
+   * When a pill was sent on `pointerup`. The browser follows with a `click`,
+   * which would send the same message a second time.
+   */
+  let pillSentAt = 0;
+
+  /** Movement under this many px still counts as a tap, not a drag. */
+  const TAP_SLOP = 10;
 
   function setOpen(next: boolean): void {
     if (open === next) return;
@@ -148,12 +158,28 @@ export function createChatWheel(
     return hit.closest<HTMLElement>(".lobby-wheel__pill");
   }
 
+  function isOnTrigger(event: PointerEvent | MouseEvent): boolean {
+    const target = event.target as Element | null;
+    if (target?.closest(".lobby-wheel__trigger")) return true;
+    // A cancelled pointerdown can leave the release without a target.
+    const hit = document.elementFromPoint(event.clientX, event.clientY);
+    return !!(hit && hit.closest(".lobby-wheel__trigger"));
+  }
+
+  function sendPill(pill: HTMLElement): void {
+    const index = pills.indexOf(pill as HTMLButtonElement);
+    if (index < 0) return;
+    pillSentAt = Date.now();
+    networkManager.sendChatMessage(options[index]);
+  }
+
   function onPointerDown(event: PointerEvent): void {
     if (event.button !== 0 && event.pointerType === "mouse") return;
-    if ((event.target as Element)?.closest(".lobby-wheel__trigger")) {
-      event.preventDefault();
-      setOpen(true);
-    }
+    if (!isOnTrigger(event)) return;
+    event.preventDefault();
+    // Tapping the button again closes the wheel.
+    pressStart = { x: event.clientX, y: event.clientY };
+    setOpen(!open);
   }
 
   function onPointerMove(event: PointerEvent): void {
@@ -174,24 +200,54 @@ export function createChatWheel(
   }
 
   function onPointerUp(event: PointerEvent): void {
-    if (!open) return;
+    if (!open) {
+      pressStart = null;
+      return;
+    }
     const pill = pillAt(event.clientX, event.clientY);
+    const start = pressStart;
+    pressStart = null;
 
     if (pill && pill !== ptt) {
-      const index = pills.indexOf(pill as HTMLButtonElement);
-      if (index >= 0) networkManager.sendChatMessage(options[index]);
+      sendPill(pill);
+      for (const p of pills) p.classList.remove("is-hovered");
+      setOpen(false);
+      return;
+    }
+
+    if (!pill && start && isOnTrigger(event)) {
+      const moved = Math.hypot(
+        event.clientX - start.x,
+        event.clientY - start.y,
+      );
+      // Pressed and released on the button without dragging onto a pill: a tap,
+      // which leaves the wheel open so a message can be chosen next. Releasing
+      // after a drag, or anywhere else, cancels as before.
+      if (moved <= TAP_SLOP) return;
     }
 
     for (const p of pills) p.classList.remove("is-hovered");
     setOpen(false);
   }
 
-  // Clicking a pill directly (keyboard or a tap that never drags) also sends.
-  pills.forEach((pill, index) => {
-    pill.addEventListener("click", () => {
-      networkManager.sendChatMessage(options[index]);
+  /*
+   * A tap on a pill sends it. `pointerup` normally handles that, so this only
+   * covers keyboard activation — a click with `detail === 0`. The timestamp
+   * guard stops the click that follows a pointer release from sending twice.
+   */
+  pills.forEach((pill) => {
+    pill.addEventListener("click", (event) => {
+      if (event.detail !== 0 && Date.now() - pillSentAt < 500) return;
+      sendPill(pill);
       setOpen(false);
     });
+  });
+
+  // Keyboard activation of the trigger: Enter/Space produce a click with no
+  // pointer press, which the pointer handlers above never see.
+  trigger.addEventListener("click", (event) => {
+    if (event.detail !== 0) return;
+    setOpen(!open);
   });
 
   window.addEventListener("pointerdown", onPointerDown);
