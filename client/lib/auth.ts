@@ -297,6 +297,40 @@ export async function fetchCurrentUser(): Promise<{
   }
 }
 
+export interface VisitStreak {
+  /** Consecutive days including today. 0 only before the first visit. */
+  streak: number;
+  longestStreak: number;
+  /** `YYYY-MM-DD` in the server's configured timezone. */
+  lastSeenDay: string | null;
+  /** True when this call is what advanced the streak. */
+  isNewDay: boolean;
+}
+
+/**
+ * Count today's visit and read the streak back.
+ *
+ * The server treats this as idempotent per day, so it is safe to call on every
+ * load — a refresh or a second tab will not inflate the number. Returns null
+ * for guests and on any failure; the menu then simply shows no badge.
+ */
+export async function recordVisit(): Promise<VisitStreak | null> {
+  try {
+    const res = await authFetch("/api/players/me/visit", { method: "POST" });
+    if (!res.ok) return null;
+    const data = (await res.json()) as Partial<VisitStreak>;
+    if (typeof data?.streak !== "number") return null;
+    return {
+      streak: data.streak,
+      longestStreak: data.longestStreak ?? data.streak,
+      lastSeenDay: data.lastSeenDay ?? null,
+      isNewDay: data.isNewDay ?? false,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function fetchMyMatches(): Promise<MatchHistoryEntry[]> {
   const res = await authFetch("/api/players/me/matches");
   if (!res.ok) return [];

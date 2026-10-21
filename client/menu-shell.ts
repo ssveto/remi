@@ -15,6 +15,7 @@
 import "./menu-shell.css";
 import {
   fetchCurrentUser,
+  recordVisit,
   fetchDevAuthStatus,
   devLogin,
   getCachedSession,
@@ -24,6 +25,7 @@ import { getActivePalette, lighten, uiColors } from "./lib/palette";
 import { isValidAvatarUrl } from "./lib/utils";
 import { isModuleEnabled } from "./lib/theme-modules";
 import { humanAvatarDataUrl } from "./lib/avatar-2d";
+import { streakBadge } from "./lib/visit-streak";
 
 export interface SessionView {
   displayName: string;
@@ -69,6 +71,13 @@ export interface MenuShell {
   readonly sessionVersion: number;
   /** Whether the dev login shortcut is available at all. */
   setDevAuthEnabled(enabled: boolean): void;
+  /**
+   * Show the daily-visit streak on the profile button.
+   *
+   * `null` hides it (signed out, guest, or the request failed). A streak of 1
+   * is still shown: it tells the player the feature exists.
+   */
+  setVisitStreak(streak: number | null): void;
   /** Reveals the theme control; disables nothing (clicks are queued). */
   setGameReady(ready: boolean): void;
   /** Clear the "waiting" state painted on a clicked button. */
@@ -140,6 +149,7 @@ interface Elements {
   solo: HTMLButtonElement;
   online: HTMLButtonElement;
   settings: HTMLButtonElement;
+  settingsBadge: HTMLElement;
   rules: HTMLButtonElement;
   theme: HTMLButtonElement;
   avatarImg: HTMLImageElement;
@@ -276,6 +286,11 @@ export function createMenuShell(): MenuShell {
     els.dev.hidden = !devEnabled;
     els.dev.textContent = signedIn ? "🚪 Odjava" : "🧪 Dev";
 
+    // Signing out drops the streak: it belongs to the account, and a guest has
+    // no row to count against. Placed before the avatar branches below, which
+    // both return early.
+    if (!signedIn) els.settingsBadge.hidden = true;
+
     const name = session?.displayName ?? "";
     els.name.textContent = name;
 
@@ -331,6 +346,11 @@ export function createMenuShell(): MenuShell {
       const settingsBtn = button("👤 Nalog", "shell-btn--settings", () =>
         actions?.settings(),
       );
+      // Appended after `button()` sets the label, so the text stays and the
+      // badge rides along on the right.
+      const settingsBadge = el("span", "shell-btn__badge");
+      settingsBadge.hidden = true;
+      settingsBtn.append(settingsBadge);
       const soloBtn = button("🎮 Solo", "shell-btn--solo", () =>
         actions?.solo(),
       );
@@ -409,6 +429,7 @@ export function createMenuShell(): MenuShell {
         solo: soloBtn,
         online: onlineBtn,
         settings: settingsBtn,
+        settingsBadge,
         rules: rulesBtn,
         theme: themeBtn,
         avatarImg,
@@ -496,6 +517,17 @@ export function createMenuShell(): MenuShell {
       applySession();
     },
 
+    setVisitStreak(streak: number | null): void {
+      const badge = els?.settingsBadge;
+      if (!badge) return;
+      const view = streakBadge(streak);
+      badge.hidden = !view.visible;
+      badge.textContent = view.text;
+      badge.title = view.title;
+      if (view.visible) badge.setAttribute("aria-label", view.title);
+      else badge.removeAttribute("aria-label");
+    },
+
     setGameReady(ready: boolean): void {
       gameReady = ready;
       if (!els) return;
@@ -537,9 +569,13 @@ export async function hydrateMenuSession(shell: MenuShell): Promise<void> {
   // Captured first: if a login or logout completes while these requests are in
   // flight, its result is newer than ours and must not be overwritten.
   const version = shell.sessionVersion;
-  const [user, devEnabled] = await Promise.all([
+  const [user, devEnabled, visit] = await Promise.all([
     fetchCurrentUser(),
     fetchDevAuthStatus(),
+    // Recording the visit is what advances the streak, so it belongs with the
+    // session fetch rather than on the profile button: the badge has to be
+    // right before the menu is first usable.
+    recordVisit(),
   ]);
   // `null` means the status probe failed, not that dev auth is off: keep
   // whatever the menu already shows instead of hiding the sign-in shortcut
@@ -550,9 +586,10 @@ export async function hydrateMenuSession(shell: MenuShell): Promise<void> {
   // server restart, a flaky network). A stored, unexpired token still means
   // the player is signed in, so fall back to its claims instead of flipping
   // the menu to the signed-out view.
-  shell.setSession(
-    sessionViewFrom(user) ?? sessionViewFrom(getCachedSession()),
-  );
+  const view = sessionViewFrom(user) ?? sessionViewFrom(getCachedSession());
+  shell.setSession(view);
+  // Guests have no server row, so `recordVisit` returns null and this hides it.
+  shell.setVisitStreak(view ? (visit?.streak ?? null) : null);
 }
 
 /** Dev/passwordless sign-in, then refresh the shell's session view. */
@@ -566,8 +603,11 @@ export async function devSignIn(shell: MenuShell): Promise<boolean> {
   // the name. `/auth/me` only refines it (e.g. with an uploaded avatar) and
   // must not gate the avatar taking the Google button's place.
   shell.setSession({ displayName: result.displayName });
-  const user = await fetchCurrentUser();
+  const [user, visit] = await Promise.all([fetchCurrentUser(), recordVisit()]);
   if (user) shell.setSession(sessionViewFrom(user));
+  // Signing in on this page is still "a visit": without this the badge would
+  // only appear after a reload.
+  shell.setVisitStreak(visit?.streak ?? null);
   return true;
 }
 

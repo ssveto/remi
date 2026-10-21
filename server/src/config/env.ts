@@ -36,6 +36,37 @@ export function resolveDevAuthEnabled(
   return rawValue === "true" && nodeEnv !== "production";
 }
 
+/**
+ * Parse the admin allowlist from a comma-separated string of **account** ids.
+ *
+ * An empty or unset value yields an empty set, which means "nobody is an admin".
+ * That direction matters: the alternative (empty means everyone) would turn a
+ * forgotten env var into an open diagnostics panel.
+ */
+export function parseAdminAccountIds(raw: string | undefined): Set<string> {
+  return new Set(
+    (raw ?? "")
+      .split(",")
+      .map((value) => value.trim())
+      .filter(Boolean),
+  );
+}
+
+/**
+ * Whether `timeZone` is a timezone `Intl` recognises.
+ *
+ * A typo here would not crash the server — it would throw on every streak
+ * request — so it is checked at boot instead, where the operator sees it.
+ */
+export function isValidTimeZone(timeZone: string): boolean {
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 const resolvedNodeEnv = process.env.NODE_ENV || "development";
 
 if (
@@ -138,6 +169,19 @@ export const ENV = {
   ),
   // Auth / JWT
   JWT_SECRET: process.env.JWT_SECRET || "",
+  // IANA timezone that defines a "day" for the daily-visit streak.
+  //
+  // The server process and database stay in UTC; only this one boundary
+  // converts. Keeping the host in UTC means log timestamps and DB rows are all
+  // comparable, and the reset time is a deliberate setting instead of an
+  // accident of how the VPS happens to be configured.
+  //
+  // Europe/Berlin is offset-identical to Europe/Zagreb and Europe/Sarajevo
+  // (all CET/CEST), which covers most of the player base.
+  DAILY_RESET_TIMEZONE: process.env.DAILY_RESET_TIMEZONE || "Europe/Berlin",
+  // Comma-separated account ids allowed into /admin. Empty = no admins.
+  // Account ids, not player ids or display names (see parseAdminAccountIds).
+  ADMIN_ACCOUNT_IDS: process.env.ADMIN_ACCOUNT_IDS || "",
   OAUTH_GOOGLE_CLIENT_ID: process.env.OAUTH_GOOGLE_CLIENT_ID || "",
   OAUTH_GOOGLE_CLIENT_SECRET: process.env.OAUTH_GOOGLE_CLIENT_SECRET || "",
   OAUTH_GOOGLE_CALLBACK_URL:
@@ -172,6 +216,7 @@ export interface EnvValidationInput {
   MAX_SOCKET_CONNECTIONS_PER_IP: number;
   JWT_SECRET: string;
   VOICE_CLIP_MAX_SECONDS: number;
+  DAILY_RESET_TIMEZONE: string;
 }
 
 /**
@@ -259,6 +304,12 @@ export function validateEnv(env: EnvValidationInput = ENV): string[] {
 
   if (env.VOICE_CLIP_MAX_SECONDS < 1 || env.VOICE_CLIP_MAX_SECONDS > 30) {
     errors.push("VOICE_CLIP_MAX_SECONDS must be between 1 and 30");
+  }
+
+  if (!isValidTimeZone(env.DAILY_RESET_TIMEZONE)) {
+    errors.push(
+      `DAILY_RESET_TIMEZONE must be an IANA timezone (e.g. Europe/Berlin), got "${env.DAILY_RESET_TIMEZONE}"`,
+    );
   }
 
   return errors;

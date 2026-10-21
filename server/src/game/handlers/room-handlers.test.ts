@@ -256,6 +256,97 @@ describe("RoomHandlers", () => {
       ]);
     });
 
+    it("passes each bot's lobby tier through to the AI manager", async () => {
+      // The link between the stored `botDifficulty` and the AI's per-seat
+      // tiers. If it breaks, every bot silently plays at the default (EXPERT)
+      // no matter what the host picked — which is exactly what used to happen.
+      const h = createHandlerHarness();
+      const socket = createMockSocket("socket-1");
+      const mockGameState = createMockGameState();
+      (ServerGameState as unknown as jest.Mock).mockImplementation(
+        () => mockGameState,
+      );
+      const room = {
+        id: "ABC123",
+        isHost: jest.fn().mockReturnValue(true),
+        hasStarted: false,
+        players: [
+          { id: "socket-1", name: "Host", socketId: "socket-1", isBot: false },
+          {
+            id: "bot-1",
+            name: "Bot 1",
+            isBot: true,
+            botDifficulty: "EASY",
+          },
+          {
+            id: "bot-2",
+            name: "Bot 2",
+            isBot: true,
+            botDifficulty: "HARD",
+          },
+        ],
+        startGame: jest.fn(),
+        toJSON: jest.fn().mockReturnValue({ id: "ABC123" }),
+        getHumanConnectedPlayerCount: jest.fn().mockReturnValue(1),
+        getPlayer: jest.fn().mockReturnValue({ id: "socket-1", isBot: false }),
+        shouldAIControlPlayer: jest.fn().mockReturnValue(false),
+      };
+      (h.roomManager.getRoomIdForPlayer as jest.Mock).mockReturnValue("ABC123");
+      (h.roomManager.getRoom as jest.Mock).mockReturnValue(room);
+      h.sockets.setMapping("socket-1", "socket-1");
+
+      h.roomHandlers.handleStartGame(socket as any, { totalRounds: 10 });
+
+      const results = (ServerAIManager as unknown as jest.Mock).mock.results;
+      const manager = results[results.length - 1]?.value as {
+        initialize: jest.Mock;
+      };
+
+      expect(manager.initialize).toHaveBeenCalledWith(
+        [1, 2],
+        new Map([
+          [1, "EASY"],
+          [2, "HARD"],
+        ]),
+      );
+    });
+
+    it("omits a seat whose stored tier is not a real difficulty", async () => {
+      // An unrecognised value must not reach the AI manager; the seat then
+      // falls back to the manager's default instead of being given junk.
+      const h = createHandlerHarness();
+      const socket = createMockSocket("socket-1");
+      (ServerGameState as unknown as jest.Mock).mockImplementation(() =>
+        createMockGameState(),
+      );
+      const room = {
+        id: "ABC123",
+        isHost: jest.fn().mockReturnValue(true),
+        hasStarted: false,
+        players: [
+          { id: "socket-1", name: "Host", isBot: false },
+          { id: "bot-1", name: "Bot 1", isBot: true, botDifficulty: "bogus" },
+        ],
+        startGame: jest.fn(),
+        toJSON: jest.fn().mockReturnValue({ id: "ABC123" }),
+        getHumanConnectedPlayerCount: jest.fn().mockReturnValue(1),
+        getPlayer: jest.fn().mockReturnValue({ id: "socket-1", isBot: false }),
+        shouldAIControlPlayer: jest.fn().mockReturnValue(false),
+      };
+      (h.roomManager.getRoomIdForPlayer as jest.Mock).mockReturnValue("ABC123");
+      (h.roomManager.getRoom as jest.Mock).mockReturnValue(room);
+      h.sockets.setMapping("socket-1", "socket-1");
+
+      h.roomHandlers.handleStartGame(socket as any, { totalRounds: 10 });
+
+      const results = (ServerAIManager as unknown as jest.Mock).mock.results;
+      const manager = results[results.length - 1]?.value as {
+        initialize: jest.Mock;
+      };
+
+      expect(manager.initialize).toHaveBeenCalledWith([1], new Map());
+    });
+
     it("should reject game start from non-host", async () => {
       const h = createHandlerHarness();
       const socket = createMockSocket("socket-2");

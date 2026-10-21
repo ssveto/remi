@@ -8,6 +8,7 @@ import {
   index,
   uniqueIndex,
   boolean,
+  date,
 } from "drizzle-orm/pg-core";
 
 export const players = pgTable(
@@ -22,6 +23,11 @@ export const players = pgTable(
     chatWheelMessages: text("chat_wheel_messages").array().default([]),
     avatarUrl: text("avatar_url"),
     elo: integer("elo").notNull().default(1000),
+    // Daily-visit streak. The day is a calendar label in the app timezone
+    // (DAILY_RESET_TIMEZONE), not an instant; see db/streak.ts.
+    streak: integer("streak").notNull().default(0),
+    longestStreak: integer("longest_streak").notNull().default(0),
+    lastSeenDay: date("last_seen_day"),
   },
   (t) => ({
     // The ELO leaderboard orders by elo DESC; without this it sorts the whole table.

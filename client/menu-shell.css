@@ -299,6 +299,40 @@
 }
 
 /**
+ * Daily-visit streak, pinned to the corner of the profile button.
+ *
+ * Absolutely positioned so it cannot shift the label off-centre — the button
+ * centres its text, and an inline badge would drag it left by half its width.
+ * `pointer-events: none` keeps the click target the button itself.
+ */
+.shell-btn__badge {
+  position: absolute;
+  top: -0.4em;
+  right: -0.4em;
+
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.15em;
+  padding: 0.05em 0.45em;
+
+  border: 2px solid color-mix(in srgb, var(--shell-gold) 75%, transparent);
+  border-radius: 999px;
+  background: #17110a;
+  color: var(--shell-gold);
+
+  /* Tied to the button height like the label, so the two scale together. */
+  font-size: calc(var(--shell-btn-h) * 0.24);
+  font-weight: 700;
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+
+  pointer-events: none;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.55);
+}
+
+/**
  * Dev login: one third the width of the Online button (the grid column), and a
  * little shorter than a full menu button. Both derive from the same tokens, so
  * the ratio holds on any viewport instead of drifting with its own clamp.

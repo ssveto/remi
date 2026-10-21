@@ -426,6 +426,17 @@ export class RoomManager {
   }
 
   /**
+   * Every room, unfiltered.
+   *
+   * `getPublicRooms()` is a lobby listing: it hides private rooms and every
+   * started game, which makes it useless for diagnostics. This is the raw view,
+   * read-only and only reached through the authenticated admin API.
+   */
+  getAllRooms(): Room[] {
+    return Array.from(this.rooms.values());
+  }
+
+  /**
    * Get all public rooms (for room list)
    */
   getPublicRooms(): Array<{

@@ -86,6 +86,7 @@ describe("hydrateMenuSession", () => {
       sessionVersion: 0,
       setSession: jest.fn(),
       setDevAuthEnabled: jest.fn(),
+      setVisitStreak: jest.fn(),
     };
 
     const pending = hydrateMenuSession(shell as any);
@@ -119,10 +120,13 @@ describe("hydrateMenuSession", () => {
       sessionVersion: 0,
       setSession: jest.fn(),
       setDevAuthEnabled: jest.fn(),
+      setVisitStreak: jest.fn(),
     };
     await hydrateMenuSession(shell as any);
 
     expect(shell.setDevAuthEnabled).not.toHaveBeenCalled();
+    // A failed visit request must hide the badge, not render a broken one.
+    expect(shell.setVisitStreak).toHaveBeenCalledWith(null);
   });
 
   it("keeps the token-backed session when /auth/me fails", async () => {
@@ -154,6 +158,7 @@ describe("hydrateMenuSession", () => {
       sessionVersion: 0,
       setSession: jest.fn(),
       setDevAuthEnabled: jest.fn(),
+      setVisitStreak: jest.fn(),
     };
     await hydrateMenuSession(shell as any);
 

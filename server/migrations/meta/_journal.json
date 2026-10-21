@@ -64,6 +64,13 @@
       "when": 1792338088879,
       "tag": "0008_fine_cannonball",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1792613420783,
+      "tag": "0009_chief_crystal",
+      "breakpoints": true
     }
   ]
 }

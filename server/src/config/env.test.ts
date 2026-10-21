@@ -4,6 +4,8 @@
 // untestable. It now returns the error list; these tests pin the branches and
 // guarantee the process is never terminated from inside the validator.
 import {
+  isValidTimeZone,
+  parseAdminAccountIds,
   resolveDevAuthEnabled,
   validateEnv,
   type EnvValidationInput,
@@ -25,6 +27,7 @@ function validEnv(
     MAX_SOCKET_CONNECTIONS_PER_IP: 50,
     JWT_SECRET: "x".repeat(32),
     VOICE_CLIP_MAX_SECONDS: 5,
+    DAILY_RESET_TIMEZONE: "Europe/Berlin",
     ...overrides,
   };
 }
@@ -167,5 +170,57 @@ describe("validateEnv", () => {
       validEnv({ CORS_ORIGIN: "*", PORT: -1, JWT_SECRET: "" }),
     );
     expect(errors.length).toBeGreaterThanOrEqual(3);
+  });
+});
+
+describe("parseAdminAccountIds", () => {
+  it("is empty when unset, which means no admins", () => {
+    // Fail closed: the alternative would turn a forgotten env var into an open
+    // diagnostics panel.
+    expect(parseAdminAccountIds(undefined).size).toBe(0);
+    expect(parseAdminAccountIds("").size).toBe(0);
+    expect(parseAdminAccountIds("   ").size).toBe(0);
+  });
+
+  it("splits a comma-separated list and trims each entry", () => {
+    expect([...parseAdminAccountIds("a, b ,  c")]).toEqual(["a", "b", "c"]);
+  });
+
+  it("ignores empty segments from trailing or doubled commas", () => {
+    expect([...parseAdminAccountIds("a,,b,")]).toEqual(["a", "b"]);
+  });
+
+  it("deduplicates", () => {
+    expect(parseAdminAccountIds("a,a,b").size).toBe(2);
+  });
+
+  it("treats a single id as a one-entry allowlist", () => {
+    expect([...parseAdminAccountIds("acct-123")]).toEqual(["acct-123"]);
+  });
+});
+
+describe("isValidTimeZone", () => {
+  it("accepts IANA zone names", () => {
+    expect(isValidTimeZone("Europe/Berlin")).toBe(true);
+    expect(isValidTimeZone("UTC")).toBe(true);
+  });
+
+  it("rejects a typo", () => {
+    expect(isValidTimeZone("Europe/Berln")).toBe(false);
+    expect(isValidTimeZone("")).toBe(false);
+  });
+});
+
+describe("DAILY_RESET_TIMEZONE validation", () => {
+  it("accepts the default", () => {
+    expect(validateEnv(validEnv())).toEqual([]);
+  });
+
+  it("fails at boot on an unknown zone rather than on every request", () => {
+    const errors = validateEnv(validEnv({ DAILY_RESET_TIMEZONE: "Mars/Base" }));
+
+    expect(errors.some((error) => error.includes("DAILY_RESET_TIMEZONE"))).toBe(
+      true,
+    );
   });
 });

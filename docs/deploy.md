@@ -56,6 +56,9 @@ Production environment checklist:
   process (e.g. `1` behind one Cloudflare/nginx layer). Wrong values allow
   `X-Forwarded-For` spoofing.
 - `NODE_ENV=production`.
+- `ADMIN_ACCOUNT_IDS` — optional. Comma-separated **account** ids allowed into the read-only
+  `/admin` diagnostics panel; unset or empty disables it entirely (it never opens access). See
+  [admin.md](./admin.md).
 
 Terminate TLS at your reverse proxy and forward WebSocket upgrades to the
 server for `/socket.io`.

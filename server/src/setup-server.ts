@@ -47,6 +47,8 @@ import {
   setClientCacheHeaders,
 } from "./http/static-assets";
 import { registerAvatarRoutes } from "./http/avatar-upload";
+import { registerAdminRoutes } from "./http/admin-routes";
+import { recordVisit } from "./db/streak.repository";
 
 export function createGameApp() {
   const app = express();
@@ -511,10 +513,70 @@ export function createGameApp() {
     }
   });
 
+  /**
+   * Count today's visit and return the streak.
+   *
+   * Idempotent per day: repeat calls (a refresh, a second tab, another device)
+   * return the current streak without advancing it. Guests have no player row,
+   * so `requireAuth` keeps them out and the client simply shows no badge.
+   */
+  app.post("/api/players/me/visit", requireAuth, async (req, res) => {
+    try {
+      const result = await recordVisit(req.user!.playerId);
+      if (!result) {
+        res
+          .status(404)
+          .json(createError(ErrorCode.PLAYER_NOT_FOUND, "Player not found"));
+        return;
+      }
+      res.json(result);
+    } catch (err) {
+      logger.error({ err }, "visit record failed");
+      res.status(500).json(createError(ErrorCode.INTERNAL_SERVER_ERROR));
+    }
+  });
+
   // Unmatched API routes should return JSON 404, never the SPA shell.
   app.use("/api", (_req: Request, res: Response) => {
     res.status(404).json({ error: "Not Found" });
   });
+
+  // ── Admin diagnostics ───────────────────────────────────────────────────
+  // Read-only and behind `requireAuth + requireAdmin`. Deliberately not under
+  // `/api` (hard-404'd just above) and registered before the SPA catch-all so
+  // `/admin` is not swallowed by it.
+  registerAdminRoutes(app, {
+    gameServer,
+    // `ipConnectionCounts` lives in this closure (see the socket connection
+    // gate above), so hand the routes a getter rather than moving the state.
+    getConnectionStats: () => {
+      const topIps = Array.from(ipConnectionCounts.entries())
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 10)
+        .map(([ip, count]) => ({ ip, count }));
+      return {
+        sockets: io.sockets.sockets.size,
+        uniqueIps: ipConnectionCounts.size,
+        topIps,
+      };
+    },
+    logPath: ENV.LOG_FILE_PATH,
+  });
+
+  const adminDir = path.resolve(SERVER_ROOT, "admin");
+  app.get("/admin", (_req: Request, res: Response) => {
+    res.sendFile(path.join(adminDir, "index.html"));
+  });
+  app.use(
+    "/admin",
+    express.static(adminDir, {
+      setHeaders: (res) => {
+        // An internal tool: keep it out of any index and out of caches.
+        res.setHeader("X-Robots-Tag", "noindex, nofollow");
+        res.setHeader("Cache-Control", "no-cache");
+      },
+    }),
+  );
 
   // Serve built client
   const clientDist = path.resolve(SERVER_ROOT, "../client/dist");

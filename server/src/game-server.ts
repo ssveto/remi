@@ -25,6 +25,7 @@ import { TurnController } from "./game/handlers/turn-controller";
 import { registerSocketHandlers } from "./game/socket/socket-handler-registration";
 import { createGameContextResolver } from "./game/handlers/game-context";
 import { ProtocolMetrics } from "./game/protocol-metrics";
+import { toAdminRoomView, type AdminRoomView } from "./http/admin-room-view";
 import type { GameContextResult } from "./game/handlers/types";
 
 /**
@@ -343,6 +344,50 @@ export class GameServer {
 
   getPublicRooms() {
     return this.roomManager.getPublicRooms();
+  }
+
+  // ==========================================================================
+  // ADMIN DIAGNOSTICS (read-only, reached only through the admin API)
+  // ==========================================================================
+
+  /**
+   * Every room, including private and already-started ones.
+   *
+   * `getPublicRooms()` filters both out, so the inspector would show an empty
+   * world during an actual match.
+   */
+  getRoomSnapshots(now: number = Date.now()): AdminRoomView[] {
+    return this.roomManager
+      .getAllRooms()
+      .map((room) =>
+        toAdminRoomView(room, this.gameStates.get(room.id) ?? null, now),
+      )
+      .sort((a, b) => b.lastActivityAt - a.lastActivityAt);
+  }
+
+  /** One room, or null when it has just been deleted. */
+  getRoomSnapshot(
+    roomId: string,
+    now: number = Date.now(),
+  ): AdminRoomView | null {
+    const room = this.roomManager.getRoom(roomId);
+    if (!room) return null;
+    return toAdminRoomView(room, this.gameStates.get(roomId) ?? null, now);
+  }
+
+  /**
+   * Rooms whose turn is currently being processed.
+   *
+   * The one signal that answers "is this table stuck?" without a timestamp: pair
+   * it with `turnDeadline` in the snapshot and a room that is still processing
+   * long after its deadline is the pathological case.
+   */
+  getProcessingRoomIds(): string[] {
+    const processing: string[] = [];
+    for (const [roomId, active] of this.processingTurn) {
+      if (active) processing.push(roomId);
+    }
+    return processing;
   }
 
   public resetRateLimiters(): void {
