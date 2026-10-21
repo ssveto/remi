@@ -19,6 +19,8 @@ export const ERROR_CODE_MESSAGES: Partial<Record<string, string>> = {
   HAND_TOO_SMALL: "Ne mozes uzeti tu kartu ukoliko imas samo jednu u ruci",
   EMPTY_DECK: "Nema vise karata u spilu",
   [ErrorCode.JOKER_LAST_CARD]: ERROR_MESSAGES[ErrorCode.JOKER_LAST_CARD],
+  [ErrorCode.ACK_TIMEOUT]: ERROR_MESSAGES[ErrorCode.ACK_TIMEOUT],
+  [ErrorCode.PROTOCOL_MISMATCH]: ERROR_MESSAGES[ErrorCode.PROTOCOL_MISMATCH],
 };
 
 /**

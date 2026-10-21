@@ -582,6 +582,30 @@
   .settings-nav {
     gap: clamp(8px, 1.8vh, 14px);
   }
+
+  /*
+   * History / rankings on a landscape phone.
+   *
+   * The panel is the only content on screen here, so it takes the full width
+   * instead of the 70% a desktop layout wants, and the lift that centres it in
+   * leftover space is dropped: there is no leftover space to centre in, and the
+   * offset only pushed the panel down towards the edge.
+   */
+  .settings-body[data-state="history"],
+  .settings-body[data-state="rankings"] {
+    padding-top: clamp(2px, 0.8vh, 8px);
+  }
+
+  .settings-body[data-state="history"] > *,
+  .settings-body[data-state="rankings"] > * {
+    transform: none;
+  }
+
+  /* The width itself comes from `computePanelSize` (94% of the viewport in
+     landscape) and is set inline; only the overflow guard belongs here. */
+  .settings-panel-host {
+    max-width: 100%;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

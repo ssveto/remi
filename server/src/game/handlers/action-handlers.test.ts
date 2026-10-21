@@ -72,10 +72,13 @@ describe("ActionHandlers", () => {
       const socket = createMockSocket("socket-1");
       const { gameState } = setupGameContext(h, socket, "socket-1", "ABC123");
 
-      h.actionHandlers.handleDrawCard(socket as any, { roomId: "ABC123" });
+      h.actionHandlers.handleDrawCard(socket as any, {});
 
       expect(gameState.drawCard).toHaveBeenCalledWith("socket-1");
-      expect(gameState.getPublicState).toHaveBeenCalled();
+      // A draw changes only shared scalars and the actor's hand size/phase, so
+      // it goes out as a delta plus a hand update — not a full snapshot.
+      expect(gameState.getPublicDeltaFor).toHaveBeenCalledWith("socket-1");
+      expect(gameState.getPublicState).not.toHaveBeenCalled();
     });
 
     it("should emit error on invalid draw", () => {
@@ -87,7 +90,7 @@ describe("ActionHandlers", () => {
         error: { code: ErrorCode.WRONG_PHASE, message: "Not draw phase" },
       });
 
-      h.actionHandlers.handleDrawCard(socket as any, { roomId: "ABC123" });
+      h.actionHandlers.handleDrawCard(socket as any, {});
 
       expect(socket.emit).toHaveBeenCalledWith(
         SocketEvent.ERROR,
@@ -102,9 +105,7 @@ describe("ActionHandlers", () => {
       const socket = createMockSocket("socket-1");
       const { gameState } = setupGameContext(h, socket, "socket-1", "ABC123");
 
-      h.actionHandlers.handleDrawFromDiscard(socket as any, {
-        roomId: "ABC123",
-      });
+      h.actionHandlers.handleDrawFromDiscard(socket as any, {});
 
       expect(gameState.drawFromDiscard).toHaveBeenCalledWith("socket-1");
     });
@@ -116,9 +117,7 @@ describe("ActionHandlers", () => {
       const socket = createMockSocket("socket-1");
       const { gameState } = setupGameContext(h, socket, "socket-1", "ABC123");
 
-      h.actionHandlers.handleTakeFinishingCard(socket as any, {
-        roomId: "ABC123",
-      });
+      h.actionHandlers.handleTakeFinishingCard(socket as any, {});
 
       expect(gameState.takeFinishingCard).toHaveBeenCalledWith("socket-1");
     });
@@ -131,7 +130,6 @@ describe("ActionHandlers", () => {
       const { gameState } = setupGameContext(h, socket, "socket-1", "ABC123");
 
       h.actionHandlers.handleDiscardCard(socket as any, {
-        roomId: "ABC123",
         cardId: "card-1",
       });
 
@@ -147,7 +145,6 @@ describe("ActionHandlers", () => {
       const { gameState } = setupGameContext(h, socket, "socket-1", "ABC123");
 
       h.actionHandlers.handleLayMelds(socket as any, {
-        roomId: "ABC123",
         melds: [["card-1", "card-2", "card-3"]],
       });
 
@@ -166,7 +163,6 @@ describe("ActionHandlers", () => {
       });
 
       h.actionHandlers.handleLayMelds(socket as any, {
-        roomId: "ABC123",
         melds: [["invalid"]],
       });
 
@@ -183,7 +179,7 @@ describe("ActionHandlers", () => {
       const socket = createMockSocket("socket-1");
       const { gameState } = setupGameContext(h, socket, "socket-1", "ABC123");
 
-      h.actionHandlers.handleSkipMeld(socket as any, { roomId: "ABC123" });
+      h.actionHandlers.handleSkipMeld(socket as any, {});
 
       expect(gameState.skipMeld).toHaveBeenCalledWith("socket-1");
       expect(h.io.to).toHaveBeenCalledWith("ABC123");
@@ -203,8 +199,6 @@ describe("ActionHandlers", () => {
       h.actionHandlers.handleAddToMeld(
         socket as any,
         {
-          roomId: "ABC123",
-          playerId: "socket-1",
           cardId: "card-1",
           meldOwner: "socket-2",
           meldIndex: 0,
@@ -227,7 +221,6 @@ describe("ActionHandlers", () => {
       const { gameState } = setupGameContext(h, socket, "socket-1", "ABC123");
 
       h.actionHandlers.handleReorderHand(socket as any, {
-        roomId: "ABC123",
         fromIndex: 0,
         toIndex: 5,
       });
@@ -251,9 +244,7 @@ describe("ActionHandlers", () => {
       const socket = createMockSocket("socket-1");
       const { gameState } = setupGameContext(h, socket, "socket-1", "ABC123");
 
-      h.actionHandlers.handleUndoSpecialDraw(socket as any, {
-        roomId: "ABC123",
-      });
+      h.actionHandlers.handleUndoSpecialDraw(socket as any, {});
 
       expect(gameState.undoSpecialDraw).toHaveBeenCalledWith("socket-1");
       expect(socket.emit).toHaveBeenCalledWith(
@@ -275,10 +266,10 @@ describe("ActionHandlers", () => {
         }),
       };
       (h.roomManager.getRoom as jest.Mock).mockReturnValue(room);
+      (h.roomManager.getRoomIdForPlayer as jest.Mock).mockReturnValue("ABC123");
       h.sockets.setMapping("socket-1", "socket-1");
 
       h.actionHandlers.handleChatMessage(socket as any, {
-        roomId: "ABC123",
         message: "Hello!",
       });
 
@@ -286,7 +277,6 @@ describe("ActionHandlers", () => {
       expect(h.io.emit).toHaveBeenCalledWith(
         SocketEvent.CHAT_MESSAGE,
         expect.objectContaining({
-          playerId: "socket-1",
           playerName: "TestPlayer",
           message: "Hello!",
           timestamp: expect.any(Number),
@@ -300,7 +290,7 @@ describe("ActionHandlers", () => {
       const h = createHandlerHarness();
       const socket = createMockSocket("socket-1");
 
-      h.actionHandlers.handleDrawCard(socket as any, { roomId: "ABC123" });
+      h.actionHandlers.handleDrawCard(socket as any, {});
 
       expect(socket.emit).toHaveBeenCalledWith(
         SocketEvent.ERROR,
@@ -315,7 +305,7 @@ describe("ActionHandlers", () => {
       (h.roomManager.getRoomIdForPlayer as jest.Mock).mockReturnValue("ABC123");
       // Don't add game state
 
-      h.actionHandlers.handleDrawCard(socket as any, { roomId: "ABC123" });
+      h.actionHandlers.handleDrawCard(socket as any, {});
 
       expect(socket.emit).toHaveBeenCalledWith(
         SocketEvent.ERROR,

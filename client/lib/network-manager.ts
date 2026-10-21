@@ -21,7 +21,6 @@ import {
   PlayerLeftData,
   PlayerReconnectedData,
   MeldPhaseSkippedData,
-  CardAddedToMeldData,
   UndoConfirmedData,
   GameOverData,
   ChatMessageRequest,
@@ -29,14 +28,26 @@ import {
   InfoMessage,
   ServerToClientEvents,
   GAME_CONFIG,
+  PROTOCOL_VERSION,
+  PROTOCOL_MISMATCH_PREFIX,
+  isEncodedGameState,
+  isEncodedGameStateDelta,
+  type EncodedGameState,
+  decodeGameState,
+  decodeGameStateDelta,
+  cardsInState,
 } from "../../shared/";
 import {
+  ActionAck,
   CardData,
+  GameSyncPayload,
+  ResyncRequest,
   PredictionRevealData,
   RoundEndedData,
   RoundStartedData,
 } from "../../shared/types/socket-events";
 import { getJwtExpiry, refreshAccessToken } from "./auth";
+import { createRequestId } from "./action-state";
 
 const debug = import.meta.env?.DEV
   ? (...args: unknown[]) => console.log(...args)
@@ -79,9 +90,41 @@ export interface NetworkManagerEventMap extends ServerToClientEvents {
   reconnecting: [attemptNumber: number];
   reconnect_failed: [];
   connection_state: [state: ConnectionState];
+  /**
+   * Local, player-facing notice. Never travels over the socket: the server has
+   * no INFO event. Used for things like "your move will be sent when the
+   * connection returns".
+   */
+  info: [info: InfoMessage];
+  /** The bundle is speaking a protocol revision the server does not accept. */
+  protocol_mismatch: [serverProtocol: string];
+  /**
+   * A wire payload could not be decoded because the card dictionary drifted.
+   * The game layer should request a fresh snapshot.
+   */
+  sync_required: [];
 }
 
 type NetworkEventKey = keyof NetworkManagerEventMap;
+
+/**
+ * A gameplay action that could not be sent because the socket was down.
+ *
+ * At most one is held: an offline player should not stack up moves that will all
+ * fire at once on reconnect, and the server dedupes a retry by `requestId`.
+ */
+export interface PendingIntent {
+  event: string;
+  payload: Record<string, unknown>;
+  requestId: string;
+  onAck?: (ack: ActionAck) => void;
+  queuedAt: number;
+}
+
+export type ActionEmitResult = "sent" | "queued" | "rejected";
+
+/** How long a queued intent stays valid. */
+export const PENDING_INTENT_TTL_MS = 15_000;
 
 /**
  * Argument tuple for an event key. Known events resolve to their declared
@@ -107,9 +150,18 @@ export class NetworkManager extends Emitter {
   private windowEventsBound: boolean = false;
   private readonly onBrowserOnline = () => this.handleBrowserOnline();
   private readonly onBrowserOffline = () => this.handleBrowserOffline();
+  private pendingIntent: PendingIntent | null = null;
   private lastGameState: GameStateUpdate | null = null;
   private lastMyHand: CardData[] = [];
   private lastDrewFinishingCard: boolean = false;
+  private lastHandVersion = 0;
+  /**
+   * Card definitions received from the server. Meld cards travel as ids into
+   * this dictionary, which grows across broadcasts.
+   */
+  private cardCache = new Map<string, CardData>();
+  /** Avatars, sent only when the roster changes. */
+  private avatarCache = new Map<string, string>();
 
   on<K extends string | symbol>(
     event: K,
@@ -199,7 +251,7 @@ export class NetworkManager extends Emitter {
         if (!tok || !exp || exp * 1000 < Date.now() + 30000) {
           tok = await refreshAccessToken();
         }
-        cb({ token: tok ?? undefined });
+        cb({ token: tok ?? undefined, protocolVersion: PROTOCOL_VERSION });
       },
     });
     this.socket = socket;
@@ -216,6 +268,7 @@ export class NetworkManager extends Emitter {
         this.reconnectAttempts = 0;
         this.isConnected = true;
         this.emitConnectionState("connected");
+        this.flushPendingIntent();
         if (!settled) {
           settled = true;
           clearTimeout(timeout);
@@ -229,6 +282,22 @@ export class NetworkManager extends Emitter {
       socket.on("connect_error", (error) => {
         console.error("❌ Connection error:", error);
         this.isConnected = false;
+
+        // A protocol mismatch means this page's bundle is stale. Stop retrying
+        // (it can never succeed) and let the UI ask for a reload.
+        const message = String(error?.message ?? "");
+        if (message.startsWith(PROTOCOL_MISMATCH_PREFIX)) {
+          socket.io.opts.reconnection = false;
+          this.emit("protocol_mismatch", message.split(":")[1] ?? "unknown");
+          this.emitConnectionState("disconnected");
+          if (!settled) {
+            settled = true;
+            clearTimeout(timeout);
+            reject(error);
+          }
+          return;
+        }
+
         this.emit("connect_error", error);
         // Authentication rejections (expired/rotated token) surface here too;
         // report reconnecting so the banner can offer a manual retry.
@@ -368,6 +437,9 @@ export class NetworkManager extends Emitter {
       if (this.playerName) localStorage.setItem("playerName", this.playerName);
       this.sessionToken = data.sessionToken || "";
       this.emit(SocketEvent.ROOM_JOINED, data);
+      // A reconnect re-establishes the socket mapping via rejoin; this is the
+      // first moment a queued intent can be sent without PLAYER_NOT_FOUND.
+      this.flushPendingIntent();
     });
 
     this.socket.on(SocketEvent.ROOM_UPDATED, (roomState: RoomState) => {
@@ -411,13 +483,14 @@ export class NetworkManager extends Emitter {
       },
     );
 
-    // Game state events
-    this.socket.on(SocketEvent.GAME_STATE_UPDATE, (state: GameStateUpdate) => {
-      if (state.myHand === undefined && this.lastMyHand.length > 0) {
-        state.myHand = this.lastMyHand;
-        state.drewFinishingCard =
-          state.drewFinishingCard ?? this.lastDrewFinishingCard;
-      }
+    // Game state events.
+    //
+    // The hand is a separate slice from the public snapshot: it is cached here
+    // verbatim rather than patched into `lastGameState`, so what we hand back to
+    // the game layer is exactly what the server said.
+    this.socket.on(SocketEvent.GAME_STATE_UPDATE, (payload: unknown) => {
+      const state = this.decodeState(payload);
+      if (!state) return;
       this.lastGameState = state;
       this.emit(SocketEvent.GAME_STATE_UPDATE, state);
     });
@@ -425,19 +498,38 @@ export class NetworkManager extends Emitter {
     this.socket.on(
       SocketEvent.MY_HAND_UPDATE,
       (payload: MyHandUpdatePayload) => {
-        this.lastMyHand = payload.myHand;
-        this.lastDrewFinishingCard = payload.drewFinishingCard;
-        if (this.lastGameState) {
-          this.lastGameState.myHand = payload.myHand;
-          this.lastGameState.drewFinishingCard = payload.drewFinishingCard;
-        }
+        this.rememberHand(payload);
         this.emit(SocketEvent.MY_HAND_UPDATE, payload);
       },
     );
 
+    // Atomic snapshot used on join, reconnect and resync.
+    this.socket.on(SocketEvent.GAME_SYNC, (payload: EncodedGameState) => {
+      const state = this.decodeState(payload);
+      if (!state) return;
+      this.lastGameState = state;
+      // A sync is authoritative: it carries the private hand inside the same
+      // encoded state, and decoding it replaced this client's card dictionary.
+      this.rememberHand({
+        myHand: state.myHand ?? [],
+        drewFinishingCard: state.drewFinishingCard ?? false,
+        version: state.version,
+      });
+      this.emit(SocketEvent.GAME_SYNC, {
+        state,
+        hand: {
+          myHand: state.myHand ?? [],
+          drewFinishingCard: state.drewFinishingCard ?? false,
+          version: state.version,
+        },
+      });
+    });
+
     // Lightweight mid-turn patch. Deliberately does not touch lastGameState:
     // that cache holds full snapshots and stays valid for reconnect/resync.
-    this.socket.on(SocketEvent.GAME_STATE_DELTA, (delta: GameStateDelta) => {
+    this.socket.on(SocketEvent.GAME_STATE_DELTA, (payload: unknown) => {
+      const delta = this.decodeDelta(payload);
+      if (!delta) return;
       this.emit(SocketEvent.GAME_STATE_DELTA, delta);
     });
 
@@ -457,15 +549,6 @@ export class NetworkManager extends Emitter {
       (data: MeldPhaseSkippedData) => {
         debug("⏭️ Meld phase skipped");
         this.emit(SocketEvent.MELD_PHASE_SKIPPED, data);
-      },
-    );
-
-    // Card added to meld event
-    this.socket.on(
-      SocketEvent.CARD_ADDED_TO_MELD,
-      (data: CardAddedToMeldData) => {
-        debug("➕ Card added to meld");
-        this.emit(SocketEvent.CARD_ADDED_TO_MELD, data);
       },
     );
 
@@ -493,10 +576,80 @@ export class NetworkManager extends Emitter {
       this.emit(SocketEvent.ERROR, error);
     });
 
-    this.socket.on(SocketEvent.INFO, (info: InfoMessage) => {
+    this.socket.on("info", (info: InfoMessage) => {
       debug("ℹ️ Info:", info);
-      this.emit(SocketEvent.INFO, info);
+      this.emit("info", info);
     });
+  }
+
+  // =============================================================================
+  // WIRE DECODING
+  // =============================================================================
+
+  /**
+   * Decode a server state payload, keeping the card dictionary up to date.
+   *
+   * A decode failure means the dictionary drifted (a payload was missed). The
+   * right response is a fresh sync, not a half-rendered table, so the failure is
+   * swallowed and a `sync_required` event is emitted instead.
+   */
+  private decodeState(payload: unknown): GameStateUpdate | null {
+    if (!isEncodedGameState(payload)) {
+      // A plain snapshot (first payload of a game, or a sync) seeds the
+      // dictionary so later incremental payloads can reference these ids.
+      const state = payload as GameStateUpdate;
+      for (const card of cardsInState(state)) this.cardCache.set(card.id, card);
+      for (const player of state.players ?? []) {
+        if (player.avatarUrl) this.avatarCache.set(player.id, player.avatarUrl);
+      }
+      return state;
+    }
+    try {
+      const decoded = decodeGameState(payload, {
+        cardCache: this.cardCache,
+        avatarCache: this.avatarCache,
+      });
+      if (payload.full) {
+        // `full` means "this is the whole dictionary": replace, so a stale or
+        // oversized local cache cannot survive a sync. Merging here was one half
+        // of the drift that made every later incremental payload undecodable.
+        this.cardCache = new Map(
+          decoded.newCards.map((card) => [card.id, card]),
+        );
+      } else {
+        for (const card of decoded.newCards) this.cardCache.set(card.id, card);
+      }
+      for (const player of decoded.value.players) {
+        if (player.avatarUrl) this.avatarCache.set(player.id, player.avatarUrl);
+      }
+      return decoded.value;
+    } catch (error) {
+      console.error("Failed to decode game state; requesting a resync", error);
+      this.emit("sync_required");
+      return null;
+    }
+  }
+
+  private decodeDelta(payload: unknown): GameStateDelta | null {
+    if (!isEncodedGameStateDelta(payload)) return payload as GameStateDelta;
+    try {
+      const decoded = decodeGameStateDelta(payload, {
+        cardCache: this.cardCache,
+        avatarCache: this.avatarCache,
+      });
+      for (const card of decoded.newCards) this.cardCache.set(card.id, card);
+      return decoded.value;
+    } catch (error) {
+      console.error("Failed to decode game delta; requesting a resync", error);
+      this.emit("sync_required");
+      return null;
+    }
+  }
+
+  private rememberHand(payload: MyHandUpdatePayload): void {
+    this.lastMyHand = payload.myHand;
+    this.lastDrewFinishingCard = payload.drewFinishingCard;
+    this.lastHandVersion = payload.version;
   }
 
   // =============================================================================
@@ -684,9 +837,8 @@ export class NetworkManager extends Emitter {
   startNewRound(): void {
     if (!this.validateGameAction()) return;
 
-    this.socket!.emit(SocketEvent.START_NEW_ROUND, {
-      roomId: this.roomId!,
-    });
+    // The server derives the room from this socket.
+    this.socket!.emit(SocketEvent.START_NEW_ROUND, {});
   }
 
   // =============================================================================
@@ -694,125 +846,222 @@ export class NetworkManager extends Emitter {
   // =============================================================================
 
   /**
-   * Draw a card from the deck
+   * Emit a gameplay action and await its acknowledgement.
+   *
+   * The server answers every action exactly once with an {@link ActionAck}, so
+   * the client never has to infer success from a later state broadcast. Returns
+   * false when the action could not be sent at all (no socket / no room).
    */
-  drawCard(): void {
-    if (!this.validateGameAction()) return;
+  private emitAction(
+    event: string,
+    payload: Record<string, unknown>,
+    requestId: string,
+    onAck?: (ack: ActionAck) => void,
+  ): ActionEmitResult {
+    if (this.canEmit()) {
+      this.emitActionNow({ event, payload, requestId, onAck, queuedAt: 0 });
+      return "sent";
+    }
 
-    const request: DrawCardRequest = {
-      roomId: this.roomId!,
+    // Not seated at a table: there is nothing to replay into, so fail loudly
+    // rather than holding an intent that can never be sent.
+    if (!this.roomId) {
+      console.error("❌ Action blocked: Network disconnected or not in room");
+      this.emit(SocketEvent.ERROR, {
+        code: "NETWORK_DISCONNECTED",
+        message: "Action failed: Connection lost. Trying to reconnect...",
+      });
+      return "rejected";
+    }
+
+    // Offline while seated: hold exactly one intent and replay it after the
+    // reconnect. The request id travels with it, so the server can recognise
+    // the retry.
+    if (this.pendingIntent) {
+      this.emit(SocketEvent.ERROR, {
+        code: "NETWORK_DISCONNECTED",
+        message: "Već čekam na vezu — sačekaj da se prethodni potez pošalje.",
+      });
+      return "rejected";
+    }
+
+    this.pendingIntent = {
+      event,
+      payload,
+      requestId,
+      onAck,
+      queuedAt: Date.now(),
     };
-
-    this.socket!.emit(SocketEvent.DRAW_CARD, request);
-  }
-
-  /**
-   * Draw the top card from the discard pile
-   */
-  drawFromDiscard(): void {
-    if (!this.validateGameAction()) return;
-
-    this.socket!.emit(SocketEvent.DRAW_FROM_DISCARD, {
-      roomId: this.roomId!,
+    this.emit("info", {
+      type: "info",
+      message: "Veza je prekinuta — potez će biti poslan kada se vrati.",
     });
+    return "queued";
+  }
+
+  private canEmit(): boolean {
+    return !!this.socket && this.isConnected && !!this.roomId;
+  }
+
+  private emitActionNow(intent: PendingIntent): void {
+    const args: unknown[] = [
+      { ...intent.payload, requestId: intent.requestId },
+    ];
+    // Only pass a callback when one was supplied: socket.io treats a trailing
+    // function as the acknowledgement handler.
+    if (intent.onAck) {
+      const onAck = intent.onAck;
+      args.push((ack: ActionAck) => {
+        // Any answer settles the intent, successful or not: retrying a rejected
+        // move would just be rejected again.
+        this.pendingIntent = null;
+        onAck(ack);
+      });
+    }
+    this.socket!.emit(intent.event, ...args);
   }
 
   /**
-   * Take the finishing card
+   * Replay the intent held while the connection was down.
+   *
+   * Called when the socket reconnects (and again on room rejoin, which is the
+   * point where the server knows who we are again). An intent older than
+   * {@link PENDING_INTENT_TTL_MS} is dropped: firing a stale move minutes later
+   * would act on a table that has moved on.
    */
-  takeFinishingCard(): void {
-    if (!this.validateGameAction()) return;
+  private flushPendingIntent(): void {
+    const intent = this.pendingIntent;
+    if (!intent) return;
+    if (!this.canEmit()) return;
 
-    this.socket!.emit(SocketEvent.TAKE_FINISHING_CARD, {
-      roomId: this.roomId!,
-      playerId: this.playerId,
-    });
+    if (Date.now() - intent.queuedAt > PENDING_INTENT_TTL_MS) {
+      this.pendingIntent = null;
+      this.emit(SocketEvent.ERROR, {
+        code: "ACK_TIMEOUT",
+        message: "Veza je bila prekinuta predugo — potez nije poslan.",
+      });
+      return;
+    }
+
+    this.pendingIntent = null;
+    this.emitActionNow(intent);
+  }
+
+  /** True while an intent is waiting for the connection. */
+  hasPendingIntent(): boolean {
+    return this.pendingIntent !== null;
+  }
+
+  /** Draw a card from the deck. */
+  drawCard(
+    requestId: string,
+    onAck?: (ack: ActionAck) => void,
+  ): ActionEmitResult {
+    return this.emitAction(SocketEvent.DRAW_CARD, {}, requestId, onAck);
+  }
+
+  /** Draw the top card from the discard pile. */
+  drawFromDiscard(
+    requestId: string,
+    onAck?: (ack: ActionAck) => void,
+  ): ActionEmitResult {
+    return this.emitAction(SocketEvent.DRAW_FROM_DISCARD, {}, requestId, onAck);
+  }
+
+  /** Take the finishing card. */
+  takeFinishingCard(
+    requestId: string,
+    onAck?: (ack: ActionAck) => void,
+  ): ActionEmitResult {
+    return this.emitAction(
+      SocketEvent.TAKE_FINISHING_CARD,
+      {},
+      requestId,
+      onAck,
+    );
+  }
+
+  /** Discard a card. */
+  discardCard(
+    requestId: string,
+    cardId: string,
+    onAck?: (ack: ActionAck) => void,
+  ): ActionEmitResult {
+    return this.emitAction(
+      SocketEvent.DISCARD_CARD,
+      { cardId },
+      requestId,
+      onAck,
+    );
+  }
+
+  undoSpecialDraw(
+    requestId: string,
+    onAck?: (ack: ActionAck) => void,
+  ): ActionEmitResult {
+    return this.emitAction(SocketEvent.UNDO_SPECIAL_DRAW, {}, requestId, onAck);
+  }
+
+  /** Lay down melds. */
+  layMelds(
+    requestId: string,
+    melds: string[][],
+    onAck?: (ack: ActionAck) => void,
+  ): ActionEmitResult {
+    return this.emitAction(SocketEvent.LAY_MELDS, { melds }, requestId, onAck);
   }
 
   /**
-   * Discard a card
-   */
-  discardCard(cardId: string): void {
-    if (!this.validateGameAction()) return;
-
-    const request: DiscardCardRequest = {
-      roomId: this.roomId!,
-      cardId,
-    };
-
-    this.socket!.emit(SocketEvent.DISCARD_CARD, request);
-  }
-
-  undoSpecialDraw(): void {
-    this.socket!.emit(SocketEvent.UNDO_SPECIAL_DRAW, {
-      roomId: this.roomId!,
-    });
-  }
-
-  /**
-   * Lay down melds
-   */
-  layMelds(melds: string[][]): void {
-    if (!this.validateGameAction()) return;
-
-    const request: LayMeldsRequest = {
-      roomId: this.roomId!,
-      melds,
-    };
-
-    this.socket!.emit(SocketEvent.LAY_MELDS, request);
-  }
-
-  /**
-   * Skip the meld phase and move to discard
+   * Skip the meld phase and move to discard.
    * CRITICAL: This notifies the server to transition phases
    */
-  skipMeld(): void {
-    if (!this.validateGameAction()) return;
-
-    this.socket!.emit(SocketEvent.SKIP_MELD, {
-      roomId: this.roomId!,
-      playerId: this.playerId,
-    });
+  skipMeld(
+    requestId: string,
+    onAck?: (ack: ActionAck) => void,
+  ): ActionEmitResult {
+    return this.emitAction(SocketEvent.SKIP_MELD, {}, requestId, onAck);
   }
 
   /**
-   * Add a card to an existing meld
-   */
-  /**
-   * Add a card to an existing meld
+   * Add a card to an existing meld.
    * @param cardId - ID of the card to add
    * @param meldOwner - Player ID who owns the meld
    * @param meldIndex - Index of the meld (0-indexed)
    */
-  addCardToMeld(cardId: string, meldOwner: string, meldIndex: number): void {
-    if (!this.validateGameAction()) return;
-
-    this.socket!.emit(SocketEvent.ADD_TO_MELD, {
-      roomId: this.roomId!,
-      playerId: this.playerId,
-      cardId,
-      meldOwner,
-      meldIndex,
-    });
+  addCardToMeld(
+    requestId: string,
+    cardId: string,
+    meldOwner: string,
+    meldIndex: number,
+    onAck?: (ack: ActionAck) => void,
+  ): ActionEmitResult {
+    return this.emitAction(
+      SocketEvent.ADD_TO_MELD,
+      { cardId, meldOwner, meldIndex },
+      requestId,
+      onAck,
+    );
   }
 
   /**
-   * Reorder cards in hand (visual only, no validation)
+   * Reorder cards in hand (visual only, no validation).
+   *
+   * Fire-and-forget: the acknowledgement is not awaited, because a dropped
+   * reorder is harmless and the next hand update re-syncs the order.
    */
-  reorderHand(fromIndex: number, toIndex: number): void {
-    if (!this.validateGameAction()) return;
-
-    this.socket!.emit(SocketEvent.REORDER_HAND, {
-      roomId: this.roomId!,
-      fromIndex,
-      toIndex,
-    });
+  reorderHand(fromIndex: number, toIndex: number): ActionEmitResult {
+    // A fresh id per reorder: reordering is idempotent, and a shared id would
+    // let the server's replay window swallow every reorder after the first.
+    return this.emitAction(
+      SocketEvent.REORDER_HAND,
+      { fromIndex, toIndex },
+      createRequestId(),
+    );
   }
 
   predictWin(): void {
     if (!this.validateGameAction()) return;
-    this.socket!.emit(SocketEvent.PREDICT_WIN, { roomId: this.roomId! });
+    this.socket!.emit(SocketEvent.PREDICT_WIN, {});
   }
 
   // =============================================================================
@@ -825,24 +1074,9 @@ export class NetworkManager extends Emitter {
   sendChatMessage(message: string): void {
     if (!this.socket || !this.roomId) return;
 
-    const request: ChatMessageRequest = {
-      roomId: this.roomId,
-      message,
-    };
+    const request: ChatMessageRequest = { message };
 
     this.socket.emit(SocketEvent.CHAT_MESSAGE, request);
-  }
-
-  /**
-   * Send an emote
-   */
-  sendEmote(emoteType: "nice" | "oops" | "thinking" | "gg"): void {
-    if (!this.socket || !this.roomId) return;
-
-    this.socket.emit(SocketEvent.EMOTE, {
-      roomId: this.roomId,
-      emoteType,
-    });
   }
 
   // =============================================================================
@@ -853,7 +1087,7 @@ export class NetworkManager extends Emitter {
    * Validate that we can perform a game action
    */
   private validateGameAction(): boolean {
-    if (!this.socket || !this.isConnected || !this.roomId) {
+    if (!this.canEmit()) {
       console.error("❌ Action blocked: Network disconnected or not in room");
 
       // Emit a local error event so the UI/Handlers know immediately
@@ -915,6 +1149,7 @@ export class NetworkManager extends Emitter {
     this.lastGameState = null;
     this.lastMyHand = [];
     this.lastDrewFinishingCard = false;
+    this.pendingIntent = null;
 
     if (typeof window !== "undefined" && this.windowEventsBound) {
       window.removeEventListener("online", this.onBrowserOnline);
@@ -939,9 +1174,15 @@ export class NetworkManager extends Emitter {
     return this.playerName;
   }
 
-  getGameState(): void {
+  /**
+   * Ask for a full snapshot. The server derives the room from the socket.
+   *
+   * `reason` is diagnostic: `/metrics` separates routine reconnects from
+   * `decode-drift`, which means the client's card dictionary fell out of step.
+   */
+  getGameState(reason: ResyncRequest["reason"] = "unknown"): void {
     if (!this.roomId) return;
-    this.socket?.emit(SocketEvent.GET_GAME_STATE, { roomId: this.roomId });
+    this.socket?.emit(SocketEvent.GET_GAME_STATE, { reason });
   }
 
   isInRoom(): boolean {
@@ -957,7 +1198,25 @@ export class NetworkManager extends Emitter {
   getLastGameState(): GameStateUpdate | null {
     return this.lastGameState;
   }
+
+  /** The private hand that belongs to {@link getLastGameState}. */
+  getLastHand(): MyHandUpdatePayload | null {
+    if (this.lastMyHand.length === 0 && this.lastHandVersion === 0) return null;
+    return {
+      myHand: this.lastMyHand,
+      drewFinishingCard: this.lastDrewFinishingCard,
+      version: this.lastHandVersion,
+    };
+  }
+
   clearGameState(): void {
+    this.pendingIntent = null;
     this.lastGameState = null;
+    this.lastMyHand = [];
+    this.lastDrewFinishingCard = false;
+    this.pendingIntent = null;
+    this.lastHandVersion = 0;
+    this.cardCache.clear();
+    this.avatarCache.clear();
   }
 }

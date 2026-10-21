@@ -11,7 +11,7 @@
 // starts a match — or the server says one already started — it hands the live
 // manager to the engine via `onStartGame`, and stops owning it.
 import "./lobby-screen.css";
-import { GAME_CONFIG } from "@shared/index";
+import { GAME_CONFIG, type AIDifficulty } from "@shared/index";
 import { SocketEvent } from "@shared/types/socket-events";
 import type {
   ChatMessage,
@@ -24,12 +24,26 @@ import type {
   RoomListEntry,
   RoomState,
 } from "@shared/types/socket-events";
+import {
+  DEFAULT_DIFFICULTY,
+  DIFFICULTY_OPTIONS,
+  normalizeDifficulty,
+} from "./lib/ai-difficulty";
 import { fetchCurrentUser, getCachedDisplayName } from "./lib/auth";
+import {
+  botTierLabel,
+  mergeRoster,
+  type LobbyPlayerRow,
+} from "./lib/lobby-roster";
 import { createChatMessages, type ChatMessages } from "./lib/chat-messages-dom";
 import { createChatWheel, type ChatWheel } from "./lib/chat-wheel-dom";
 import { enterImmersive } from "./lib/display-mode";
 import { NetworkManager } from "./lib/network-manager";
 import { isMenuOverlayOpen, setOverlayOpen } from "./lib/overlay-state";
+import {
+  RESTORE_TIMEOUT_MS,
+  shouldClearSavedSession,
+} from "./lib/session-restore";
 import { getActivePalette, hex } from "./lib/palette";
 import { VoiceClipManager } from "./lib/voice-manager";
 
@@ -58,13 +72,7 @@ export interface LobbyScreen {
 type LobbyState = "main" | "create" | "join" | "waiting" | "public";
 
 /** A row in the waiting-room list. */
-interface LobbyPlayer {
-  id: string;
-  name: string;
-  isConnected: boolean;
-  isHost?: boolean;
-  isBot?: boolean;
-}
+type LobbyPlayer = LobbyPlayerRow;
 
 const WAITING_ROOM_CHAT_OPTIONS = [
   "Cekaj",
@@ -78,7 +86,6 @@ const WAITING_ROOM_CHAT_OPTIONS = [
 const NAME_SANITY_REGEX =
   /[\p{Cc}\p{Cf}\p{Co}\p{Cs}\p{Extended_Pictographic}]/u;
 /** How long to wait for a session restore before giving up, in ms. */
-const RESTORE_TIMEOUT_MS = 6000;
 
 function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -103,8 +110,20 @@ export function createLobbyScreen(callbacks: LobbyCallbacks): LobbyScreen {
   let currentRoomId: string | null = null;
   let lastPlayers: LobbyPlayer[] = [];
   let selectedRounds: number = GAME_CONFIG.MIN_PLAYERS;
+  /** Tier applied to bots added from this lobby. */
+  let botDifficulty: AIDifficulty = DEFAULT_DIFFICULTY;
   let publicRoomsInitialized = false;
   let sessionRestoreTimer: number | undefined;
+  /**
+   * True while a saved session is being restored.
+   *
+   * The restore is speculative: the player is already looking at the lobby and
+   * may start creating a room. Anything that should win over it (an explicit
+   * create/join, closing the screen) bumps `restoreGeneration`, and the in-flight
+   * restore then ignores its own late answers.
+   */
+  let restoring = false;
+  let restoreGeneration = 0;
   /** True once ownership of the manager went to the game scene. */
   let handedOff = false;
   let transitioning = false;
@@ -285,6 +304,8 @@ export function createLobbyScreen(callbacks: LobbyCallbacks): LobbyScreen {
     const playerName = nameInput.value.trim() || "Player";
     if (!validName(playerName)) return;
 
+    // Starting fresh must not race a restore of the old room.
+    cancelRestore();
     networkManager?.createRoom(
       playerName,
       GAME_CONFIG.MAX_PLAYERS,
@@ -355,6 +376,8 @@ export function createLobbyScreen(callbacks: LobbyCallbacks): LobbyScreen {
     }
     if (!validName(playerName)) return;
 
+    // Joining supersedes a restore of the old room.
+    cancelRestore();
     networkManager?.joinRoom(roomCode, playerName);
     showMessage("Pridružujem se...");
   }
@@ -444,6 +467,7 @@ export function createLobbyScreen(callbacks: LobbyCallbacks): LobbyScreen {
       stepper.append(inner);
       controls.append(stepper);
 
+      const botRow = el("div", "lobby-bot-row");
       const addBot = el(
         "button",
         "lobby-btn lobby-btn--small",
@@ -452,7 +476,24 @@ export function createLobbyScreen(callbacks: LobbyCallbacks): LobbyScreen {
       addBot.type = "button";
       addBot.disabled = lastPlayers.length > GAME_CONFIG.MAX_PLAYERS;
       addBot.addEventListener("click", () => handleAddBot());
-      controls.append(addBot);
+
+      const difficultySelect = el("select", "lobby-bot-difficulty");
+      difficultySelect.setAttribute("aria-label", "Težina bota");
+      // showMessage is defined below in the module; the handler reads the
+      // value at click time, so the label does not need a live hint.
+      difficultySelect.title = "Težina bota";
+      for (const option of DIFFICULTY_OPTIONS) {
+        const node = el("option", undefined, option.label);
+        node.value = option.value;
+        difficultySelect.append(node);
+      }
+      difficultySelect.value = botDifficulty;
+      difficultySelect.addEventListener("change", () => {
+        botDifficulty = normalizeDifficulty(difficultySelect.value);
+      });
+
+      botRow.append(addBot, difficultySelect);
+      controls.append(botRow);
 
       if (lastPlayers.length >= 2) {
         const start = el(
@@ -495,7 +536,17 @@ export function createLobbyScreen(callbacks: LobbyCallbacks): LobbyScreen {
       const row = el("li", "lobby-player");
       const icon = player.isHost ? "👑" : player.isBot ? "🤖" : "👤";
       const status = player.isConnected === false ? "🔴" : "🟢";
-      row.append(el("span", "lobby-player__name", `${icon} ${player.name}`));
+      const name = el("span", "lobby-player__name", `${icon} ${player.name}`);
+      // The tier selector applies per bot, so the roster has to say which tier
+      // each one actually has.
+      const tier = botTierLabel(player);
+      if (tier) {
+        const badge = el("span", "lobby-player__tier", tier.text);
+        badge.dataset.difficulty = tier.difficulty;
+        badge.title = `Težina: ${tier.text}`;
+        name.append(" ", badge);
+      }
+      row.append(name);
       row.append(el("span", "lobby-player__status", status));
 
       if (isHost && player.isBot) {
@@ -521,15 +572,21 @@ export function createLobbyScreen(callbacks: LobbyCallbacks): LobbyScreen {
     scheduleContentLift();
   }
 
+  /**
+   * Tier for bots added from here.
+   *
+   * Lives next to the button rather than in a settings screen: it applies only
+   * to bots added afterwards, and the host is the one choosing.
+   */
   function handleAddBot(): void {
-    const roomId = networkManager?.getRoomId();
-    if (!roomId || !networkManager) {
+    if (!networkManager) {
       showMessage("Nisi u sobi — ponovno se poveži.");
       return;
     }
+    // The server derives the room and the player from the socket.
     networkManager.emitToServer(
       SocketEvent.ADD_BOT,
-      { roomId, playerId: networkManager.getPlayerId(), botName: undefined },
+      { botName: undefined, botDifficulty },
       (response: { success?: boolean; error?: string }) => {
         showMessage(
           response?.success
@@ -608,6 +665,7 @@ export function createLobbyScreen(callbacks: LobbyCallbacks): LobbyScreen {
           showMessage("Prvo unesi ime!");
           return;
         }
+        cancelRestore();
         networkManager?.joinRoom(room.id, playerName);
       });
       list.append(btn);
@@ -673,6 +731,9 @@ export function createLobbyScreen(callbacks: LobbyCallbacks): LobbyScreen {
   function setupNetworkListeners(manager: NetworkManager): void {
     manager.on(SocketEvent.ROOM_CREATED, (data: CreateRoomResponse) => {
       if (!data?.roomId) return;
+      // The player chose a new room; any restore still in flight is moot.
+      restoring = false;
+      restoreGeneration++;
       clearSessionRestoreTimer();
       currentRoomId = data.roomId;
       setState("waiting");
@@ -687,6 +748,8 @@ export function createLobbyScreen(callbacks: LobbyCallbacks): LobbyScreen {
     });
 
     manager.on(SocketEvent.ROOM_JOINED, (data: JoinRoomResponse) => {
+      restoring = false;
+      restoreGeneration++;
       clearSessionRestoreTimer();
       currentRoomId = data.roomId ?? null;
       setState("waiting");
@@ -699,7 +762,7 @@ export function createLobbyScreen(callbacks: LobbyCallbacks): LobbyScreen {
         startGame();
         return;
       }
-      lastPlayers = roomState.players as LobbyPlayer[];
+      lastPlayers = mergeRoster(lastPlayers, roomState.players);
       if (state === "waiting") refreshWaiting();
     });
 
@@ -736,19 +799,14 @@ export function createLobbyScreen(callbacks: LobbyCallbacks): LobbyScreen {
       if (error.code === "GAME_NOT_STARTED") return;
 
       // A stale saved session must be cleared, or the player loops forever.
-      if (
-        error.code === "ROOM_NOT_FOUND" ||
-        error.code === "INVALID_ROOM" ||
-        error.code === "UNAUTHORIZED"
-      ) {
-        localStorage.removeItem("currentRoomId");
-        currentRoomId = null;
-        if (state === "waiting") {
-          setState("main");
-          showMessage("Prethodna sesija je istekla.");
-        } else {
-          showMessage("Nevažeća sesija je očišćena.");
-        }
+      // The decision lives in lib/session-restore so it is testable and covers
+      // every terminal rejoin failure, not just "room not found".
+      if (shouldClearSavedSession(error.code, restoring)) {
+        clearStaleSession(
+          restoring
+            ? "Prethodna sesija je istekla."
+            : "Nevažeća sesija je očišćena.",
+        );
       } else {
         showMessage(error.message || "Greška poslužitelja");
       }
@@ -773,7 +831,8 @@ export function createLobbyScreen(callbacks: LobbyCallbacks): LobbyScreen {
 
       if (state !== "waiting") setState("waiting");
       if (gameState.players) {
-        lastPlayers = gameState.players as LobbyPlayer[];
+        // `PlayerState` has no bot/host/tier fields; keep what the roster knows.
+        lastPlayers = mergeRoster(lastPlayers, gameState.players);
         refreshWaiting();
       }
     });
@@ -784,6 +843,38 @@ export function createLobbyScreen(callbacks: LobbyCallbacks): LobbyScreen {
     sessionRestoreTimer = undefined;
   }
 
+  /**
+   * Abandon an in-flight restore.
+   *
+   * Called when the player does something that supersedes it (creates or joins
+   * a room). Without this, a late rejoin of the old room could land after the
+   * new room was created and drag the player back into it.
+   */
+  function cancelRestore(): void {
+    if (!restoring) return;
+    restoring = false;
+    restoreGeneration++;
+    clearSessionRestoreTimer();
+  }
+
+  /**
+   * Drop the saved session and show the normal lobby.
+   *
+   * Called for every terminal restore failure, not just "room not found": a room
+   * that outlived the player's seat (the usual outcome at a table full of bots,
+   * once the reconnection grace period has removed the human) answers
+   * PLAYER_NOT_FOUND, and ignoring that left the lobby waiting out its timeout.
+   */
+  function clearStaleSession(message: string): void {
+    restoring = false;
+    restoreGeneration++;
+    clearSessionRestoreTimer();
+    localStorage.removeItem("currentRoomId");
+    currentRoomId = null;
+    if (state === "waiting") setState("main");
+    showMessage(message);
+  }
+
   function restoreSession(manager: NetworkManager): void {
     const roomId = manager.getRoomId();
     if (!roomId) {
@@ -791,34 +882,34 @@ export function createLobbyScreen(callbacks: LobbyCallbacks): LobbyScreen {
       return;
     }
 
+    restoring = true;
+    const generation = ++restoreGeneration;
+    const isCurrent = (): boolean =>
+      restoring && generation === restoreGeneration;
+
     currentRoomId = roomId;
     showMessage("Vraćam tvoju sesiju...");
 
     if (manager.getConnectionStatus() === "connected") {
       manager.rejoinRoom();
     } else {
-      // Cold boot: the socket may still be handshaking.
-      manager.once("connected", onRestoreConnected);
+      // Cold boot: the socket may still be handshaking. A rejoin sent before the
+      // handshake completes is discarded by the server, so wait for the socket.
+      manager.once("connected", () => {
+        if (!root || !networkManager) return;
+        if (!isCurrent()) return;
+        if (currentRoomId) networkManager.rejoinRoom();
+      });
     }
 
     clearSessionRestoreTimer();
     sessionRestoreTimer = window.setTimeout(() => {
-      if (state !== "waiting") {
-        localStorage.removeItem("currentRoomId");
-        currentRoomId = null;
-        showMessage("Prethodnu sesiju nije bilo moguće vratiti.", 3000);
-        setState("main");
-      }
+      sessionRestoreTimer = undefined;
+      if (!isCurrent()) return;
+      // No answer at all. Treat it as a lost session rather than leaving the
+      // player on a lock: they can always rejoin from the room list.
+      clearStaleSession("Prethodnu sesiju nije bilo moguće vratiti.");
     }, RESTORE_TIMEOUT_MS);
-  }
-
-  /**
-   * Deferred restore: the socket handshakes after the lobby was opened. Dropped
-   * on close, and guarded in case the screen went away in between.
-   */
-  function onRestoreConnected(): void {
-    if (!root || !networkManager) return;
-    if (currentRoomId) networkManager.rejoinRoom();
   }
 
   /** Hand the live socket to the engine and step out of the way. */
@@ -897,6 +988,16 @@ export function createLobbyScreen(callbacks: LobbyCallbacks): LobbyScreen {
       document.body.append(root);
       setOverlayOpen("lobby", true);
       applyTheme();
+
+      // Nothing in this screen takes focus on open. A text field that arrives
+      // focused (browser form restoration, a stray programmatic focus) pops the
+      // mobile keyboard before the player has touched anything; the field should
+      // only become active on a tap.
+      const active = document.activeElement;
+      if (active instanceof HTMLElement && !root.contains(active)) {
+        active.blur();
+      }
+
       transitioning = false;
       handedOff = false;
 
@@ -936,6 +1037,10 @@ export function createLobbyScreen(callbacks: LobbyCallbacks): LobbyScreen {
 
     close(): void {
       if (!root) return;
+      // Bump the generation too, so a restore whose response is already in
+      // flight cannot act on a lobby that no longer exists.
+      restoring = false;
+      restoreGeneration++;
       clearSessionRestoreTimer();
       unmountWaitingChat();
       chatMessages?.destroy();

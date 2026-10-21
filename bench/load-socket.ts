@@ -13,6 +13,13 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { summarize, printTable, writeResults } from "./lib/stats";
+import {
+  PROTOCOL_VERSION,
+  decodeGameState,
+  decodeGameStateDelta,
+  isEncodedGameState,
+  isEncodedGameStateDelta,
+} from "../shared/index";
 
 const BASE = (process.env.LOAD_URL ?? "http://127.0.0.1:3000").replace(
   /\/$/,
@@ -111,7 +118,7 @@ async function connectPlayer(
 ): Promise<Player> {
   const { token, playerId } = await devLogin(name);
   const socket = io(BASE, {
-    auth: { token },
+    auth: { token, protocolVersion: PROTOCOL_VERSION },
     transports: ["websocket"],
     reconnection: false,
   });
@@ -174,11 +181,38 @@ async function runRoom(
   const byPlayerId = new Map(players.map((p) => [p.playerId, p]));
 
   try {
+    // Decode the wire form with a cumulative card dictionary, exactly as the
+    // client does; `bytesReceived` stays on the encoded payload because that is
+    // what actually crosses the wire.
+    const cardCache = new Map<string, any>();
+    const decodeState = (payload: any): any => {
+      if (!isEncodedGameState(payload)) return payload;
+      const decoded = decodeGameState(payload, { cardCache });
+      for (const card of decoded.newCards) cardCache.set(card.id, card);
+      return decoded.value;
+    };
+    const decodeDelta = (payload: any): any => {
+      if (!isEncodedGameStateDelta(payload)) return payload;
+      const decoded = decodeGameStateDelta(payload, { cardCache });
+      for (const card of decoded.newCards) cardCache.set(card.id, card);
+      return decoded.value;
+    };
+
     for (const player of players) {
-      player.socket.on("gameStateUpdate", (state: any) => {
-        latest = state;
+      player.socket.on("gameStateUpdate", (payload: any) => {
+        latest = decodeState(payload);
         result.broadcasts += 1;
-        result.bytesReceived += Buffer.byteLength(JSON.stringify(state));
+        result.bytesReceived += Buffer.byteLength(JSON.stringify(payload));
+      });
+      player.socket.on("gameStateDelta", (payload: any) => {
+        latest = { ...(latest ?? {}), ...decodeDelta(payload) };
+        result.broadcasts += 1;
+        result.bytesReceived += Buffer.byteLength(JSON.stringify(payload));
+      });
+      player.socket.on("gameSync", (payload: any) => {
+        latest = decodeState(payload?.state);
+        result.broadcasts += 1;
+        result.bytesReceived += Buffer.byteLength(JSON.stringify(payload));
       });
       player.socket.on("myHandUpdate", (payload: any) => {
         hands.set(player.playerId, payload?.myHand ?? []);
@@ -232,15 +266,29 @@ async function runRoom(
       const actor = byPlayerId.get(state.currentPlayerId);
       if (!actor) break;
 
+      // Actions are acknowledged: latency is measured to the ack, which is the
+      // server's own verdict, not a later broadcast.
       const measure = async (
-        emit: () => void,
-        expectEvent: string,
+        event: string,
+        payload: Record<string, unknown>,
       ): Promise<void> => {
         const started = performance.now();
         try {
-          const wait = once(actor.socket, expectEvent, () => true, 4_000);
-          emit();
-          await wait;
+          await new Promise<void>((resolve, reject) => {
+            const timer = setTimeout(
+              () => reject(new Error(`ack timeout for ${event}`)),
+              4_000,
+            );
+            actor.socket.emit(
+              event,
+              { ...payload, requestId: `${tag}-${step}` },
+              (ack: { ok: boolean }) => {
+                clearTimeout(timer);
+                if (ack?.ok) resolve();
+                else reject(new Error(`rejected ${event}`));
+              },
+            );
+          });
           result.latencies.push(performance.now() - started);
         } catch {
           result.errors += 1;
@@ -248,29 +296,12 @@ async function runRoom(
       };
 
       if (state.phase === "DRAW") {
-        await measure(
-          () => actor.socket.emit("drawCard", { roomId: room.roomId }),
-          "gameStateUpdate",
-        );
+        await measure("drawCard", {});
       } else {
-        await measure(
-          () =>
-            actor.socket.emit("skipMeld", {
-              roomId: room.roomId,
-              playerId: actor.playerId,
-            }),
-          "gameStateUpdate",
-        );
+        await measure("skipMeld", {});
         const cardId = hands.get(actor.playerId)?.[0]?.id;
         if (cardId) {
-          await measure(
-            () =>
-              actor.socket.emit("discardCard", {
-                roomId: room.roomId,
-                cardId,
-              }),
-            "gameStateUpdate",
-          );
+          await measure("discardCard", { cardId });
         }
       }
       await new Promise((r) => setTimeout(r, 120));

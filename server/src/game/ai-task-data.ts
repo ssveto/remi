@@ -14,7 +14,14 @@ import { randomUUID } from "node:crypto";
 export interface AITaskData {
   taskId: string;
   type: "draw" | "meldAndDiscard" | "fullTurn";
+  /**
+   * The acting player's hand. Opponents' hands are `[]` — the bot must not see
+   * them — so `hands.length` is NOT a hand size. `handSizes` carries the real
+   * counts; without it the worker's phase estimate saw zeros for every opponent
+   * and classified every turn as "late game".
+   */
   hands: CardData[][];
+  handSizes: number[];
   melds: CardData[][][];
   opened: boolean[];
   discardPile: CardData[];
@@ -25,8 +32,22 @@ export interface AITaskData {
   turnNumber: number;
   numPlayers: number;
   playerIndex: number;
+  /**
+   * Room the task belongs to, so a worker can keep one AI instance per seat and
+   * stop rebuilding its caches every turn.
+   */
+  roomId?: string;
+  /**
+   * Monotonic sequence of the newest entry in `opponentActionHistory`.
+   *
+   * Workers apply only entries they have not seen yet, so replaying the last 50
+   * actions on every turn does not double-count them.
+   */
+  opponentActionSeq?: number;
   difficulty: AIDifficulty;
   randomness: number;
+  /** Seed for the decision RNG; makes self-play reproducible. */
+  randomSeed?: number;
   drawPileSize: number;
   deckTopCard?: CardData;
   opponentActionHistory?: OpponentActionEntry[];
@@ -59,6 +80,14 @@ export interface FullTurnResult extends AIWorkerResultBase {
 }
 
 export interface OpponentActionEntry {
+  /**
+   * Monotonic sequence number, assigned by the server.
+   *
+   * The history sent with every task overlaps the previous one; without a
+   * sequence the worker cannot tell which entries it has already folded into
+   * its opponent model and would apply them twice.
+   */
+  seq?: number;
   actorIndex: number;
   action: "discard" | "pick_discard" | "draw_deck" | "lay_melds" | "open";
   card?: CardData;
@@ -145,7 +174,9 @@ export class WorkerGameState implements IRemiGame {
       discardPileSize: this.snapshot.discardPile.length,
       drawPileSize: this.snapshot.drawPileSize,
       playersHaveOpened: this.snapshot.opened,
-      handSizes: this.snapshot.hands.map((h) => h.length),
+      // Real counts, not the visible-hand array lengths: opponents' hands are
+      // withheld, so `hands.map(h => h.length)` is mostly zeros.
+      handSizes: this.snapshot.handSizes,
       currentPlayer: this.snapshot.currentPlayer,
       phase: this.snapshot.phase,
     };
@@ -220,6 +251,11 @@ export function extractFullTurnTaskData(
   difficulty: AIDifficulty,
   randomness: number,
   opponentActionHistory?: OpponentActionEntry[],
+  extra: {
+    roomId?: string;
+    opponentActionSeq?: number;
+    randomSeed?: number;
+  } = {},
 ): AITaskData {
   const state = logic.getState();
   const numPlayers = state.numPlayers ?? 2;
@@ -241,7 +277,11 @@ export function extractFullTurnTaskData(
   return {
     taskId: randomUUID(),
     type: "fullTurn",
+    roomId: extra.roomId,
+    opponentActionSeq: extra.opponentActionSeq,
+    randomSeed: extra.randomSeed,
     hands,
+    handSizes: state.handSizes ?? hands.map((h) => h.length),
     melds,
     opened,
     discardPile: cardsToCardData(logic.getDiscardPile()),

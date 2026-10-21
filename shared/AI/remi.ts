@@ -197,9 +197,16 @@ export class Remi {
     return this.#finishingCardDrawn;
   }
 
+  /**
+   * The card `drawCard` would deal, without consuming it.
+   *
+   * `Deck.draw()` takes from the front of the pile, so peeking the last entry
+   * returned a card the draw would never yield — a bot planning against it was
+   * reasoning about a card it could not get.
+   */
   public peekDeckCard(): Card | null {
     if (this.#deck.drawPile.length === 0) return null;
-    return this.#deck.drawPile[this.#deck.drawPile.length - 1];
+    return this.#deck.drawPile[0];
   }
 
   #createValidatableState(): ValidatableGameState {
@@ -962,5 +969,16 @@ export class Remi {
 
   public getDiscardPile(): Card[] {
     return [...this.#deck.discardPile];
+  }
+
+  /**
+   * Read-only view of the draw pile.
+   *
+   * Exposed so invariant checks (see the fuzz suite) can account for every card
+   * in the game. Callers get a copy of the array; the Card instances are the
+   * live ones.
+   */
+  public getDrawPile(): Card[] {
+    return [...this.#deck.drawPile];
   }
 }

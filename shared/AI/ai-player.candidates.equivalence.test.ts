@@ -280,6 +280,59 @@ function makeRng(seed: number): () => number {
   };
 }
 
+describe("duplicate cards from a multi-deck shoe", () => {
+  function makeAI(): any {
+    return new AIPlayer({
+      difficulty: AIDifficulty.EXPERT,
+      thinkDelay: 0,
+      randomness: 0,
+    }) as any;
+  }
+
+  it("offers a set using the second copy of a card", async () => {
+    // Two physical HEART-5s. A set can only hold one, so the generators used to
+    // collapse them to the first copy — and if that copy was needed by a run,
+    // the whole set+run combination was invisible.
+    const hand = [
+      card("HEART", 5, "h5-a"),
+      card("HEART", 5, "h5-b"),
+      card("HEART", 6, "h6"),
+      card("HEART", 7, "h7"),
+      card("DIAMOND", 5, "d5"),
+      card("CLUB", 5, "c5"),
+    ];
+
+    const candidates = await makeAI().findAllValidCandidates(hand);
+    const setWithSecondCopy = candidates.some((candidate: any) =>
+      candidate.cards.some((c: any) => c.id === "h5-b"),
+    );
+
+    expect(setWithSecondCopy).toBe(true);
+  });
+
+  it("melds both copies of a duplicated card in one plan", async () => {
+    const hand = [
+      card("HEART", 5, "h5-a"),
+      card("HEART", 5, "h5-b"),
+      card("HEART", 6, "h6"),
+      card("HEART", 7, "h7"),
+      card("DIAMOND", 5, "d5"),
+      card("CLUB", 5, "c5"),
+      card("SPADE", 9, "s9"),
+      card("SPADE", 10, "s10"),
+      card("SPADE", 11, "s11"),
+    ];
+
+    const solution = await makeAI().solveHandWithValidation(hand, {}, 0);
+    const melded = new Set(solution.melds.flat().map((c: any) => c.id));
+
+    // One HEART-5 in the run, the other in the set: 9 of 9 cards melded.
+    expect(melded.has("h5-a")).toBe(true);
+    expect(melded.has("h5-b")).toBe(true);
+    expect(solution.remainingCards).toHaveLength(0);
+  });
+});
+
 describe("findAllValidCandidates structured generation", () => {
   for (const { name, hand } of battery) {
     it(`is a strict candidate superset on the battery: ${name}`, async () => {

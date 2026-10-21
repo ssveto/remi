@@ -5,8 +5,18 @@ import { validateMeldSelection } from "../../lib/meld-selection";
 import { resolveErrorMessage } from "../../lib/error-messages";
 import { classifySpecialDraw } from "../../lib/draw-from-discard";
 import { NetworkManager } from "../../lib/network-manager";
-import type { ConnectionState } from "../../lib/network-manager";
+import type {
+  ActionEmitResult,
+  ConnectionState,
+} from "../../lib/network-manager";
 import { StateSync, StateChangeTracker } from "../../managers/state-sync";
+import {
+  GameStateStore,
+  deriveGameView,
+  type GameView,
+} from "../../managers/game-state-store";
+import { ActionStateMachine, createRequestId } from "../../lib/action-state";
+import { snapPx, snapTweenPosition } from "../managers/hand-layout";
 import { SCENE_KEYS } from "../common";
 import { ErrorCode, MoveValidator } from "../../../shared";
 import {
@@ -19,13 +29,14 @@ import {
   RoundEndedData,
   PlayerLeftData,
   PlayerReconnectedData,
-  CardAddedToMeldData,
   JoinRoomResponse,
   FinalResults,
   ChatMessage,
   GamePhase,
   MyHandUpdatePayload,
   GameStateDelta,
+  GameSyncPayload,
+  ActionAck,
   PredictionRevealData,
 } from "../../../shared/types/socket-events";
 import type { PlayerScoreEntry } from "../../../shared/types/player.types";
@@ -99,6 +110,7 @@ export interface MultiplayerSceneInterface {
   setIsMyTurn: (value: boolean) => void;
   setCurrentPhase: (phase: GamePhase) => void;
   setTurnNumber: (value: number) => void;
+  setTurnDeadline: (deadline: number | null, serverTime?: number) => void;
   getTurnNumber: () => number;
   setNumPlayers: (value: number) => void;
   updateLayout: (
@@ -144,25 +156,22 @@ export class MultiplayerHandler {
   private networkManager: NetworkManager;
   private myPlayerId: string;
 
-  private currentServerState: GameStateUpdate | null = null;
+  private readonly gameState = new GameStateStore();
   private stateChangeTracker: StateChangeTracker = new StateChangeTracker();
   private boardCreated: boolean = false;
   //private lastDrawnFromDiscardId: string | null = null;
   private tookFinishingCard: boolean = false;
   private drawnFinishingCardId: string | null = null;
   private isDiscardInProgress: boolean = false;
-  private specialDrawReset: boolean = false;
 
   private lastProcessedVersion: number = 0;
-  private isActionPending: boolean = false;
-  private pendingActionVersion: number | null = null;
+  /** Single source of truth for "may the player act?". See ActionStateMachine. */
+  private readonly actions = new ActionStateMachine();
   private jokerBonusPending: boolean = false;
 
   // Undo/guard tracking
   private drewFromDiscardId: string | null = null;
   private drawnCardUsedInMeld: boolean = false;
-
-  private previousHandIds: Set<string> = new Set();
 
   private currentRound: number = 1;
   private totalRounds: number = 10;
@@ -173,9 +182,29 @@ export class MultiplayerHandler {
 
   private actionTimeoutId: ReturnType<typeof setTimeout> | null = null;
   private resyncTimeoutId: ReturnType<typeof setTimeout> | null = null;
+  /**
+   * Highest state version an ack has confirmed for us.
+   *
+   * A snapshot older than this must never be applied: the server already told us
+   * it moved past that version, so applying it would rewind the board.
+   */
+  private confirmedVersion: number = 0;
+  /** Waits for the snapshot an ack promised, then asks for a resync. */
+  private awaitVersionTimer: ReturnType<typeof setTimeout> | null = null;
+  private awaitedVersion: number | null = null;
 
-  private resyncPending: boolean = false;
-  private actionRejected: boolean = false;
+  /**
+   * Sealed server snapshot. Reads return the frozen snapshot; writes go through
+   * the store, which replaces it immutably instead of letting handlers mutate
+   * the last server truth in place.
+   */
+  private get currentServerState(): GameStateUpdate | null {
+    return this.gameState.snapshot;
+  }
+
+  private set currentServerState(state: GameStateUpdate | null) {
+    this.gameState.replace(state);
+  }
 
   constructor(gameScene: MultiplayerSceneInterface, config: MultiplayerConfig) {
     this.gameScene = gameScene;
@@ -196,6 +225,10 @@ export class MultiplayerHandler {
     if (cachedState) {
       console.log("📊 Processing cached game state");
       this.handleGameStateUpdate(cachedState);
+      // The hand is a separate slice now; replay it from its own cache so a
+      // scene restart does not render an empty hand.
+      const cachedHand = this.networkManager.getLastHand();
+      if (cachedHand) this.handleMyHandUpdate(cachedHand);
     } else {
       console.log("⏳ Waiting for game state from server...");
     }
@@ -224,10 +257,9 @@ export class MultiplayerHandler {
   }
 
   getMyPlayerIndex(): number {
-    if (!this.currentServerState) return 0;
-    return this.currentServerState.players.findIndex(
-      (p) => p.id === this.myPlayerId,
-    );
+    const view = this.getView();
+    if (!view) return 0;
+    return view.myIndex;
   }
 
   hasPlayerOpened(playerIndex: number): boolean {
@@ -236,6 +268,11 @@ export class MultiplayerHandler {
 
   getPlayerMelds(playerIndex: number): CardData[][] {
     return this.currentServerState?.players[playerIndex]?.melds ?? [];
+  }
+
+  /** Read-only projection of the current snapshot for this player. */
+  getView(): GameView | null {
+    return deriveGameView(this.currentServerState, this.myPlayerId);
   }
 
   destroy(): void {
@@ -250,7 +287,6 @@ export class MultiplayerHandler {
       SocketEvent.PLAYER_RECONNECTED,
       SocketEvent.ROUND_STARTED,
       SocketEvent.ROUND_ENDED,
-      SocketEvent.CARD_ADDED_TO_MELD,
       SocketEvent.PREDICTION_REVEAL,
       SocketEvent.UNDO_CONFIRMED,
       "disconnected",
@@ -262,15 +298,15 @@ export class MultiplayerHandler {
       SocketEvent.CHAT_MESSAGE,
     ];
     events.forEach((e) => this.networkManager.removeAllListeners(e));
-    this.currentServerState = null;
+    this.gameState.clear();
     this.stateChangeTracker.reset(); // add this method if not exists
     this.boardCreated = false;
-    this.pendingActionVersion = null;
+    this.actions.reset();
+    this.clearActionTimeout();
+    this.clearAwaitVersion();
+    this.confirmedVersion = 0;
+    this.endResync();
     this.resetDrawTracking();
-    if (this.resyncTimeoutId) {
-      clearTimeout(this.resyncTimeoutId);
-      this.resyncTimeoutId = null;
-    }
   }
 
   // ===========================================================================
@@ -278,12 +314,12 @@ export class MultiplayerHandler {
   // ===========================================================================
 
   handleDrawPileClick(): void {
-    if (this.isActionPending) {
+    if (this.actions.isPending) {
       this.gameScene.showMessage("Molim sacekajte, potez je u toku...");
       return;
     }
 
-    if (this.resyncPending) {
+    if (this.actions.isResyncing) {
       this.gameScene.showMessage("Re‑syncing, molim sacekajte...");
       return;
     }
@@ -300,24 +336,21 @@ export class MultiplayerHandler {
       }
     }
 
-    this.isActionPending = true;
-    this.pendingActionVersion = (this.currentServerState?.version ?? 0) + 1;
-
-    this.startActionTimeout();
-
-    this.networkManager.drawCard();
+    if (!this.sendAction((id, ack) => this.networkManager.drawCard(id, ack))) {
+      return;
+    }
     this.drewFromDiscardId = null;
     this.tookFinishingCard = false;
     this.drawnCardUsedInMeld = false;
   }
 
   handleDiscardPileClick(): void {
-    if (this.isActionPending) {
+    if (this.actions.isPending) {
       this.gameScene.showMessage("Molim sacekajte, potez je u toku...");
       return;
     }
 
-    if (this.resyncPending) {
+    if (this.actions.isResyncing) {
       this.gameScene.showMessage("Re‑syncing, molim sacekajte...");
       return;
     }
@@ -330,9 +363,13 @@ export class MultiplayerHandler {
       return;
     }
 
-    this.isActionPending = true;
-    this.pendingActionVersion = (this.currentServerState?.version ?? 0) + 1;
-    this.startActionTimeout();
+    if (
+      !this.sendAction((id, ack) =>
+        this.networkManager.drawFromDiscard(id, ack),
+      )
+    ) {
+      return;
+    }
 
     if (this.currentServerState?.discardPileTop) {
       this.drewFromDiscardId = this.currentServerState.discardPileTop.id;
@@ -341,16 +378,15 @@ export class MultiplayerHandler {
     }
 
     this.tookFinishingCard = false;
-    this.networkManager.drawFromDiscard();
   }
 
   handleFinishingCardClick(): void {
-    if (this.isActionPending) {
+    if (this.actions.isPending) {
       this.gameScene.showMessage("Molim sacekajte, potez je u toku...");
       return;
     }
 
-    if (this.resyncPending) {
+    if (this.actions.isResyncing) {
       this.gameScene.showMessage("Re‑syncing, molim sacekajte...");
       return;
     }
@@ -370,9 +406,13 @@ export class MultiplayerHandler {
       return;
     }
 
-    this.isActionPending = true;
-    this.pendingActionVersion = (this.currentServerState?.version ?? 0) + 1;
-    this.startActionTimeout();
+    if (
+      !this.sendAction((id, ack) =>
+        this.networkManager.takeFinishingCard(id, ack),
+      )
+    ) {
+      return;
+    }
 
     if (this.currentServerState?.finishingCard) {
       this.drawnFinishingCardId = this.currentServerState.finishingCard.id;
@@ -381,7 +421,6 @@ export class MultiplayerHandler {
     this.tookFinishingCard = true;
     this.drewFromDiscardId = null;
     this.drawnCardUsedInMeld = false;
-    this.networkManager.takeFinishingCard();
     this.gameScene.showMessage(
       "Ako si pogrijesio, izbaci bilo koju kartu da ponovo vuces!",
       7000,
@@ -389,13 +428,13 @@ export class MultiplayerHandler {
   }
 
   handleDiscard(card: Card, cardGO: CardGameObject): boolean {
-    if (this.isActionPending && !this.jokerBonusPending) {
+    if (this.actions.isPending && !this.jokerBonusPending) {
       this.snapBackCard(cardGO);
       this.gameScene.showMessage("Molim sacekajte...");
       return false;
     }
 
-    if (this.resyncPending) {
+    if (this.actions.isResyncing) {
       this.gameScene.showMessage("Re‑syncing, molim sacekajte...");
       return false;
     }
@@ -417,10 +456,6 @@ export class MultiplayerHandler {
 
     if (this.jokerBonusPending) {
       this.jokerBonusPending = false;
-    } else {
-      this.isActionPending = true;
-      this.pendingActionVersion = (this.currentServerState?.version ?? 0) + 1;
-      this.startActionTimeout();
     }
 
     // Guard: Wait for server state to be ready (especially after round transitions)
@@ -428,6 +463,7 @@ export class MultiplayerHandler {
       this.gameScene.showMessage("Waiting for game state...");
       this.snapBackCard(cardGO);
       this.isDiscardInProgress = false;
+      this.releaseAction();
       return false;
     }
 
@@ -447,14 +483,14 @@ export class MultiplayerHandler {
       this.gameScene.showUndoOption(
         cardGO,
         () => {
-          this.networkManager.undoSpecialDraw();
-          this.specialDrawReset = true;
+          this.sendAction((id, ack) =>
+            this.networkManager.undoSpecialDraw(id, ack),
+          );
           this.resetDrawTracking();
         },
         () => {
           this.isDiscardInProgress = false;
-          this.isActionPending = false;
-          this.clearActionTimeout();
+          this.releaseAction();
           this.gameScene.showMessage("Dodaj izvučenu kartu u meld prvo!");
         },
       );
@@ -465,15 +501,14 @@ export class MultiplayerHandler {
       this.gameScene.showFinishingCardUndoOption(
         cardGO,
         () => {
-          this.networkManager.undoSpecialDraw();
-          this.specialDrawReset = true;
+          this.sendAction((id, ack) =>
+            this.networkManager.undoSpecialDraw(id, ack),
+          );
           this.resetDrawTracking();
         },
         () => {
           this.isDiscardInProgress = false;
-          this.isActionPending = false;
-          this.pendingActionVersion = null;
-          this.clearActionTimeout();
+          this.releaseAction();
           this.gameScene.showMessage("Odloži sve karte da završiš igru!");
         },
       );
@@ -492,17 +527,15 @@ export class MultiplayerHandler {
       this.gameScene.showMessage(canDiscard.error || "Cannot discard");
       this.snapBackCard(cardGO);
       this.isDiscardInProgress = false;
+      // The action never reached the server, so do not leave the input locked
+      // until the watchdog fires.
+      this.releaseAction();
       return false;
     }
 
-    this.currentServerState = {
-      ...this.currentServerState!,
-      myHand: (this.currentServerState!.myHand ?? []).filter(
-        (c) => c.id !== cardId,
-      ),
-    };
+    // Optimistic update: the store replaces the snapshot, it never mutates it.
+    this.gameState.removeCardFromHand(cardId);
 
-    // Optimistic update
     cardGO.disableInteractive();
     this.gameScene.handManager.removeCard(card);
     this.gameScene.handManager.updateHandDisplay();
@@ -513,15 +546,16 @@ export class MultiplayerHandler {
     // Animate and send to server
     this.gameScene.tweens.add({
       targets: cardGO,
-      x: width * this.config.layout.DISCARD_PILE.x,
-      y: height * this.config.layout.DISCARD_PILE.y,
+      x: snapPx(width * this.config.layout.DISCARD_PILE.x),
+      y: snapPx(height * this.config.layout.DISCARD_PILE.y),
       duration: 150,
       ease: "Power2",
+      onUpdate: () => snapTweenPosition(cardGO),
       onComplete: () => {
         this.isDiscardInProgress = false;
-        this.isActionPending = false;
-        this.clearActionTimeout();
-        this.networkManager.discardCard(cardId);
+        this.sendAction((id, ack) =>
+          this.networkManager.discardCard(id, cardId, ack),
+        );
         this.gameScene.handManager.destroyCardSafely(cardGO);
 
         if (this.gameScene.discardPileSprite) {
@@ -543,12 +577,12 @@ export class MultiplayerHandler {
     meldOwner: number,
     meldIndex: number,
   ): boolean {
-    if (this.isActionPending) {
+    if (this.actions.isPending) {
       this.gameScene.showMessage("Molim sacekajte, potez je u toku...");
       return false;
     }
 
-    if (this.resyncPending) {
+    if (this.actions.isResyncing) {
       this.gameScene.showMessage("Re‑syncing, molim sacekajte...");
       return false;
     }
@@ -581,10 +615,6 @@ export class MultiplayerHandler {
       this.snapBackCard(cardGO);
       return false;
     }
-    this.isActionPending = true;
-    this.pendingActionVersion = (this.currentServerState?.version ?? 0) + 1;
-    this.startActionTimeout();
-
     cardGO.disableInteractive();
     // removeCard only detaches the sprite now; the meld is rebuilt from server
     // state, so dispose this hand sprite explicitly.
@@ -593,7 +623,15 @@ export class MultiplayerHandler {
 
     const meldOwnerId = this.currentServerState!.players[meldOwner].id;
     // Send to server
-    this.networkManager.addCardToMeld(cardId, meldOwnerId, meldIndex);
+    this.sendAction((id, ack) =>
+      this.networkManager.addCardToMeld(
+        id,
+        cardId,
+        meldOwnerId,
+        meldIndex,
+        ack,
+      ),
+    );
     // Sort meld data for proper visual display
 
     return true;
@@ -603,12 +641,12 @@ export class MultiplayerHandler {
    * IMPROVED: Handle laying melds with proper validation and splitting
    */
   handleLayMelds(selectedCards: Card[]): boolean {
-    if (this.isActionPending) {
+    if (this.actions.isPending) {
       this.gameScene.showMessage("Sacekaj, potez u toku...");
       return false;
     }
 
-    if (this.resyncPending) {
+    if (this.actions.isResyncing) {
       this.gameScene.showMessage("Re‑syncing, molim sacekaj...");
       return false;
     }
@@ -655,12 +693,10 @@ export class MultiplayerHandler {
       meld.map((card) => card.serverId || card.id),
     );
 
-    this.isActionPending = true;
-    this.pendingActionVersion = (this.currentServerState?.version ?? 0) + 1;
-    this.startActionTimeout();
-
-    this.networkManager.layMelds(meldIds);
-    this.gameScene.handManager.clearSelection();
+    const sent = this.sendAction((id, ack) =>
+      this.networkManager.layMelds(id, meldIds, ack),
+    );
+    if (sent) this.gameScene.handManager.clearSelection();
     return true;
   }
 
@@ -670,12 +706,12 @@ export class MultiplayerHandler {
   }
 
   handleSkipMeld(): void {
-    if (this.isActionPending) {
+    if (this.actions.isPending) {
       this.gameScene.showMessage("Sacekaj, potez u toku...");
       return;
     }
 
-    if (this.resyncPending) {
+    if (this.actions.isResyncing) {
       this.gameScene.showMessage("Re‑syncing, molim sacekaj...");
       return;
     }
@@ -689,11 +725,7 @@ export class MultiplayerHandler {
       return;
     }
 
-    this.isActionPending = true;
-    this.pendingActionVersion = (this.currentServerState?.version ?? 0) + 1;
-    this.startActionTimeout();
-
-    this.networkManager.skipMeld();
+    this.sendAction((id, ack) => this.networkManager.skipMeld(id, ack));
   }
 
   async leaveRoom(): Promise<void> {
@@ -750,22 +782,35 @@ export class MultiplayerHandler {
       this.boardCreated = false;
       this.currentServerState = null;
       this.stateChangeTracker.reset();
-      this.previousHandIds.clear();
-      // action-pending / resync locks if they survive across games
-      this.isActionPending = false;
-      this.pendingActionVersion = null;
+      // Locks must not survive into a fresh game.
+      this.actions.reset();
       this.clearActionTimeout();
-      this.resyncPending = false;
-      if (this.resyncTimeoutId) {
-        clearTimeout(this.resyncTimeoutId);
-        this.resyncTimeoutId = null;
-      }
+      this.clearAwaitVersion();
+      this.confirmedVersion = 0;
+      this.endResync();
     });
 
     this.networkManager.on(
       SocketEvent.MY_HAND_UPDATE,
       (payload: MyHandUpdatePayload) => this.handleMyHandUpdate(payload),
     );
+
+    // One atomic snapshot: public state and private hand built from the same
+    // server tick, used on join/reconnect/resync.
+    this.networkManager.on(
+      SocketEvent.GAME_SYNC,
+      (payload: GameSyncPayload) => {
+        this.handleGameStateUpdate(payload.state);
+        this.handleMyHandUpdate(payload.hand);
+      },
+    );
+
+    // The wire decoder lost track of the card dictionary (a payload was
+    // missed). Ask for a full snapshot rather than rendering a broken table.
+    this.networkManager.on("sync_required", () => {
+      this.beginResync();
+      this.networkManager.getGameState("decode-drift");
+    });
 
     this.networkManager.on(SocketEvent.GAME_OVER, (result: GameOverData) => {
       this.handleGameOver(result);
@@ -821,7 +866,6 @@ export class MultiplayerHandler {
             if (removed) this.gameScene.handManager.destroyCardSafely(removed);
             this.gameScene.handManager.updateHandDisplay();
             this.gameScene.handManager.updateHandDropZones();
-            this.previousHandIds.delete(this.drewFromDiscardId);
           }
           this.drewFromDiscardId = null;
         }
@@ -836,17 +880,13 @@ export class MultiplayerHandler {
             this.gameScene.handManager.updateHandDisplay();
             this.gameScene.handManager.updateHandDropZones();
           }
-          this.previousHandIds.delete(this.drawnFinishingCardId || "");
 
           this.drawnFinishingCardId = null;
         }
 
         // Reset other tracking
         this.resetDrawTracking();
-        this.specialDrawReset = true;
-        this.isActionPending = false;
-        this.pendingActionVersion = null;
-        this.clearActionTimeout();
+        this.releaseAction();
       },
     );
 
@@ -861,19 +901,9 @@ export class MultiplayerHandler {
       this.handleRoundEnded(data);
     });
 
-    // IMPROVED: Listen for card added to meld events
-    this.networkManager.on(
-      SocketEvent.CARD_ADDED_TO_MELD,
-      (data: CardAddedToMeldData) => {
-        this.handleCardAddedToMeldEvent(data);
-      },
-    );
-
     this.networkManager.on("disconnected", (reason: string) => {
       console.log("🔌 MultiplayerHandler: socket disconnected —", reason);
-      this.isActionPending = false;
-      this.pendingActionVersion = null;
-      this.clearActionTimeout();
+      this.releaseAction();
       // The banner itself is driven by the unified `connection_state` event
       // below so browser-level offline and socket drops render consistently.
     });
@@ -887,26 +917,12 @@ export class MultiplayerHandler {
       this.gameScene.hideConnectionOverlay();
       this.gameScene.showMessage("Reconnected", 2000);
 
-      // Release any in-flight action lock so the user isn't stuck
-      this.isActionPending = false;
-      this.pendingActionVersion = null;
-      this.clearActionTimeout();
-
-      // Ask the server for a fresh snapshot so we can detect drift
-      this.resyncPending = true;
+      // Release any in-flight action lock so the user isn't stuck, then wait
+      // for a fresh snapshot (the safety timer releases the lock if it never
+      // arrives).
+      this.releaseAction();
+      this.beginResync();
       this.networkManager.rejoinRoom();
-
-      if (this.resyncTimeoutId) {
-        clearTimeout(this.resyncTimeoutId);
-        this.resyncTimeoutId = null;
-      }
-      this.resyncTimeoutId = setTimeout(() => {
-        this.resyncTimeoutId = null;
-        if (this.resyncPending) {
-          console.warn("⚠️ Resync safety timeout fired — releasing lock");
-          this.resyncPending = false;
-        }
-      }, 5000);
     });
 
     this.networkManager.on("reconnect_failed", () => {
@@ -948,9 +964,10 @@ export class MultiplayerHandler {
     this.networkManager.on(
       SocketEvent.ROOM_JOINED,
       (_data: JoinRoomResponse) => {
-        if (this.resyncPending) {
-          console.log("📡 Rejoin confirmed — explicitly requesting game state");
-          this.networkManager.getGameState();
+        // The server answers a rejoin with a private GAME_SYNC, so there is
+        // nothing to request here. Asking as well would duplicate the snapshot.
+        if (this.actions.isResyncing) {
+          console.log("📡 Rejoin confirmed — awaiting GAME_SYNC");
         }
       },
     );
@@ -966,38 +983,39 @@ export class MultiplayerHandler {
   // ===========================================================================
 
   private handleGameStateUpdate(state: GameStateUpdate): void {
-    if (
-      state.version !== undefined &&
-      state.version < this.lastProcessedVersion
-    ) {
+    // Never rewind past a version an ack already confirmed.
+    const floor = Math.max(this.lastProcessedVersion, this.confirmedVersion);
+    if (state.version < floor) {
       console.log(
-        `⏭️ Ignoring stale state version ${state.version} (current ${this.lastProcessedVersion})`,
+        `⏭️ Ignoring stale state version ${state.version} (floor ${floor})`,
       );
       return;
     }
 
     // Update last processed version
-    if (state.version !== undefined) {
-      this.lastProcessedVersion = state.version;
-    }
+    this.lastProcessedVersion = state.version;
 
-    if (this.isActionPending && state.version !== undefined) {
-      if (state.version >= this.pendingActionVersion!) {
-        this.isActionPending = false;
-        this.pendingActionVersion = null;
-        this.clearActionTimeout();
-      }
-      // else: still waiting for our action's response — don't release
-    } else {
-      this.isActionPending = false;
-      this.pendingActionVersion = null;
-      this.clearActionTimeout();
-    }
+    // The action lock is released by the ack for the action that produced this
+    // state, never by comparing versions — a version match says nothing about
+    // whether *our* move is the one that was applied.
+    if (this.actions.isIdle) this.clearActionTimeout();
 
     const previousState = this.currentServerState;
-    this.currentServerState = state;
+    // Public snapshots never carry a private hand, so keep the slice we already
+    // hold (it is refreshed separately by MY_HAND_UPDATE / GAME_SYNC).
+    this.gameState.replace(
+      state.myHand || !previousState?.myHand
+        ? state
+        : {
+            ...state,
+            myHand: previousState.myHand,
+            drewFinishingCard: previousState.drewFinishingCard,
+          },
+    );
 
-    const changes = this.stateChangeTracker.detectChanges(state);
+    const changes = this.stateChangeTracker.detectChanges(
+      this.currentServerState!,
+    );
 
     if (!this.boardCreated) {
       this.createGameBoard();
@@ -1035,14 +1053,8 @@ export class MultiplayerHandler {
 
     this.gameScene.updateScores();
 
-    if (state.myHand && (changes.handChanged || this.actionRejected)) {
-      this.updateHand(state.myHand);
-      this.actionRejected = false;
-    }
-
     if (changes.meldsChanged) {
       this.updateMelds(state);
-      this.handleJokerReplacementFromServer(state, previousState);
     }
     this.jokerBonusPending = state.jokerDiscardPending ?? false;
     this.checkForNewlyOpenedPlayers(state, previousState);
@@ -1096,10 +1108,16 @@ export class MultiplayerHandler {
       this.gameScene.setPredictionRevealed?.(true);
     }
 
-    this.gameScene.setIsMyTurn(StateSync.isMyTurn(state, this.myPlayerId));
+    const view = this.getView();
+    this.gameScene.setIsMyTurn(view?.isMyTurn ?? false);
     this.gameScene.setCurrentPhase(state.phase as GamePhase);
     this.gameScene.setTurnNumber(state.turnNumber);
     this.gameScene.setNumPlayers(state.players.length);
+    // The countdown belongs to whoever is on the clock, so every client sees it.
+    this.gameScene.setTurnDeadline(
+      state.turnDeadline ?? null,
+      state.serverTime,
+    );
 
     this.gameScene.updatePhaseUI();
 
@@ -1156,17 +1174,9 @@ export class MultiplayerHandler {
           );
         }
       });
-
-      if (state.myHand) {
-        this.previousHandIds = new Set(state.myHand.map((c) => c.id));
-      }
     }
-    if (this.resyncPending) {
-      this.resyncPending = false;
-      if (this.resyncTimeoutId) {
-        clearTimeout(this.resyncTimeoutId);
-        this.resyncTimeoutId = null;
-      }
+    if (this.actions.isResyncing) {
+      this.endResync();
       this.gameScene.showMessage("Re‑sync gotov.", 2000);
     }
   }
@@ -1193,30 +1203,9 @@ export class MultiplayerHandler {
       changedIndex >= 0 ? prev.players[changedIndex] : undefined;
     const justOpened = !!changed.hasOpened && !prevChanged?.hasOpened;
 
-    const players = prev.players.map((p, i) => {
-      if (i === changedIndex) return { ...changed };
-      if (p.isCurrentPlayer && p.id !== delta.currentPlayerId) {
-        return { ...p, isCurrentPlayer: false };
-      }
-      if (p.id === delta.currentPlayerId && !p.isCurrentPlayer) {
-        return { ...p, isCurrentPlayer: true };
-      }
-      return p;
-    });
+    const next = this.gameState.applyDelta(delta);
+    if (!next) return;
 
-    const next: GameStateUpdate = {
-      ...prev,
-      phase: delta.phase,
-      currentPlayerId: delta.currentPlayerId,
-      drawPileSize: delta.drawPileSize,
-      discardPileTop: delta.discardPileTop,
-      discardCardDrawnId: delta.discardCardDrawnId,
-      jokerDiscardPending: delta.jokerDiscardPending,
-      players,
-      version: delta.version,
-    };
-
-    this.currentServerState = next;
     if (delta.version !== undefined) this.lastProcessedVersion = delta.version;
     this.jokerBonusPending = delta.jokerDiscardPending ?? false;
 
@@ -1236,7 +1225,13 @@ export class MultiplayerHandler {
       this.getPlayerMelds(pi),
     );
 
-    if (justOpened && changedIndex >= 0) {
+    // Only other players: this runs for the local player too when *I* lay my
+    // melds, and switching the view to myself hid the opponent I was looking at.
+    if (
+      justOpened &&
+      changedIndex >= 0 &&
+      changedIndex !== this.getMyPlayerIndex()
+    ) {
       this.gameScene.meldManager.showOpponentMelds(changedIndex, changed.melds);
       this.gameScene.playerIconManager.flashMeldIndicator(changedIndex);
     }
@@ -1249,7 +1244,16 @@ export class MultiplayerHandler {
 
     this.gameScene.setCurrentPhase(next.phase);
     this.gameScene.setIsMyTurn(next.currentPlayerId === this.myPlayerId);
+    this.gameScene.setTurnDeadline(next.turnDeadline ?? null, next.serverTime);
     this.gameScene.updatePhaseUI();
+
+    // A delta proves the state stream is flowing and decodable. Releasing the
+    // resync lock only on a *full* snapshot meant one held here through an
+    // entire chain of bot turns — all of which emit deltas only — so the human
+    // came back to a locked board while their turn clock was already running.
+    if (this.actions.isResyncing) {
+      this.endResync();
+    }
   }
 
   private handleMyHandUpdate(payload: MyHandUpdatePayload): void {
@@ -1259,10 +1263,34 @@ export class MultiplayerHandler {
       this.lastProcessedVersion > payload.version
     )
       return;
-    this.currentServerState.myHand = payload.myHand;
-    this.currentServerState.drewFinishingCard = payload.drewFinishingCard;
+    const previousHand = this.currentServerState.myHand ?? [];
+
+    // Replace, never mutate: the previous snapshot stays sealed and intact.
+    // The public state version is left alone — a hand payload is fresher than
+    // the last public snapshot but does not itself advance it.
+    this.gameState.setMyHand(payload.myHand, payload.drewFinishingCard);
     this.updateHand(payload.myHand);
-    this.previousHandIds = new Set(payload.myHand.map((c) => c.id));
+    this.warnOnNewJoker(previousHand, payload.myHand);
+  }
+
+  /**
+   * Tell the player when a joker lands in their hand (normally a replacement
+   * returned from a meld).
+   *
+   * This belongs to the hand payload rather than the public snapshot: the hand
+   * is the only place a joker can appear, and it arrives as its own slice.
+   */
+  private warnOnNewJoker(
+    previousHand: readonly CardData[],
+    currentHand: readonly CardData[],
+  ): void {
+    const previousIds = new Set(previousHand.map((card) => card.id));
+    const newJoker = currentHand.find(
+      (card) =>
+        !previousIds.has(card.id) &&
+        (card.suit === "JOKER_RED" || card.suit === "JOKER_BLACK"),
+    );
+    if (newJoker) this.gameScene.showMessage("🃏 Dzoker je u tvojoj ruci");
   }
 
   private handleRoundStarted(data: RoundStartedData): void {
@@ -1283,11 +1311,9 @@ export class MultiplayerHandler {
 
     this.boardCreated = false;
     this.tookFinishingCard = false;
-    this.specialDrawReset = true;
-    this.previousHandIds.clear();
     this.resetDrawTracking();
     this.stateChangeTracker.reset();
-    this.currentServerState = null;
+    this.gameState.clear();
     this.hasPredictedThisRound = false;
     this.predictionRevealed = false;
     this.predictorIds.clear();
@@ -1296,16 +1322,12 @@ export class MultiplayerHandler {
     this.hasPredictedThisRound = false;
     this.predictorIds.clear();
 
-    this.isActionPending = false;
+    // Locks must not survive a round transition.
+    this.actions.reset();
     this.clearActionTimeout();
-    this.pendingActionVersion = null;
-    // Clear any resync state carried over from the previous round
-    this.resyncPending = false;
-    if (this.resyncTimeoutId) {
-      clearTimeout(this.resyncTimeoutId);
-      this.resyncTimeoutId = null;
-    }
-    this.actionRejected = false;
+    this.clearAwaitVersion();
+    this.confirmedVersion = 0;
+    this.endResync();
 
     this.gameScene.destroyDrawPile();
     this.gameScene.destroyDiscardPile();
@@ -1321,7 +1343,7 @@ export class MultiplayerHandler {
     // flush both emits, while the version filter makes a redundant pull harmless.
     if (this.config.roomId) {
       setTimeout(() => {
-        this.networkManager.getGameState();
+        this.networkManager.getGameState("timeout");
       }, 100);
     }
   }
@@ -1351,7 +1373,6 @@ export class MultiplayerHandler {
     this.gameScene.destroyFinishingCard();
     this.gameScene.createDrawPile();
     this.gameScene.createDiscardPile();
-    this.previousHandIds = new Set();
     const { width, height } = this.gameScene.scale;
 
     this.gameScene.dragDropManager.createDiscardDropZone({
@@ -1363,64 +1384,41 @@ export class MultiplayerHandler {
     this.gameScene.updateLayout(this.gameScene.scale);
   }
 
+  /**
+   * Render the private hand from a server snapshot.
+   *
+   * One reconciliation pass handles every case — a full snapshot, a single
+   * drawn card, a discard, an undo. Cards are matched by id, so survivors keep
+   * their sprites and only genuinely new cards animate in from their source.
+   */
   private updateHand(serverCards: CardData[]): void {
-    const currentHandIds = new Set(serverCards.map((c) => c.id));
     const { width, height } = this.gameScene.scale;
+    const cards = StateSync.serverCardsToClient(serverCards);
 
-    const newCards = serverCards.filter((c) => !this.previousHandIds.has(c.id));
-    const removedIds = [...this.previousHandIds].filter(
-      (id) => !currentHandIds.has(id),
-    );
-
-    if (
-      this.previousHandIds.size === 0 ||
-      removedIds.length > 2 ||
-      newCards.length > 3 ||
-      this.specialDrawReset
-    ) {
-      const newHand = StateSync.serverCardsToClient(serverCards);
-      this.gameScene.handManager.setHand(newHand);
-    } else {
-      for (const removedId of removedIds) {
-        const card = this.gameScene.handManager
-          .getHandCards()
-          .find((c) => c.serverId === removedId || c.id === removedId);
-        if (card) {
-          const removed = this.gameScene.handManager.removeCard(card);
-          if (removed) this.gameScene.handManager.destroyCardSafely(removed);
-        }
-      }
-
-      for (const serverCard of newCards) {
-        const clientCard = StateSync.serverCardToClient(serverCard);
-
-        let sourceX = width * this.config.layout.DRAW_PILE.x;
-        let sourceY = height * this.config.layout.DRAW_PILE.y;
-        // Animate from discard pile if this card was drawn from discard
-        if (serverCard.id === this.drewFromDiscardId) {
-          sourceX = width * this.config.layout.DISCARD_PILE.x;
-          sourceY = height * this.config.layout.DISCARD_PILE.y;
-        }
-
-        // Animate from finishing card position if this is the finishing card
-        if (serverCard.id === this.drawnFinishingCardId) {
-          sourceX = width * this.config.layout.FINISHING_CARD.x;
-          sourceY = height * this.config.layout.FINISHING_CARD.y;
-          if (this.gameScene.finishingCardSprite) {
-            this.gameScene.finishingCardSprite.setVisible(false);
-          }
-        }
-
-        this.gameScene.handManager.addCard(clientCard, sourceX, sourceY);
-      }
-
-      this.gameScene.handManager.updateHandDisplay();
+    if (this.drawnFinishingCardId) {
+      this.gameScene.finishingCardSprite?.setVisible(false);
     }
 
-    this.previousHandIds = currentHandIds;
-    if (this.specialDrawReset) {
-      this.specialDrawReset = false;
-    }
+    this.gameScene.handManager.reconcile(cards, {
+      sourcePosition: (cardId) => {
+        if (cardId === this.drewFromDiscardId) {
+          return {
+            x: width * this.config.layout.DISCARD_PILE.x,
+            y: height * this.config.layout.DISCARD_PILE.y,
+          };
+        }
+        if (cardId === this.drawnFinishingCardId) {
+          return {
+            x: width * this.config.layout.FINISHING_CARD.x,
+            y: height * this.config.layout.FINISHING_CARD.y,
+          };
+        }
+        return {
+          x: width * this.config.layout.DRAW_PILE.x,
+          y: height * this.config.layout.DRAW_PILE.y,
+        };
+      },
+    });
   }
 
   private updateMelds(state: GameStateUpdate): void {
@@ -1458,59 +1456,6 @@ export class MultiplayerHandler {
   }
 
   // ===========================================================================
-  // IMPROVED - JOKER REPLACEMENT HANDLING
-  // ===========================================================================
-
-  /**
-   * IMPROVED: Handle joker replacement when server state shows joker in hand
-   */
-  private handleJokerReplacementFromServer(
-    state: GameStateUpdate,
-    previousState: GameStateUpdate | null,
-  ): void {
-    if (!previousState) return;
-
-    const myCurrentHand = state.myHand || [];
-    const myPreviousHand = previousState.myHand || [];
-
-    // Check if a joker appeared in hand that wasn't there before
-    const newJokers = myCurrentHand.filter((card) => {
-      const isJoker = card.suit === "JOKER_RED" || card.suit === "JOKER_BLACK";
-      const wasInPreviousHand = myPreviousHand.some((c) => c.id === card.id);
-      return isJoker && !wasInPreviousHand;
-    });
-
-    if (newJokers.length > 0) {
-      this.gameScene.showMessage("🃏 Dzoker je u tvojoj ruci");
-    }
-  }
-
-  /**
-   * Handle CARD_ADDED_TO_MELD socket event
-   */
-  private handleCardAddedToMeldEvent(data: CardAddedToMeldData): void {
-    const { playerId, replacedJoker } = data;
-
-    // If another player added to a meld, update visuals
-    if (playerId !== this.myPlayerId) {
-      const playerName =
-        this.currentServerState?.players.find((p) => p.id === playerId)?.name ||
-        "Player";
-
-      if (replacedJoker) {
-        this.gameScene.showMessage(`${playerName} sada ima dzokera!`);
-      }
-
-      // Refresh meld view if open
-      this.gameScene.meldManager.refreshMeldViewIfOpen((pi) =>
-        this.getPlayerMelds(pi),
-      );
-    }
-
-    this.gameScene.playerIconManager.updateAll();
-  }
-
-  // ===========================================================================
   // PRIVATE - EVENT HANDLERS
   // ===========================================================================
 
@@ -1535,17 +1480,8 @@ export class MultiplayerHandler {
 
   private handleError(error: ErrorResponse): void {
     console.error("❌ Network error:", error);
-    this.isActionPending = false;
-    this.pendingActionVersion = null;
-    this.clearActionTimeout();
-    this.resyncPending = false;
-    if (this.resyncTimeoutId) {
-      clearTimeout(this.resyncTimeoutId);
-      this.resyncTimeoutId = null;
-    }
-
-    this.actionRejected = true;
-    this.specialDrawReset = true;
+    this.releaseAction();
+    this.endResync();
 
     if (error.code === ErrorCode.PLAYER_NOT_FOUND) {
       this.networkManager.disconnect();
@@ -1560,7 +1496,7 @@ export class MultiplayerHandler {
     // valid — and `getGameState()` is itself rate-limited, so resyncing on each
     // rejection could sustain a request loop.
     if (RESYNC_ERROR_CODES.has(error.code)) {
-      this.networkManager.getGameState();
+      this.networkManager.getGameState("unknown");
     }
     this.gameScene.showMessage(resolveErrorMessage(error), 7000);
   }
@@ -1621,24 +1557,15 @@ export class MultiplayerHandler {
   private startActionTimeout(): void {
     this.clearActionTimeout();
     this.actionTimeoutId = setTimeout(() => {
-      if (this.isActionPending) {
-        this.isActionPending = false;
-        this.pendingActionVersion = null;
-        this.resyncPending = true;
-        this.gameScene.showMessage("Action timed out – please retry", 3000);
-        this.networkManager.getGameState();
-        this.specialDrawReset = true;
+      if (this.actions.isPending) {
+        this.actions.timeout();
+        this.gameScene.showMessage(
+          resolveErrorMessage({ code: ErrorCode.ACK_TIMEOUT }),
+          3000,
+        );
+        this.networkManager.getGameState("timeout");
+        this.beginResyncSafety();
         console.warn("⚠️ Action timeout – lock released");
-        // Safety net: if the resync request is lost or arrives stale,
-        // release resyncPending after 5s so the player isn't stuck forever.
-        if (this.resyncTimeoutId) clearTimeout(this.resyncTimeoutId);
-        this.resyncTimeoutId = setTimeout(() => {
-          this.resyncTimeoutId = null;
-          if (this.resyncPending) {
-            console.warn("⚠️ Resync safety timeout fired — releasing lock");
-            this.resyncPending = false;
-          }
-        }, 5000);
       }
       this.actionTimeoutId = null;
     }, 5000); // 5 seconds
@@ -1648,6 +1575,153 @@ export class MultiplayerHandler {
     if (this.actionTimeoutId) {
       clearTimeout(this.actionTimeoutId);
       this.actionTimeoutId = null;
+    }
+  }
+
+  /**
+   * Send one gameplay action and track it until the server acknowledges it.
+   *
+   * The lock is taken before the emit and released by the ack, so the client
+   * never guesses success from a later state broadcast. `send` returns false
+   * when the socket refused to emit (not connected), in which case the action
+   * never left and the lock is released immediately.
+   */
+  private sendAction(
+    send: (
+      requestId: string,
+      onAck: (ack: ActionAck) => void,
+    ) => ActionEmitResult,
+  ): boolean {
+    const requestId = createRequestId();
+    this.actions.begin(requestId);
+
+    const result = send(requestId, (ack) =>
+      this.handleActionAck(requestId, ack),
+    );
+
+    if (result === "rejected") {
+      this.releaseAction();
+      return false;
+    }
+
+    if (result === "queued") {
+      // Offline: the network layer holds the intent and replays it on
+      // reconnect, so there is nothing to time out yet. If the intent expires,
+      // the network layer reports ACK_TIMEOUT, which releases this lock.
+      this.clearActionTimeout();
+      return true;
+    }
+
+    this.startActionTimeout();
+    return true;
+  }
+
+  /** Acknowledge one action: release the lock and surface a rejection. */
+  private handleActionAck(requestId: string, ack: ActionAck): void {
+    if (this.actions.settle(requestId) === "released") {
+      this.clearActionTimeout();
+    }
+
+    if (ack.ok) {
+      if (typeof ack.version === "number") {
+        this.confirmVersion(ack.version);
+      }
+      return;
+    }
+
+    const code = ack.code ?? "";
+    this.gameScene.showMessage(
+      resolveErrorMessage({ code, message: ack.message }),
+      5000,
+    );
+
+    // A rejection that means "we may be out of step" is worth a fresh
+    // snapshot; a rule rejection (wrong turn, invalid meld) is not.
+    if (RESYNC_ERROR_CODES.has(code)) {
+      this.beginResync();
+      this.networkManager.getGameState("unknown");
+    }
+  }
+
+  /** Release any action lock (local abort, not a server outcome). */
+  private releaseAction(): void {
+    this.actions.reject();
+    this.clearActionTimeout();
+  }
+
+  /**
+   * Record the version an ack confirmed, and make sure we actually receive it.
+   *
+   * The ack says "your action produced version N". The snapshot carrying N
+   * normally arrives in the same tick, but if it is lost the client would sit on
+   * pre-action state with no way to notice. Waiting for it (and resyncing if it
+   * does not arrive) turns that into a recovered case instead of a silent
+   * divergence.
+   */
+  private confirmVersion(version: number): void {
+    if (version > this.confirmedVersion) this.confirmedVersion = version;
+    if ((this.currentServerState?.version ?? 0) >= version) {
+      this.clearAwaitVersion();
+      return;
+    }
+
+    this.awaitedVersion = version;
+    if (this.awaitVersionTimer) clearTimeout(this.awaitVersionTimer);
+    this.awaitVersionTimer = setTimeout(() => {
+      this.awaitVersionTimer = null;
+      const awaited = this.awaitedVersion;
+      this.awaitedVersion = null;
+      if (
+        awaited !== null &&
+        (this.currentServerState?.version ?? 0) < awaited
+      ) {
+        console.warn(
+          `⚠️ Acked version ${awaited} never arrived — requesting a resync`,
+        );
+        this.beginResync();
+        this.networkManager.getGameState("timeout");
+      }
+    }, 2000);
+  }
+
+  private clearAwaitVersion(): void {
+    this.awaitedVersion = null;
+    if (this.awaitVersionTimer) {
+      clearTimeout(this.awaitVersionTimer);
+      this.awaitVersionTimer = null;
+    }
+  }
+
+  /** Lock input until a full snapshot arrives. */
+  private beginResync(): void {
+    this.actions.beginResync();
+    this.beginResyncSafety();
+  }
+
+  private endResync(): void {
+    this.actions.endResync();
+    this.clearResyncSafety();
+  }
+
+  /**
+   * If the snapshot we asked for is lost or arrives stale, release the resync
+   * lock after 5s so a dropped packet cannot leave the player stuck.
+   */
+  private beginResyncSafety(): void {
+    this.clearResyncSafety();
+    this.resyncTimeoutId = setTimeout(() => {
+      this.resyncTimeoutId = null;
+      if (this.actions.isResyncing) {
+        console.warn("⚠️ Resync safety timeout fired — releasing lock");
+        this.actions.endResync();
+      }
+    }, 5000);
+  }
+
+  private clearResyncSafety(): void {
+    if (this.resyncTimeoutId) {
+      clearTimeout(this.resyncTimeoutId);
+      this.resyncTimeoutId = null;
     }
   }
 
@@ -1663,6 +1737,7 @@ export class MultiplayerHandler {
         y: origY,
         duration: 150,
         ease: "Back.easeOut",
+        onUpdate: () => snapTweenPosition(cardGO),
       });
     }
   }

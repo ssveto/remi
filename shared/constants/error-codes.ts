@@ -14,6 +14,10 @@ export enum ErrorCode {
   ALREADY_CONNECTED = "ALREADY_CONNECTED",
   NOT_CONNECTED = "NOT_CONNECTED",
   RECONNECT_FAILED = "RECONNECT_FAILED",
+  /** Client and server were built against different protocol revisions. */
+  PROTOCOL_MISMATCH = "PROTOCOL_MISMATCH",
+  /** A gameplay action was not acknowledged before its deadline. */
+  ACK_TIMEOUT = "ACK_TIMEOUT",
 
   // ========================================================================
   // AUTHENTICATION ERRORS (2xxx)
@@ -90,6 +94,8 @@ export enum ErrorCode {
   MELD_TOO_LARGE = "MELD_TOO_LARGE",
   CANNOT_DISCARD_DRAWN_CARD = "CANNOT_DISCARD_DRAWN_CARD",
   JOKER_LAST_CARD = "JOKER_LAST_CARD",
+  /** An unopened player tried to shed their last card. */
+  MUST_KEEP_CARD = "MUST_KEEP_CARD",
 
   // ========================================================================
   // VALIDATION ERRORS (9xxx)
@@ -131,6 +137,9 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
   [ErrorCode.ALREADY_CONNECTED]: "Already connected to server",
   [ErrorCode.NOT_CONNECTED]: "Not connected to server",
   [ErrorCode.RECONNECT_FAILED]: "Failed to reconnect",
+  [ErrorCode.PROTOCOL_MISMATCH]:
+    "This page is out of date. Reload to continue.",
+  [ErrorCode.ACK_TIMEOUT]: "The server did not confirm the move. Retrying…",
 
   // Authentication
   [ErrorCode.INVALID_SESSION]: "Invalid session",
@@ -194,6 +203,8 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
   [ErrorCode.MELD_TOO_SMALL]: "Meld must have at least 3 cards",
   [ErrorCode.MELD_TOO_LARGE]: "Invalid meld size",
   [ErrorCode.JOKER_LAST_CARD]: "A joker can't be your last card.",
+  [ErrorCode.MUST_KEEP_CARD]:
+    "You must keep a card to discard — open before you can go out.",
 
   // Validation
   [ErrorCode.VALIDATION_FAILED]: "Validation failed",

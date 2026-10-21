@@ -11,7 +11,14 @@
 //
 // Starting the game still needs the engine; that is the only gated action.
 import "./single-player-setup.css";
-import { GAME_CONFIG } from "@shared/index";
+import { GAME_CONFIG, type AIDifficulty } from "@shared/index";
+import { DEFAULT_DIFFICULTY, DIFFICULTY_OPTIONS } from "./lib/ai-difficulty";
+import {
+  SETUP_LIMITS,
+  buildSinglePlayerConfig,
+  clampBots,
+  clampRounds,
+} from "./lib/setup-config";
 import { setOverlayOpen } from "./lib/overlay-state";
 import { enterImmersive } from "./lib/display-mode";
 import { getActivePalette, hex } from "./lib/palette";
@@ -20,6 +27,8 @@ export interface SinglePlayerConfig {
   maxPlayers: number;
   rounds: number;
   aiCount: number;
+  /** Bot skill tier; the engine applies it to every bot in the match. */
+  aiDifficulty: AIDifficulty;
   predictionEnabled: boolean;
 }
 
@@ -45,8 +54,8 @@ export interface SetupScreen {
 }
 
 /** Matches the old scene's bounds: 1–5 bots, 1–MAX_ROUNDS rounds. */
-const MIN_BOTS = 1;
-const MAX_BOTS = 5;
+const MIN_BOTS = SETUP_LIMITS.MIN_BOTS;
+const MAX_BOTS = SETUP_LIMITS.MAX_BOTS;
 
 function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -67,6 +76,7 @@ export function createSetupScreen(
   let bots = 2;
   let rounds = 3;
   let prediction = true;
+  let difficulty: AIDifficulty = DEFAULT_DIFFICULTY;
 
   let botsValue: HTMLElement | null = null;
   let roundsValue: HTMLElement | null = null;
@@ -76,6 +86,7 @@ export function createSetupScreen(
   let roundsUp: HTMLButtonElement | null = null;
   let predictionInput: HTMLInputElement | null = null;
   let startButton: HTMLButtonElement | null = null;
+  let difficultyButtons: HTMLButtonElement[] = [];
 
   function syncControls(): void {
     if (botsValue) botsValue.textContent = String(bots);
@@ -87,6 +98,11 @@ export function createSetupScreen(
     if (roundsDown) roundsDown.disabled = rounds <= 1;
     if (roundsUp) roundsUp.disabled = rounds >= GAME_CONFIG.MAX_ROUNDS;
     if (predictionInput) predictionInput.checked = prediction;
+    for (const button of difficultyButtons) {
+      const selected = button.dataset.difficulty === difficulty;
+      button.setAttribute("aria-checked", String(selected));
+      button.tabIndex = selected ? 0 : -1;
+    }
   }
 
   function stepper(
@@ -124,6 +140,61 @@ export function createSetupScreen(
     return { row, value, down, up };
   }
 
+  /**
+   * Bot difficulty as a radio group.
+   *
+   * Buttons rather than a `<select>`: the tier names are long and the hint line
+   * changes with the choice, which is easier to show next to a segmented control
+   * than inside a native dropdown.
+   */
+  function buildDifficulty(): HTMLElement {
+    const group = el("div", "setup-difficulty");
+    group.setAttribute("role", "radiogroup");
+    group.setAttribute("aria-label", "Težina botova");
+
+    const hint = el("p", "setup-difficulty__hint", "");
+
+    const renderHint = (): void => {
+      hint.textContent =
+        DIFFICULTY_OPTIONS.find((o) => o.value === difficulty)?.hint ?? "";
+    };
+
+    const buttons = DIFFICULTY_OPTIONS.map((option) => {
+      const button = el("button", "setup-difficulty__option", option.label);
+      button.type = "button";
+      button.dataset.difficulty = option.value;
+      button.setAttribute("role", "radio");
+      button.addEventListener("click", () => {
+        difficulty = option.value;
+        renderHint();
+        syncControls();
+      });
+      // Arrow keys move within the group, as a native radiogroup does.
+      button.addEventListener("keydown", (event) => {
+        if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+        event.preventDefault();
+        const index = DIFFICULTY_OPTIONS.findIndex(
+          (o) => o.value === difficulty,
+        );
+        const delta = event.key === "ArrowRight" ? 1 : -1;
+        const next =
+          (index + delta + DIFFICULTY_OPTIONS.length) %
+          DIFFICULTY_OPTIONS.length;
+        difficulty = DIFFICULTY_OPTIONS[next].value;
+        renderHint();
+        syncControls();
+        difficultyButtons[next]?.focus();
+      });
+      group.append(button);
+      return button;
+    });
+
+    difficultyButtons = buttons;
+    renderHint();
+    group.append(hint);
+    return group;
+  }
+
   function build(): HTMLElement {
     root?.remove();
     const panel = el("div", "setup-screen");
@@ -138,7 +209,7 @@ export function createSetupScreen(
       "Broj botova",
       () => bots,
       (d) => {
-        bots = Math.min(MAX_BOTS, Math.max(MIN_BOTS, bots + d));
+        bots = clampBots(bots + d);
       },
     );
     botsValue = botsStepper.value;
@@ -151,12 +222,16 @@ export function createSetupScreen(
       "Broj rundi",
       () => rounds,
       (d) => {
-        rounds = Math.min(GAME_CONFIG.MAX_ROUNDS, Math.max(1, rounds + d));
+        rounds = clampRounds(rounds + d);
       },
     );
     roundsValue = roundsStepper.value;
     roundsDown = roundsStepper.down;
     roundsUp = roundsStepper.up;
+
+    // --- difficulty ---
+    const difficultyLabelNode = el("p", "setup-label", "TEŽINA BOTOVA:");
+    const difficultyControl = buildDifficulty();
 
     // --- prediction: a native checkbox in a styled box ---
     const check = el("label", "setup-check");
@@ -182,12 +257,14 @@ export function createSetupScreen(
       // Must happen inside the click: the engine boot below is async, and the
       // browser denies a fullscreen request once the gesture's task has ended.
       enterImmersive();
-      callbacks.onStart({
-        maxPlayers: bots + 1,
-        rounds,
-        aiCount: bots,
-        predictionEnabled: prediction,
-      });
+      callbacks.onStart(
+        buildSinglePlayerConfig({
+          bots,
+          rounds,
+          difficulty,
+          predictionEnabled: prediction,
+        }),
+      );
     });
 
     const back = el("button", "setup-btn setup-btn--back", "← Back");
@@ -201,6 +278,8 @@ export function createSetupScreen(
       botsStepper.row,
       roundsLabel,
       roundsStepper.row,
+      difficultyLabelNode,
+      difficultyControl,
       check,
       start,
     );
@@ -238,6 +317,7 @@ export function createSetupScreen(
       bots = 2;
       rounds = 3;
       prediction = true;
+      difficulty = DEFAULT_DIFFICULTY;
 
       root = build();
       document.body.append(root);
@@ -258,6 +338,7 @@ export function createSetupScreen(
       root.remove();
       root = null;
       botsValue = null;
+      difficultyButtons = [];
       roundsValue = null;
       botsDown = null;
       botsUp = null;

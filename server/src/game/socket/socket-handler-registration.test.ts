@@ -52,24 +52,24 @@ function wire(h: ReturnType<typeof createHandlerHarness>) {
         h.roomHandlers.handleStartGame(socket, data),
       handleStartNewRound: (socket, data) =>
         h.roundHandlers.handleStartNewRound(socket, data),
-      handleDrawCard: (socket, data) =>
-        h.actionHandlers.handleDrawCard(socket, data),
-      handleDrawFromDiscard: (socket, data) =>
-        h.actionHandlers.handleDrawFromDiscard(socket, data),
-      handleTakeFinishingCard: (socket, data) =>
-        h.actionHandlers.handleTakeFinishingCard(socket, data),
-      handleDiscardCard: (socket, data) =>
-        h.actionHandlers.handleDiscardCard(socket, data),
-      handleLayMelds: (socket, data) =>
-        h.actionHandlers.handleLayMelds(socket, data),
-      handleSkipMeld: (socket, data) =>
-        h.actionHandlers.handleSkipMeld(socket, data),
-      handleAddToMeld: (socket, data) =>
-        h.actionHandlers.handleAddToMeld(socket, data),
-      handleReorderHand: (socket, data) =>
-        h.actionHandlers.handleReorderHand(socket, data),
-      handleUndoSpecialDraw: (socket, data) =>
-        h.actionHandlers.handleUndoSpecialDraw(socket, data),
+      handleDrawCard: (socket, data, reply) =>
+        h.actionHandlers.handleDrawCard(socket, data, reply),
+      handleDrawFromDiscard: (socket, data, reply) =>
+        h.actionHandlers.handleDrawFromDiscard(socket, data, reply),
+      handleTakeFinishingCard: (socket, data, reply) =>
+        h.actionHandlers.handleTakeFinishingCard(socket, data, reply),
+      handleDiscardCard: (socket, data, reply) =>
+        h.actionHandlers.handleDiscardCard(socket, data, reply),
+      handleLayMelds: (socket, data, reply) =>
+        h.actionHandlers.handleLayMelds(socket, data, reply),
+      handleSkipMeld: (socket, data, reply) =>
+        h.actionHandlers.handleSkipMeld(socket, data, reply),
+      handleAddToMeld: (socket, data, reply) =>
+        h.actionHandlers.handleAddToMeld(socket, data, reply),
+      handleReorderHand: (socket, data, reply) =>
+        h.actionHandlers.handleReorderHand(socket, data, reply),
+      handleUndoSpecialDraw: (socket, data, reply) =>
+        h.actionHandlers.handleUndoSpecialDraw(socket, data, reply),
       handleChatMessage: (socket, data) =>
         h.actionHandlers.handleChatMessage(socket, data),
       handleDisconnect: (socket, reason) =>
@@ -167,6 +167,85 @@ describe("registerSocketHandlers", () => {
     });
   });
 
+  describe("gameplay acknowledgements", () => {
+    /**
+     * The regression this guards: every gameplay handler was registered as
+     * `(socket, data) => handler(socket, data)`, dropping the ack callback
+     * socket.io passes as the second argument. The wrapper therefore had no
+     * callback to answer, the client never got an ack, and it held its action
+     * lock until the 5s watchdog force-resynced. Every human move took five
+     * seconds and was reported as "still in process".
+     */
+    function readySocket() {
+      const h = createHandlerHarness();
+      const connection = wire(h);
+      const socket = createMockSocket("socket-1");
+      const room = {
+        id: "ABC123",
+        players: [{ id: "socket-1", socketId: "socket-1" }],
+        updateActivity: jest.fn(),
+        getPlayer: jest.fn(() => ({ id: "socket-1", isBot: false })),
+        shouldAIControlPlayer: jest.fn(() => false),
+        getHumanConnectedPlayerCount: jest.fn(() => 1),
+        toJSON: jest.fn(() => ({ id: "ABC123" })),
+      };
+      const gameState = createMockGameState();
+      (h.roomManager.getRoom as jest.Mock).mockReturnValue(room);
+      (h.roomManager.getRoomIdForPlayer as jest.Mock).mockReturnValue("ABC123");
+      h.gameStates.set("ABC123", gameState as never);
+      h.sockets.setMapping("socket-1", "socket-1");
+      connection(socket);
+      return { h, socket, gameState };
+    }
+
+    it("answers drawCard with an ack carrying the request id", async () => {
+      const { socket } = readySocket();
+      const draw = handlerFor(socket, SocketEvent.DRAW_CARD)!;
+      const ack = jest.fn();
+
+      await draw({ requestId: "req-draw" }, ack);
+
+      expect(ack).toHaveBeenCalledTimes(1);
+      expect(ack).toHaveBeenCalledWith(
+        expect.objectContaining({ requestId: "req-draw", ok: true }),
+      );
+    });
+
+    it("answers discardCard with an ack", async () => {
+      const { socket } = readySocket();
+      const discard = handlerFor(socket, SocketEvent.DISCARD_CARD)!;
+      const ack = jest.fn();
+
+      await discard({ requestId: "req-discard", cardId: "card-1" }, ack);
+
+      expect(ack).toHaveBeenCalledWith(
+        expect.objectContaining({ requestId: "req-discard", ok: true }),
+      );
+    });
+
+    it("answers a rejected move too, so the client can release its lock", async () => {
+      const { h, socket, gameState } = readySocket();
+      (gameState.drawCard as jest.Mock).mockReturnValue({
+        success: false,
+        error: { code: ErrorCode.NOT_YOUR_TURN, message: "nope" },
+      });
+      const draw = handlerFor(socket, SocketEvent.DRAW_CARD)!;
+      const ack = jest.fn();
+
+      await draw({ requestId: "req-bad" }, ack);
+
+      expect(ack).toHaveBeenCalledWith(
+        expect.objectContaining({
+          requestId: "req-bad",
+          ok: false,
+          code: ErrorCode.NOT_YOUR_TURN,
+        }),
+      );
+      // And it did not silently vanish into a room broadcast.
+      expect(h.io.to).not.toHaveBeenCalledWith("ABC123");
+    });
+  });
+
   describe("Reconnection", () => {
     it("should handle successful reconnection", async () => {
       const h = createHandlerHarness();
@@ -220,10 +299,17 @@ describe("registerSocketHandlers", () => {
         SocketEvent.PLAYER_RECONNECTED,
         expect.objectContaining({ playerId: "player-1" }),
       );
-      // The private per-player hand update is sent over the socket
+      // One atomic snapshot (public state + private hand) is sent to the
+      // rejoining player instead of a room-wide broadcast plus a client resync.
       expect(emit).toHaveBeenCalledWith(
-        SocketEvent.MY_HAND_UPDATE,
-        expect.any(Object),
+        SocketEvent.GAME_SYNC,
+        expect.objectContaining({
+          // One encoded, authoritative snapshot: it rebuilds the client's card
+          // dictionary, so sender and receiver cannot drift.
+          format: "d1",
+          full: true,
+          myHandIds: [],
+        }),
       );
     });
 

@@ -259,6 +259,47 @@ export function tableCss(colors: UiColors): string {
       @media (prefers-reduced-motion: reduce) {
         .match-card, .skeleton { animation: none; }
       }
+
+      /*
+       * Short landscape (a phone on its side). The panel is wide and short
+       * here, so the desktop type sizes make a couple of rows fill the whole
+       * box and everything reads as oversized. Sizes are tied to vh because
+       * height, not width, is what runs out, and the per-card padding is
+       * trimmed so more than one match fits.
+       */
+      @media (orientation: landscape) and (max-height: 480px) {
+        .table-head {
+          padding: 6px 12px;
+          font-size: clamp(12px, 3.4vh, 15px);
+        }
+        .chip { font-size: clamp(10px, 2.6vh, 12px); }
+
+        .match-card {
+          margin: 8px 10px;
+          padding: 6px 10px;
+          border-radius: 8px;
+        }
+        .match-meta {
+          gap: 6px;
+          padding-bottom: 5px;
+          font-size: clamp(10px, 2.6vh, 12px);
+        }
+
+        .participant-row {
+          grid-template-columns: 30px 1fr auto auto;
+          gap: 8px;
+          padding: 3px 4px;
+          font-size: clamp(11px, 3vh, 14px);
+        }
+
+        .rank-table { font-size: clamp(11px, 3vh, 14px); }
+        .rank-table th { padding: 6px 10px; font-size: clamp(10px, 2.6vh, 12px); }
+        .rank-table td { padding: 5px 10px; }
+
+        .skeleton.card { height: 54px; }
+        .empty { padding: 18px 16px; font-size: clamp(11px, 3vh, 14px); }
+        .rows-toggle { font-size: clamp(10px, 2.6vh, 12px); }
+      }
     </style>
   `;
 }

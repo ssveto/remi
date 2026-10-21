@@ -12,6 +12,7 @@ import logger from "../../utils/logger";
 import { TimerRegistry } from "../turn/timer-registry";
 import { TurnDiagnostics } from "../turn/turn-diagnostics";
 import { TurnController } from "./turn-controller";
+import { GAME_CONFIG } from "../../../../shared";
 import {
   createMockGameState,
   createMockRoomManager,
@@ -67,6 +68,16 @@ describe("TurnController.armTurnTimer", () => {
 
   const KEY = "turn_timeout_ROOM1";
 
+  /** Minimal game state for the timer tests, with the deadline accessors. */
+  function stateAt(currentPlayerIndexValue: number, playerOrderIds: string[]) {
+    return {
+      playerOrderIds,
+      currentPlayerIndexValue,
+      setTurnDeadline: jest.fn(),
+      getTurnDeadline: jest.fn().mockReturnValue(null),
+    };
+  }
+
   it("clears a stale human timer when the turn passes to a bot", () => {
     const h = makeController();
     h.timers.timers.set(
@@ -75,10 +86,8 @@ describe("TurnController.armTurnTimer", () => {
     );
     expect(h.timers.timers.has(KEY)).toBe(true);
 
-    h.gameStates.set("ROOM1", {
-      playerOrderIds: ["human1", "bot1"],
-      currentPlayerIndexValue: 1,
-    } as never);
+    const gameState = stateAt(1, ["human1", "bot1"]);
+    h.gameStates.set("ROOM1", gameState as never);
     h.roomManager.getRoom.mockReturnValue(
       fakeRoom({ getPlayer: () => ({ id: "bot1", isBot: true }) }),
     );
@@ -86,6 +95,8 @@ describe("TurnController.armTurnTimer", () => {
     h.controller.armTurnTimer("ROOM1");
 
     expect(h.timers.timers.has(KEY)).toBe(false);
+    // The countdown is cleared with the timer.
+    expect(gameState.setTurnDeadline).toHaveBeenCalledWith(null);
   });
 
   it("clears the stale timer when no humans are connected", () => {
@@ -95,10 +106,8 @@ describe("TurnController.armTurnTimer", () => {
       setTimeout(() => {}, 60_000),
     );
 
-    h.gameStates.set("ROOM1", {
-      playerOrderIds: ["human1"],
-      currentPlayerIndexValue: 0,
-    } as never);
+    const gameState = stateAt(0, ["human1"]);
+    h.gameStates.set("ROOM1", gameState as never);
     h.roomManager.getRoom.mockReturnValue(
       fakeRoom({ getHumanConnectedPlayerCount: () => 0 }),
     );
@@ -106,19 +115,25 @@ describe("TurnController.armTurnTimer", () => {
     h.controller.armTurnTimer("ROOM1");
 
     expect(h.timers.timers.has(KEY)).toBe(false);
+    expect(gameState.setTurnDeadline).toHaveBeenCalledWith(null);
   });
 
-  it("arms a fresh timer for a human-controlled turn", () => {
+  it("arms a fresh timer for a human-controlled turn and publishes the deadline", () => {
     const h = makeController();
-    h.gameStates.set("ROOM1", {
-      playerOrderIds: ["human1", "bot1"],
-      currentPlayerIndexValue: 0,
-    } as never);
+    const gameState = stateAt(0, ["human1", "bot1"]);
+    h.gameStates.set("ROOM1", gameState as never);
     h.roomManager.getRoom.mockReturnValue(fakeRoom());
 
     h.controller.armTurnTimer("ROOM1");
 
     expect(h.timers.timers.has(KEY)).toBe(true);
+
+    // The client renders this: it must match the timer that was armed.
+    expect(gameState.setTurnDeadline).toHaveBeenCalledWith(expect.any(Number));
+    const deadline = gameState.setTurnDeadline.mock.calls[0][0] as number;
+    const remaining = deadline - Date.now();
+    expect(remaining).toBeGreaterThan(GAME_CONFIG.TURN_TIMEOUT - 1000);
+    expect(remaining).toBeLessThanOrEqual(GAME_CONFIG.TURN_TIMEOUT);
   });
 
   it("does not arm a timer for an AI-controlled human seat", () => {
@@ -128,10 +143,8 @@ describe("TurnController.armTurnTimer", () => {
       setTimeout(() => {}, 60_000),
     );
 
-    h.gameStates.set("ROOM1", {
-      playerOrderIds: ["human1"],
-      currentPlayerIndexValue: 0,
-    } as never);
+    const gameState = stateAt(0, ["human1"]);
+    h.gameStates.set("ROOM1", gameState as never);
     h.roomManager.getRoom.mockReturnValue(
       fakeRoom({ shouldAIControlPlayer: () => true }),
     );
@@ -139,6 +152,7 @@ describe("TurnController.armTurnTimer", () => {
     h.controller.armTurnTimer("ROOM1");
 
     expect(h.timers.timers.has(KEY)).toBe(false);
+    expect(gameState.setTurnDeadline).toHaveBeenCalledWith(null);
   });
 });
 

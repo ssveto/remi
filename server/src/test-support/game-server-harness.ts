@@ -6,6 +6,7 @@ import { SocketRegistry } from "../game/socket/socket-registry";
 import { TimerRegistry } from "../game/turn/timer-registry";
 import { TurnDiagnostics } from "../game/turn/turn-diagnostics";
 import { GameBroadcaster } from "../game/broadcast/game-broadcaster";
+import { ProtocolMetrics } from "../game/protocol-metrics";
 import { RoomHandlers } from "../game/handlers/room-handlers";
 import { ActionHandlers } from "../game/handlers/action-handlers";
 import { RoundHandlers } from "../game/handlers/round-handlers";
@@ -104,9 +105,31 @@ export function createMockGameState(overrides: Record<string, unknown> = {}) {
       myHand: [],
       drewFinishingCard: false,
     }),
+    getPublicDeltaFor: jest.fn().mockReturnValue({
+      version: 1,
+      currentPlayerId: "socket-1",
+      phase: "MELD",
+      drawPileSize: 50,
+      discardPileTop: null,
+      discardCardDrawnId: null,
+      jokerDiscardPending: false,
+      changedPlayer: {
+        id: "socket-1",
+        name: "TestPlayer",
+        handSize: 5,
+        hasOpened: false,
+        melds: [],
+        isCurrentPlayer: true,
+        isConnected: true,
+        score: 0,
+        predictionStreak: 0,
+      },
+    }),
     getVersion: jest.fn().mockReturnValue(1),
     isPredictionRevealed: jest.fn().mockReturnValue(false),
     setPlayerConnected: jest.fn(),
+    setTurnDeadline: jest.fn(),
+    getTurnDeadline: jest.fn().mockReturnValue(null),
     handleRoundEnd: jest.fn().mockReturnValue({
       roundScores: new Map([
         ["player-1", -50],
@@ -173,12 +196,14 @@ export function createHandlerHarness(options: HandlerHarnessOptions = {}) {
     deleteByRoom: jest.fn(),
   };
 
+  const metrics = new ProtocolMetrics();
   const broadcaster = new GameBroadcaster({
     io: io as unknown as Server,
     roomManager,
     gameStates,
     sockets,
     onStateBroadcast: jest.fn(),
+    metrics,
   });
 
   const sendError = (
@@ -201,8 +226,6 @@ export function createHandlerHarness(options: HandlerHarnessOptions = {}) {
     roomManager,
     gameStates,
     sockets,
-    emitError: (socket, error) =>
-      broadcaster.emitToSocket(socket, SocketEvent.ERROR, error),
   });
 
   // The handlers call each other (room -> turn -> room), so they are bound
@@ -282,6 +305,9 @@ export function createHandlerHarness(options: HandlerHarnessOptions = {}) {
     broadcaster,
     getGameContext,
     broadcastGameState,
+    broadcastGameDelta,
+    sendHandUpdate: (roomId: string, playerId: string) =>
+      broadcaster.sendHandUpdate(roomId, playerId),
     handleRoundEnd,
     checkAndRunAITurn,
   });
@@ -298,6 +324,7 @@ export function createHandlerHarness(options: HandlerHarnessOptions = {}) {
     rateLimiter,
     clientErrorThrottle,
     sessionStore,
+    metrics,
     broadcaster,
     roomHandlers: handlers.room,
     actionHandlers: handlers.action,

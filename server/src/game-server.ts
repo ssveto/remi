@@ -24,6 +24,7 @@ import { RoundHandlers } from "./game/handlers/round-handlers";
 import { TurnController } from "./game/handlers/turn-controller";
 import { registerSocketHandlers } from "./game/socket/socket-handler-registration";
 import { createGameContextResolver } from "./game/handlers/game-context";
+import { ProtocolMetrics } from "./game/protocol-metrics";
 import type { GameContextResult } from "./game/handlers/types";
 
 /**
@@ -42,6 +43,7 @@ export class GameServer {
   private aiManagers: Map<string, ServerAIManager> = new Map();
   private processingTurn: Map<string, boolean> = new Map();
   private readonly sessionStore = new SessionStore();
+  private readonly protocolMetrics = new ProtocolMetrics();
   aiWorkerPool?: AIWorkerPool;
 
   private readonly sockets: SocketRegistry;
@@ -50,7 +52,7 @@ export class GameServer {
   private readonly broadcaster: GameBroadcaster;
   private readonly resolveGameContext: (
     socket: Socket,
-    roomId: string,
+    roomId?: string,
   ) => GameContextResult;
 
   private readonly roomHandlers: RoomHandlers;
@@ -83,14 +85,13 @@ export class GameServer {
       gameStates: this.gameStates,
       sockets: this.sockets,
       onStateBroadcast: (roomId) => this.turnController.armTurnTimer(roomId),
+      metrics: this.protocolMetrics,
     });
 
     this.resolveGameContext = createGameContextResolver({
       roomManager: this.roomManager,
       gameStates: this.gameStates,
       sockets: this.sockets,
-      emitError: (socket, error) =>
-        this.broadcaster.emitToSocket(socket, SocketEvent.ERROR, error),
     });
 
     this.roomHandlers = new RoomHandlers({
@@ -135,6 +136,10 @@ export class GameServer {
       broadcaster: this.broadcaster,
       getGameContext: (socket, roomId) => this.getGameContext(socket, roomId),
       broadcastGameState: (roomId) => this.broadcastGameState(roomId),
+      broadcastGameDelta: (roomId, actorPlayerId) =>
+        this.broadcaster.broadcastGameDelta(roomId, actorPlayerId),
+      sendHandUpdate: (roomId, playerId) =>
+        this.broadcaster.sendHandUpdate(roomId, playerId),
       handleRoundEnd: (
         roomId,
         winnerId,
@@ -255,6 +260,7 @@ export class GameServer {
       getGameContext: (socket, roomId) => this.getGameContext(socket, roomId),
       checkAndRunAITurn: (roomId) =>
         this.turnController.checkAndRunAITurn(roomId),
+      metrics: this.protocolMetrics,
       handlers: {
         handleCreateRoom: (socket, data) =>
           this.roomHandlers.handleCreateRoom(socket, data),
@@ -266,24 +272,24 @@ export class GameServer {
           this.roomHandlers.handleStartGame(socket, data),
         handleStartNewRound: (socket, data) =>
           this.roundHandlers.handleStartNewRound(socket, data),
-        handleDrawCard: (socket, data) =>
-          this.actionHandlers.handleDrawCard(socket, data),
-        handleDrawFromDiscard: (socket, data) =>
-          this.actionHandlers.handleDrawFromDiscard(socket, data),
-        handleTakeFinishingCard: (socket, data) =>
-          this.actionHandlers.handleTakeFinishingCard(socket, data),
-        handleDiscardCard: (socket, data) =>
-          this.actionHandlers.handleDiscardCard(socket, data),
-        handleLayMelds: (socket, data) =>
-          this.actionHandlers.handleLayMelds(socket, data),
-        handleSkipMeld: (socket, data) =>
-          this.actionHandlers.handleSkipMeld(socket, data),
-        handleAddToMeld: (socket, data) =>
-          this.actionHandlers.handleAddToMeld(socket, data),
-        handleReorderHand: (socket, data) =>
-          this.actionHandlers.handleReorderHand(socket, data),
-        handleUndoSpecialDraw: (socket, data) =>
-          this.actionHandlers.handleUndoSpecialDraw(socket, data),
+        handleDrawCard: (socket, data, reply) =>
+          this.actionHandlers.handleDrawCard(socket, data, reply),
+        handleDrawFromDiscard: (socket, data, reply) =>
+          this.actionHandlers.handleDrawFromDiscard(socket, data, reply),
+        handleTakeFinishingCard: (socket, data, reply) =>
+          this.actionHandlers.handleTakeFinishingCard(socket, data, reply),
+        handleDiscardCard: (socket, data, reply) =>
+          this.actionHandlers.handleDiscardCard(socket, data, reply),
+        handleLayMelds: (socket, data, reply) =>
+          this.actionHandlers.handleLayMelds(socket, data, reply),
+        handleSkipMeld: (socket, data, reply) =>
+          this.actionHandlers.handleSkipMeld(socket, data, reply),
+        handleAddToMeld: (socket, data, reply) =>
+          this.actionHandlers.handleAddToMeld(socket, data, reply),
+        handleReorderHand: (socket, data, reply) =>
+          this.actionHandlers.handleReorderHand(socket, data, reply),
+        handleUndoSpecialDraw: (socket, data, reply) =>
+          this.actionHandlers.handleUndoSpecialDraw(socket, data, reply),
         handleChatMessage: (socket, data) =>
           this.actionHandlers.handleChatMessage(socket, data),
         handleDisconnect: (socket, reason) =>
@@ -292,7 +298,7 @@ export class GameServer {
     });
   }
 
-  private getGameContext(socket: Socket, roomId: string): GameContextResult {
+  private getGameContext(socket: Socket, roomId?: string): GameContextResult {
     return this.resolveGameContext(socket, roomId);
   }
 
@@ -328,6 +334,11 @@ export class GameServer {
       ...this.roomManager.getStats(),
       activeGames: this.gameStates.size,
     };
+  }
+
+  /** Protocol counters, exposed through GET /metrics. */
+  getProtocolStats() {
+    return this.protocolMetrics.snapshot();
   }
 
   getPublicRooms() {

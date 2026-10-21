@@ -35,9 +35,11 @@ Point the harness at another server with `LOAD_URL` / `BROWSER_URL`
 
 ## Why the dev login matters for load tests
 
-`SocketRateLimiter` keys on `playerId ?? ip ?? socket.id`
-(`server/src/game/socket-rate-limiter.ts`). A guest has no `playerId` when the
-rate limit is consumed, so **every guest socket from one IP shares one bucket**:
+`SocketRateLimiter` keys gameplay and social events on `playerId ?? socket.id`,
+and only room life-cycle events fall back to the IP (see
+`PER_PLAYER_EVENTS` in `server/src/game/socket-rate-limiter.ts`). A guest has no
+`playerId` when the rate limit is consumed, so **every guest socket from one IP
+shares one bucket for room events**:
 
 | Event        | Budget      | Consequence     |
 | ------------ | ----------- | --------------- |
@@ -45,9 +47,10 @@ rate limit is consumed, so **every guest socket from one IP shares one bucket**:
 | `joinRoom`   | 10 / 10 min | 10 joins per IP |
 | `startGame`  | 5 / 10 min  | 5 starts per IP |
 
-That also affects production for players behind one NAT. The harness logs in
-each simulated player through `/api/auth/dev/login`, which gives distinct
-buckets and exercises the real auth path.
+Gameplay events are unaffected: co-located guests get separate buckets keyed by
+socket id, and seated players by player id. The harness still logs in each
+simulated player through `/api/auth/dev/login` so room events get distinct
+buckets and the real auth path is exercised.
 
 ## Reading the browser results
 
@@ -351,6 +354,28 @@ Measured with `bench:load:socket` at 10 rooms × 4 players, 120 actions:
 
 That is a 4× reduction on a 4-player table and scales with room size — an
 8-player room drops from 8 payloads per broadcast to 1.
+
+**Protocol: acknowledgements, wire encoding and one-sync reconnects**
+(`shared/transport/*`, `server/src/game/broadcast/game-broadcaster.ts`,
+`client/lib/network-manager.ts`)
+
+State payloads now carry melds and the private hand as ids into a cumulative
+card dictionary, and avatars only when a room's roster changes. The first
+payload of a game is sent plainly — an encoded full dictionary is _larger_ than
+the plain snapshot — and every later broadcast is incremental.
+
+Measured on a late-game 4-player table (4 x 3 melds x 5 cards, avatars,
+predictions):
+
+| Payload                                   | Before  | After      |
+| ----------------------------------------- | ------- | ---------- |
+| First `GAME_STATE_UPDATE` of a game       | 5 816B  | 5 144B     |
+| Each later `GAME_STATE_UPDATE`/delta      | 5 816B  | **2 047B** |
+| Reconnect (state + hand + client request) | 3 sends | **1**      |
+
+Reconnect also stopped broadcasting the full state to the whole room: a
+rejoining player receives one private `GAME_SYNC`, and the client no longer
+follows it with a `getGameState` request.
 
 ### Re-measuring the browser tier
 

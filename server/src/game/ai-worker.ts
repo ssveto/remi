@@ -1,8 +1,7 @@
 import { parentPort } from "node:worker_threads";
-import { AIPlayer } from "../../../shared/AI/ai-player";
+import { SeatCache } from "./ai-seat-cache";
 import type { AITaskData, AIWorkerResult } from "./ai-task-data";
 import { WorkerGameState } from "./ai-task-data";
-import { Card } from "../../../shared/index";
 
 if (!parentPort) {
   throw new Error("ai-worker.ts must be run as a worker thread");
@@ -20,6 +19,9 @@ process.on("unhandledRejection", (reason) => {
   process.exit(1);
 });
 
+/** Persistent per-seat bots; see ai-seat-cache.ts for why. */
+const seats = new SeatCache();
+
 parentPort.on("message", async (task: AITaskData) => {
   const startTime = performance.now();
 
@@ -29,45 +31,29 @@ parentPort.on("message", async (task: AITaskData) => {
   };
 
   try {
-    const game = new WorkerGameState(task);
-    const ai = new AIPlayer({
-      difficulty: task.difficulty,
-      thinkDelay: 0,
-      randomness: task.randomness,
-    });
+    const seat = seats.seatFor(task);
+    seats.applyNewActions(seat, task);
 
-    if (task.opponentActionHistory) {
-      for (const entry of task.opponentActionHistory) {
-        const card = entry.card
-          ? new Card(
-              entry.card.suit,
-              entry.card.value,
-              entry.card.isFaceUp,
-              entry.card.id,
-            )
-          : undefined;
-        const melds = entry.melds
-          ? entry.melds.map((m) =>
-              m.map((c) => new Card(c.suit, c.value, c.isFaceUp, c.id)),
-            )
-          : undefined;
-        ai.updateOpponentModel(entry.actorIndex, entry.action, card, melds);
-      }
-    }
+    const game = new WorkerGameState(task);
 
     if (task.type === "draw") {
-      const shouldDraw = await ai.shouldDrawFromDiscard(game, task.playerIndex);
+      const shouldDraw = await seat.ai.shouldDrawFromDiscard(
+        game,
+        task.playerIndex,
+      );
       reply({ action: shouldDraw ? "drawDiscard" : "drawDeck" });
       return;
     }
 
     if (task.type === "fullTurn") {
-      const drawFromDiscard = await ai.shouldDrawFromDiscard(
+      const drawFromDiscard = await seat.ai.shouldDrawFromDiscard(
         game,
         task.playerIndex,
       );
 
-      // Simulate the draw so meld planning sees the post-draw hand
+      // Simulate the draw so meld planning sees the post-draw hand. Same
+      // instance as above, so the solve it just did for the draw decision is
+      // still warm in its cache.
       if (drawFromDiscard) {
         const discardPile = task.discardPile;
         const topCard = discardPile[discardPile.length - 1];
@@ -77,46 +63,24 @@ parentPort.on("message", async (task: AITaskData) => {
             topCard,
           ];
           task.discardPile = discardPile.slice(0, -1);
+          task.handSizes = task.handSizes.map((size, index) =>
+            index === task.playerIndex ? size + 1 : size,
+          );
         }
+        // The discard pile shrinks; the draw pile does not.
       } else if (task.deckTopCard) {
         task.hands[task.playerIndex] = [
           ...task.hands[task.playerIndex],
           task.deckTopCard,
         ];
+        task.handSizes = task.handSizes.map((size, index) =>
+          index === task.playerIndex ? size + 1 : size,
+        );
+        task.drawPileSize--;
       }
-      task.drawPileSize--;
 
-      // Run meld planning on the simulated post-draw state
       const postDrawGame = new WorkerGameState(task);
-      const meldAI = new AIPlayer({
-        difficulty: task.difficulty,
-        thinkDelay: 0,
-        randomness: task.randomness,
-      });
-      if (task.opponentActionHistory) {
-        for (const entry of task.opponentActionHistory) {
-          const card = entry.card
-            ? new Card(
-                entry.card.suit,
-                entry.card.value,
-                entry.card.isFaceUp,
-                entry.card.id,
-              )
-            : undefined;
-          const melds = entry.melds
-            ? entry.melds.map((m) =>
-                m.map((c) => new Card(c.suit, c.value, c.isFaceUp, c.id)),
-              )
-            : undefined;
-          meldAI.updateOpponentModel(
-            entry.actorIndex,
-            entry.action,
-            card,
-            melds,
-          );
-        }
-      }
-      const plan = await meldAI.planMeldAndDiscard(
+      const plan = await seat.ai.planMeldAndDiscard(
         postDrawGame,
         task.playerIndex,
       );
@@ -138,7 +102,7 @@ parentPort.on("message", async (task: AITaskData) => {
       return;
     }
 
-    const plan = await ai.planMeldAndDiscard(game, task.playerIndex);
+    const plan = await seat.ai.planMeldAndDiscard(game, task.playerIndex);
     reply({
       meldsToLay: (plan.meldsToLay || []).map((meld) =>
         meld.map((card) => card.toCardData()),

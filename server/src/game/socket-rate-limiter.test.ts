@@ -64,6 +64,38 @@ describe("SocketRateLimiter", () => {
     expect(await limiter.consume("ping", socket("c", "player-2"))).toBe(true);
   });
 
+  describe("bucket keying", () => {
+    it("gives co-located guests separate budgets for gameplay events", () => {
+      const limiter = new SocketRateLimiter();
+      const a = socket("a", undefined, "203.0.113.5");
+      const b = socket("b", undefined, "203.0.113.5");
+
+      // Same NAT, different sockets: they must not share a bucket.
+      expect(limiter.keyFor("discardCard", a)).toBe("a");
+      expect(limiter.keyFor("discardCard", b)).toBe("b");
+    });
+
+    it("still shares one IP bucket for room life-cycle events", () => {
+      const limiter = new SocketRateLimiter();
+      const a = socket("a", undefined, "203.0.113.5");
+      const b = socket("b", undefined, "203.0.113.5");
+
+      // Pre-auth abuse bounding stays per IP.
+      expect(limiter.keyFor("createRoom", a)).toBe("203.0.113.5");
+      expect(limiter.keyFor("createRoom", b)).toBe("203.0.113.5");
+    });
+
+    it("prefers the player id once the socket is seated", () => {
+      const limiter = new SocketRateLimiter();
+      expect(
+        limiter.keyFor("createRoom", socket("a", "player-1", "203.0.113.5")),
+      ).toBe("player-1");
+      expect(
+        limiter.keyFor("drawCard", socket("a", "player-1", "203.0.113.5")),
+      ).toBe("player-1");
+    });
+  });
+
   it("throttles rejection logging per socket", async () => {
     const limiter = new SocketRateLimiter({
       ping: { points: 0, duration: 60 },

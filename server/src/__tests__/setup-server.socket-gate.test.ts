@@ -20,6 +20,7 @@ process.env.MAX_SOCKET_CONNECTIONS_PER_IP = "2";
 
 const { createGameApp } = require("../setup-server");
 const { sign } = require("../auth/jwt");
+const { PROTOCOL_VERSION } = require("../../../shared");
 const { ENV } = require("../config/env");
 
 export {};
@@ -46,12 +47,18 @@ function makeSocket(
     ip?: string;
     token?: string;
     xff?: string;
+    protocolVersion?: unknown;
   } = {},
 ): FakeSocket {
   const headers: Record<string, string> = {};
   if (opts.xff) headers["x-forwarded-for"] = opts.xff;
   const disconnectHandlers: Array<() => void> = [];
-  const auth: Record<string, unknown> = {};
+  const auth: Record<string, unknown> = {
+    protocolVersion:
+      opts.protocolVersion === undefined
+        ? PROTOCOL_VERSION
+        : opts.protocolVersion,
+  };
   if (opts.token !== undefined) auth.token = opts.token;
 
   return {
@@ -109,6 +116,27 @@ describe("socket connection gate", () => {
     expect(socket.data.isGuest).toBe(true);
     expect(socket.data.accountId).toBeUndefined();
     expect(socket.data.ip).toBe("10.1.0.1");
+  });
+
+  it("rejects a client built against a different protocol revision", async () => {
+    const socket = makeSocket({ protocolVersion: PROTOCOL_VERSION + 1 });
+    const err = await runGate(gate, socket);
+
+    expect(err?.message.startsWith("protocol-mismatch")).toBe(true);
+    // No identity is assigned and no disconnect bookkeeping is registered for a
+    // rejected socket.
+    expect(socket.data.isGuest).toBeUndefined();
+    expect(socket.on).not.toHaveBeenCalledWith(
+      "disconnect",
+      expect.any(Function),
+    );
+  });
+
+  it("rejects a client that sends no protocol version at all", async () => {
+    const socket = makeSocket({ protocolVersion: null });
+    const err = await runGate(gate, socket);
+
+    expect(err?.message.startsWith("protocol-mismatch")).toBe(true);
   });
 
   it("admits a valid token and populates identity from its claims", async () => {

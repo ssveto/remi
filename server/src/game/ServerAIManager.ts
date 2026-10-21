@@ -1,6 +1,10 @@
 // server/src/game/ServerAIManager.ts
 import { IRemiGame } from "../../../shared/AI/interfaceRemi";
-import { AIPlayer, AIDifficulty } from "../../../shared/AI/ai-player";
+import {
+  AIPlayer,
+  AIDifficulty,
+  randomnessForDifficulty,
+} from "../../../shared/AI/ai-player";
 import { Card } from "../../../shared/AI/card";
 import {
   cardsToCardData,
@@ -28,30 +32,109 @@ export interface ServerAIConfig {
   randomness: number;
 }
 
+/**
+ * Pacing for a bot's visible moves.
+ *
+ * Named rather than scattered magic numbers: the client paces a bot turn with
+ * its own constants (`client/lib/ai-timing.ts`), and these are the server-side
+ * equivalent meant to feel deliberate without slowing a table down.
+ */
+export const AI_PACING = {
+  /** Pause after laying melds, before laying off onto the table. */
+  AFTER_MELDS_MS: 300,
+  /** Pause between individual lay-off moves. */
+  BETWEEN_ADDITIONS_MS: 200,
+  /** Pause after skipping a meld, before the discard. */
+  BEFORE_DISCARD_MS: 100,
+} as const;
+
+/**
+ * Stable 32-bit seed from a room id.
+ *
+ * Bots keep their randomness injected (`seededRng`) so the same game replays
+ * identically; `Math.random` made an AI report impossible to reproduce.
+ */
+function hashSeed(value: string): number {
+  let hash = 2166136261;
+  for (let i = 0; i < value.length; i++) {
+    hash ^= value.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return hash >>> 0;
+}
+
 export class ServerAIManager {
   private aiPlayers = new Map<number, AIPlayer>();
   private config: ServerAIConfig;
   private actionHistory: Map<number, OpponentActionEntry[]> = new Map();
+  /** Monotonic sequence for opponent actions, so a worker can skip replays. */
+  private actionSeq = 0;
+  /** Room this manager belongs to; used to key per-seat worker state. */
+  readonly roomId?: string;
+  /** Seed for the seat RNGs, so a room's bots replay identically. */
+  private readonly randomSeed: number;
+  /**
+   * Per-seat difficulty. A room's bots can have different tiers chosen in the
+   * lobby, so difficulty is resolved per player index with `config.difficulty`
+   * as the fallback.
+   */
+  private difficulties = new Map<number, AIDifficulty>();
 
   constructor(
     config?: Partial<ServerAIConfig>,
     private pool?: AIWorkerPool,
+    roomId?: string,
   ) {
+    this.roomId = roomId;
+    this.randomSeed = hashSeed(roomId ?? "no-room");
+    const difficulty = config?.difficulty ?? AIDifficulty.EXPERT;
     this.config = {
-      difficulty: config?.difficulty ?? AIDifficulty.EXPERT,
+      difficulty,
       thinkDelay: config?.thinkDelay ?? 0,
-      randomness: config?.randomness ?? 0.05,
+      // Derived from the tier unless the caller overrides it, so a per-seat
+      // tier means the same thing here as it does offline.
+      randomness: config?.randomness ?? randomnessForDifficulty(difficulty),
     };
   }
 
-  /** Call when starting a game – creates AIs for all bot players */
-  initialize(botIndices: number[]): void {
+  /**
+   * Call when starting a game – creates AIs for all bot players.
+   *
+   * `difficulties` is optional so existing callers keep working; a seat without
+   * an entry uses `config.difficulty`.
+   */
+  initialize(
+    botIndices: number[],
+    difficulties: ReadonlyMap<number, AIDifficulty> = new Map(),
+  ): void {
     this.aiPlayers.clear();
     this.actionHistory.clear();
+    this.difficulties = new Map(difficulties);
     for (const idx of botIndices) {
-      this.aiPlayers.set(idx, new AIPlayer(this.config));
+      this.aiPlayers.set(idx, new AIPlayer(this.aiConfigFor(idx)));
       this.actionHistory.set(idx, []);
     }
+  }
+
+  /** Difficulty for a seat: its own tier if one was chosen, else the default. */
+  difficultyFor(playerIndex: number): AIDifficulty {
+    return this.difficulties.get(playerIndex) ?? this.config.difficulty;
+  }
+
+  /** Jitter for a seat, derived from its own tier. */
+  private randomnessFor(playerIndex: number): number {
+    return randomnessForDifficulty(this.difficultyFor(playerIndex));
+  }
+
+  private aiConfigFor(playerIndex: number): ServerAIConfig {
+    const difficulty = this.difficultyFor(playerIndex);
+    return {
+      ...this.config,
+      difficulty,
+      // A per-seat tier must also bring its own randomness; otherwise an EASY
+      // bot would decide with EXPERT-level confidence.
+      randomness: randomnessForDifficulty(difficulty),
+    };
   }
 
   /** Number of AI players currently registered (observability/diagnostics). */
@@ -61,7 +144,10 @@ export class ServerAIManager {
   // Lazy getter: creates AI on demand for any player index (bot or human)
   private getOrCreateAI(playerIndex: number): AIPlayer {
     if (!this.aiPlayers.has(playerIndex)) {
-      this.aiPlayers.set(playerIndex, new AIPlayer(this.config));
+      this.aiPlayers.set(
+        playerIndex,
+        new AIPlayer(this.aiConfigFor(playerIndex)),
+      );
       this.actionHistory.set(playerIndex, []);
     }
     return this.aiPlayers.get(playerIndex)!;
@@ -88,8 +174,12 @@ export class ServerAIManager {
       ai.updateOpponentModel(actorIndex, action, card, melds);
     }
 
-    // NEW: Record action for worker replay (skip self — one player doesn't model itself)
-    const entry: OpponentActionEntry = { actorIndex, action };
+    // Record action for worker replay (skip self — one player doesn't model itself)
+    const entry: OpponentActionEntry = {
+      seq: ++this.actionSeq,
+      actorIndex,
+      action,
+    };
     if (cardData) entry.card = { ...cardData };
     if (meldsData) entry.melds = meldsData.map((m) => m.map((c) => ({ ...c })));
 
@@ -102,6 +192,32 @@ export class ServerAIManager {
           history.splice(0, history.length - OPPONENT_ACTION_HISTORY_LIMIT);
         }
       }
+    }
+  }
+
+  /**
+   * Place (or decline) the bot's opening "I will win this round" bet.
+   *
+   * Cheap and self-limiting: the window only opens on each player's first turn,
+   * and the decision is skipped once a bet exists.
+   */
+  private async decidePrediction(
+    remi: IRemiGame,
+    playerIndex: number,
+    ai: AIPlayer,
+  ): Promise<void> {
+    try {
+      if (!remi.isPredictionWindowOpen?.()) return;
+      if (remi.hasPredicted?.(playerIndex)) return;
+
+      // Await it: the bet has to land while the window is open, and the window
+      // closes as soon as the turn advances.
+      const shouldBet = await ai.shouldPredictWin(remi, playerIndex);
+      if (shouldBet) remi.registerPrediction?.(playerIndex);
+      else remi.skipPrediction?.(playerIndex);
+    } catch (err) {
+      logger.warn({ err, playerIndex }, "AI prediction decision failed");
+      remi.skipPrediction?.(playerIndex);
     }
   }
 
@@ -120,6 +236,11 @@ export class ServerAIManager {
     // ends (and force/round-over paths) still use the full broadcast.
     const delta = broadcastDelta ?? broadcast;
 
+    // --- PREDICTION ("guess the round") ---
+    // Humans decide this on their first turn; online bots used to be auto-passed
+    // because nothing asked them, so they never competed for the bonus.
+    await this.decidePrediction(remi, playerIndex, ai);
+
     // --- DRAW PHASE ---
     const handSizeBeforeDraw = remi.getPlayerHand(playerIndex).length;
 
@@ -135,6 +256,8 @@ export class ServerAIManager {
       remi.forceMeldPhase?.(playerIndex);
       delta();
     } else {
+      // `thinkDelay` is the per-manager pacing knob (0 by default); the
+      // constants above pace the steps inside the turn.
       await this.delay(this.config.thinkDelay);
       const discardPileBeforeDraw = remi.getDiscardPile();
       const topDiscardBeforeDraw =
@@ -146,9 +269,14 @@ export class ServerAIManager {
         const snapshot = extractFullTurnTaskData(
           remi,
           playerIndex,
-          this.config.difficulty,
-          this.config.randomness,
+          this.difficultyFor(playerIndex),
+          this.randomnessFor(playerIndex),
           this.actionHistory.get(playerIndex),
+          {
+            roomId: this.roomId,
+            opponentActionSeq: this.actionSeq,
+            randomSeed: this.randomSeed,
+          },
         );
         const result = await this.pool.exec(snapshot);
         if (!("drawFromDiscard" in result))
@@ -277,7 +405,7 @@ export class ServerAIManager {
           logger.error({ playerIndex }, "AI layDownMelds returned false");
         } else {
           delta();
-          await this.delay(300);
+          await this.delay(AI_PACING.AFTER_MELDS_MS);
           const meldsData = plan.meldsToLay.map((meld) =>
             meld.map((c) => ({
               id: c.id,
@@ -416,7 +544,7 @@ export class ServerAIManager {
       );
       if (ok) {
         delta();
-        await this.delay(200);
+        await this.delay(AI_PACING.BETWEEN_ADDITIONS_MS);
       } else {
         logger.warn({
           playerIndex,
@@ -436,13 +564,30 @@ export class ServerAIManager {
       return { roundOver: false };
     }
 
+    // The plan must use the card taken from the discard pile — the engine will
+    // not let us discard while it is unused, so a plan that ignores it cannot
+    // finish the turn. The planner enforces this up front; this is the net for
+    // anything that slips through (a stale worker result, a failover).
     if (drawnCardId && freshHand.some((c) => c.id === drawnCardId)) {
       const undone = remi.undoLastDrawFromDiscard(playerIndex);
       if (undone) {
         logger.warn(
           { playerIndex, drawnCardId },
-          "AI recovery: discard-drawn card was unused — undoing draw",
+          "AI recovery: discard-drawn card was unused — undoing the draw",
         );
+        // Replacing the draw with a deck draw keeps the hand at its normal
+        // size. Undoing alone would leave the bot a card short and quietly
+        // shrink its hand every time this fired.
+        const redrawn = remi.drawCard(playerIndex);
+        if (!redrawn) {
+          logger.error(
+            { playerIndex },
+            "AI recovery: deck draw failed after undoing the discard draw",
+          );
+          remi.forceNextTurn?.("ai_recovery_draw_failed");
+          broadcast();
+          return { roundOver: false };
+        }
         freshHand = remi.getPlayerHand(playerIndex);
         if (freshHand.length === 0) {
           remi.forceNextTurn?.("ai_empty_hand_after_undo");
@@ -473,7 +618,7 @@ export class ServerAIManager {
       const skipOk = remi.skipMeld?.(playerIndex) ?? false;
       if (!skipOk) remi.forceDiscardPhase?.(playerIndex);
       delta();
-      await this.delay(100);
+      await this.delay(AI_PACING.BEFORE_DISCARD_MS);
     }
 
     // --- DISCARD the server‑side card ---

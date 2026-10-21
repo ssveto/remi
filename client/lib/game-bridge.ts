@@ -10,6 +10,7 @@
 // Keeping it in one tiny module is deliberate — it is the only thing both
 // sides import, so it must stay free of Phaser and of the shell's code.
 import type { NetworkManager } from "./network-manager";
+import type { AIDifficulty } from "@shared/index";
 
 /** What a game scene needs to start. Mirrors `GameSceneLaunchData`. */
 export interface GameLaunchOptions {
@@ -20,6 +21,8 @@ export interface GameLaunchOptions {
     maxPlayers?: number;
     rounds?: number;
     aiCount?: number;
+    /** Bot skill tier chosen on the setup screen. */
+    aiDifficulty?: AIDifficulty;
     predictionEnabled?: boolean;
   };
 }

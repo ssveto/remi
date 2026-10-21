@@ -35,7 +35,12 @@ import {
 } from "./auth/socket-token";
 import { requireAuth } from "./middleware/auth";
 import { verify, sign } from "./auth/jwt";
-import { createError, ErrorCode } from "../../shared/index";
+import {
+  createError,
+  ErrorCode,
+  PROTOCOL_VERSION,
+  PROTOCOL_MISMATCH_PREFIX,
+} from "../../shared/index";
 import { sanitizeChatMessage, sanitizePlayerName } from "./utils/sanitize";
 import {
   servePrecompressed,
@@ -194,7 +199,24 @@ export function createGameApp() {
       return next(new Error("Too many connections from this IP"));
     }
 
-    // 3. Authentication & token validation (runs BEFORE incrementing connection counters)
+    // 3. Protocol revision check. Assets are ETag-cached, so an old bundle can
+    // keep running against a new server after a deploy; reject it here with a
+    // message the client turns into "reload", instead of letting it fail later
+    // on a field that changed shape.
+    const clientProtocol = socket.handshake.auth?.protocolVersion;
+    if (clientProtocol !== PROTOCOL_VERSION) {
+      logger.warn(
+        {
+          socketId: socket.id,
+          clientProtocol,
+          serverProtocol: PROTOCOL_VERSION,
+        },
+        "Rejected socket with mismatched protocol version",
+      );
+      return next(new Error(`${PROTOCOL_MISMATCH_PREFIX}:${PROTOCOL_VERSION}`));
+    }
+
+    // 4. Authentication & token validation (runs BEFORE incrementing connection counters)
     const token = socket.handshake.auth?.token as string | undefined;
     if (token) {
       try {
@@ -217,7 +239,7 @@ export function createGameApp() {
       socket.data.isGuest = true;
     }
 
-    // 4. Record successful connection count & register cleanup
+    // 5. Record successful connection count & register cleanup
     ipConnectionCounts.set(ip, count + 1);
 
     socket.on("disconnect", () => {
@@ -296,6 +318,7 @@ export function createGameApp() {
     const pool = gameServer.aiWorkerPool;
     res.json({
       ...gameServer.getStats(),
+      protocol: gameServer.getProtocolStats(),
       uptimeSeconds: Math.round(process.uptime()),
       memory: process.memoryUsage(),
       aiPool: pool

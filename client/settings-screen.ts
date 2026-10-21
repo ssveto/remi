@@ -28,6 +28,7 @@ import { processAvatarImage } from "./lib/avatar-processor";
 import { getActivePalette, hex, uiColors } from "./lib/palette";
 import { setOverlayOpen } from "./lib/overlay-state";
 import { isValidAvatarUrl } from "./lib/utils";
+import { computePanelSize } from "./lib/panel-size";
 import {
   escapeHtml,
   formatMatchDate,
@@ -196,6 +197,11 @@ export function createSettingsScreen(
     heading.hidden = true;
 
     body = el("div", "settings-body");
+
+    // The dialog itself takes initial focus (see `open`). A div is only
+    // focusable with an explicit tabindex, and `-1` keeps it out of tab order
+    // while still allowing programmatic focus.
+    shell.tabIndex = -1;
 
     const header = el("header", "settings-header");
     header.append(title, heading);
@@ -548,21 +554,15 @@ export function createSettingsScreen(
    * than viewport and the tabs ride up over the title.
    */
   function panelSize(reserve = 0): { width: number; height: number } {
-    const width = Math.round(window.innerWidth * 0.7);
-    let height = Math.round(window.innerHeight * 0.6);
-
     const header = root?.querySelector<HTMLElement>(".settings-header");
-    if (header) {
-      const available = Math.round(
-        window.innerHeight -
-          header.getBoundingClientRect().bottom -
-          reserve -
-          16,
-      );
-      if (available > 160) height = Math.min(height, available);
-    }
-
-    return { width, height };
+    return computePanelSize({
+      viewportWidth: window.innerWidth,
+      viewportHeight: window.innerHeight,
+      // A landscape phone has almost no height to spare, so the measured
+      // header position matters more than the percentage default.
+      headerBottom: header?.getBoundingClientRect().bottom,
+      reserve,
+    });
   }
 
   function panelShell(inner: string, reserve = 0): HTMLElement {
@@ -850,9 +850,13 @@ export function createSettingsScreen(
       setState("main");
       window.addEventListener("keydown", onKeyDown);
       window.addEventListener("resize", onResize);
-      root
-        .querySelector<HTMLElement>(".settings-input")
-        ?.focus({ preventScroll: true });
+
+      // Focus the dialog, never a text field. Focusing the first `.settings-input`
+      // put the caret in the display-name box the moment the screen opened, so
+      // on a phone the keyboard covered the settings and on desktop the field
+      // looked pre-selected. Focusing the container still makes the screen
+      // reachable by keyboard and lets Tab move into the form.
+      root.focus({ preventScroll: true });
     },
 
     close(): void {

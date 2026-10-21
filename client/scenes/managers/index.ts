@@ -8,7 +8,7 @@ export type {
   SelectionValidation,
 } from "./HandManager";
 
-export { MeldManager, MELD_CONFIG } from "./MeldManager";
+export { MeldManager, MELD_CONFIG, OPPONENT_MELD_CONFIG } from "./MeldManager";
 export type {
   PlayerMeld,
   MeldManagerConfig,

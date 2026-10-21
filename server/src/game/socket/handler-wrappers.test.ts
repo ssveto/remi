@@ -12,6 +12,7 @@ import { ErrorCode } from "../../../../shared";
 import { SocketRateLimiter } from "../socket-rate-limiter";
 import logger from "../../utils/logger";
 import { createHandlerWrappers } from "./handler-wrappers";
+import { ActionDedupe } from "./action-dedupe";
 
 function makeSocket(id = "s1") {
   return { id, data: {}, emit: jest.fn() } as any;
@@ -135,6 +136,224 @@ describe("createHandlerWrappers", () => {
     );
 
     expect(handler).toHaveBeenCalledWith(socket, { roomId: "R" }, buffer);
+  });
+
+  describe("wrapActionHandler replay protection", () => {
+    type AckFn = (result: Record<string, unknown>) => void;
+
+    function actionWrappers(handler: any, dedupe: ActionDedupe) {
+      const rateLimiter = { consume: jest.fn(async () => true) };
+      const socket = makeSocket();
+      const wrappers = createHandlerWrappers(
+        { rateLimiter: rateLimiter as never, emitError: jest.fn(), dedupe },
+        socket,
+      );
+      return wrappers.wrapActionHandler(
+        "discardCard",
+        handler as never,
+      ) as unknown as (
+        data: { requestId: string },
+        cb?: (ack: unknown) => void,
+      ) => Promise<void>;
+    }
+
+    it("answers a retried request without running the handler again", async () => {
+      const dedupe = new ActionDedupe();
+      const handler = jest.fn((_sock, _data, ack: AckFn) => {
+        ack({ ok: true, version: 9 });
+      });
+      const run = actionWrappers(handler, dedupe);
+
+      const first = jest.fn();
+      await run({ requestId: "req-1" }, first);
+
+      const second = jest.fn();
+      await run({ requestId: "req-1" }, second);
+
+      // A retried discard must not remove a second card.
+      expect(handler).toHaveBeenCalledTimes(1);
+      expect(second).toHaveBeenCalledWith({
+        requestId: "req-1",
+        ok: true,
+        version: 9,
+      });
+    });
+
+    it("replays a remembered rejection too", async () => {
+      const dedupe = new ActionDedupe();
+      const handler = jest.fn((_sock, _data, ack: AckFn) => {
+        ack({ ok: false, code: "WRONG_PHASE", message: "no" });
+      });
+      const run = actionWrappers(handler, dedupe);
+
+      await run({ requestId: "req-2" }, jest.fn());
+      const retry = jest.fn();
+      await run({ requestId: "req-2" }, retry);
+
+      expect(handler).toHaveBeenCalledTimes(1);
+      expect(retry).toHaveBeenCalledWith({
+        requestId: "req-2",
+        ok: false,
+        code: "WRONG_PHASE",
+        message: "no",
+      });
+    });
+
+    it("treats a different request id as a new action", async () => {
+      const dedupe = new ActionDedupe();
+      const handler = jest.fn((_sock, _data, ack: AckFn) => ack({ ok: true }));
+
+      const run = actionWrappers(handler, dedupe);
+      await run({ requestId: "req-3" }, jest.fn());
+      await run({ requestId: "req-4" }, jest.fn());
+
+      expect(handler).toHaveBeenCalledTimes(2);
+    });
+
+    it("does not dedupe reordering, which is idempotent and spammy", async () => {
+      const dedupe = new ActionDedupe();
+      const rateLimiter = { consume: jest.fn(async () => true) };
+      const socket = makeSocket();
+      const wrappers = createHandlerWrappers(
+        { rateLimiter: rateLimiter as never, emitError: jest.fn(), dedupe },
+        socket,
+      );
+      const handler = jest.fn((_sock, _data, ack: AckFn) => ack({ ok: true }));
+      const run = wrappers.wrapActionHandler(
+        "reorderHand",
+        handler as never,
+      ) as unknown as (
+        data: { requestId: string },
+        cb: (ack: unknown) => void,
+      ) => Promise<void>;
+
+      await run({ requestId: "same" }, jest.fn());
+      await run({ requestId: "same" }, jest.fn());
+
+      expect(handler).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe("wrapActionHandler", () => {
+    it("acks success with the request id and the produced version", async () => {
+      const emitError = jest.fn();
+      const rateLimiter = { consume: jest.fn(async () => true) };
+      const socket = makeSocket();
+      const wrappers = createHandlerWrappers(
+        { rateLimiter: rateLimiter as never, emitError },
+        socket,
+      );
+      const callback = jest.fn();
+
+      await wrappers.wrapActionHandler<{ requestId?: string; cardId: string }>(
+        "discardCard",
+        (sock, _data, ack) => {
+          expect(sock).toBe(socket);
+          ack({ ok: true, version: 42 });
+        },
+      )({ cardId: "c1", requestId: "req-7" }, callback);
+
+      expect(callback).toHaveBeenCalledWith({
+        requestId: "req-7",
+        ok: true,
+        version: 42,
+      });
+      // Success is not an error.
+      expect(emitError).not.toHaveBeenCalled();
+    });
+
+    it("acks a rejection without also emitting the legacy ERROR", async () => {
+      const emitError = jest.fn();
+      const rateLimiter = { consume: jest.fn(async () => true) };
+      const socket = makeSocket();
+      const wrappers = createHandlerWrappers(
+        { rateLimiter: rateLimiter as never, emitError },
+        socket,
+      );
+      const callback = jest.fn();
+
+      await wrappers.wrapActionHandler("discardCard", (_sock, _data, ack) => {
+        ack({ ok: false, code: ErrorCode.CARD_NOT_IN_HAND, message: "nope" });
+      })({ requestId: "req-8" }, callback);
+
+      expect(callback).toHaveBeenCalledWith({
+        requestId: "req-8",
+        ok: false,
+        code: ErrorCode.CARD_NOT_IN_HAND,
+        message: "nope",
+      });
+      // The ack is the answer; a second delivery would double-handle the
+      // rejection on the client (duplicate message, duplicate resync).
+      expect(emitError).not.toHaveBeenCalled();
+    });
+
+    it("still emits the legacy ERROR when the client sent no ack callback", async () => {
+      const emitError = jest.fn();
+      const rateLimiter = { consume: jest.fn(async () => true) };
+      const socket = makeSocket();
+      const wrappers = createHandlerWrappers(
+        { rateLimiter: rateLimiter as never, emitError },
+        socket,
+      );
+
+      await wrappers.wrapActionHandler("discardCard", (_sock, _data, ack) => {
+        ack({ ok: false, code: ErrorCode.WRONG_PHASE });
+      })({ requestId: "req-9" }, undefined);
+
+      expect(emitError).toHaveBeenCalledTimes(1);
+      expect(emitError).toHaveBeenCalledWith(
+        socket,
+        expect.objectContaining({ code: ErrorCode.WRONG_PHASE }),
+      );
+    });
+
+    it("acks RATE_LIMIT_EXCEEDED without running the handler", async () => {
+      const rateLimiter = { consume: jest.fn(async () => false) };
+      const socket = makeSocket();
+      const wrappers = createHandlerWrappers(
+        { rateLimiter: rateLimiter as never, emitError: jest.fn() },
+        socket,
+      );
+      const handler = jest.fn();
+      const callback = jest.fn();
+
+      await wrappers.wrapActionHandler("drawCard", handler as never)(
+        { requestId: "req-1" },
+        callback,
+      );
+
+      expect(handler).not.toHaveBeenCalled();
+      expect(callback).toHaveBeenCalledWith(
+        expect.objectContaining({
+          requestId: "req-1",
+          ok: false,
+          code: ErrorCode.RATE_LIMIT_EXCEEDED,
+        }),
+      );
+    });
+
+    it("acks INTERNAL_SERVER_ERROR when the handler throws", async () => {
+      jest.spyOn(logger, "error").mockImplementation(() => undefined as never);
+      const rateLimiter = { consume: jest.fn(async () => true) };
+      const socket = makeSocket();
+      const wrappers = createHandlerWrappers(
+        { rateLimiter: rateLimiter as never, emitError: jest.fn() },
+        socket,
+      );
+      const callback = jest.fn();
+
+      await wrappers.wrapActionHandler("drawCard", () => {
+        throw new Error("boom");
+      })({ requestId: "req-2" }, callback);
+
+      expect(callback).toHaveBeenCalledWith(
+        expect.objectContaining({
+          requestId: "req-2",
+          ok: false,
+          code: ErrorCode.INTERNAL_SERVER_ERROR,
+        }),
+      );
+    });
   });
 
   it("throttles rejection warnings to one per socket per window", () => {

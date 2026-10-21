@@ -15,6 +15,11 @@ This is an npm-workspaces monorepo with three packages:
 | `shared` | `shared/` | TypeScript                               | Game engine, AI, validation, types, constants shared by both |
 
 - The **server owns all game state**. The client renders and sends intents.
+- Every gameplay action is **acknowledged** (`ActionAck`), so the client never
+  infers success from a later state broadcast. State payloads are **wire
+  encoded** with a cumulative card dictionary, and reconnects receive one atomic
+  `GAME_SYNC` instead of a broadcast plus a client request. See
+  [`docs/protocol.md`](docs/protocol.md).
 - The **shared package is the single source of truth** for the game rules and
   AI. The `client/lib/*.ts` files are thin re-exports of `shared/` so both
   sides run identical logic.

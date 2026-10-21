@@ -302,31 +302,24 @@ describe("AIPlayer.score helpers", () => {
 });
 
 describe("AIPlayer.trackSeenCard tracking", () => {
-  test("decrements remaining counts but never below zero", () => {
+  test("records seen cards by suit and value", () => {
     const ai = makeAI();
-    const key = "1-HEART";
-    expect(ai.deckCardsRemaining.get(key)).toBe(2);
-    ai.trackSeenCard(c("HEART", 1, "a1"));
-    expect(ai.deckCardsRemaining.get(key)).toBe(1);
-    ai.trackSeenCard(c("HEART", 1, "a2"));
-    expect(ai.deckCardsRemaining.get(key)).toBe(0);
-    ai.trackSeenCard(c("HEART", 1, "a3"));
-    expect(ai.deckCardsRemaining.get(key)).toBe(0);
+    ai.trackSeenCard(c("HEART", 8, "h8"));
+    expect(ai.seenCards.get("8-HEART")).toBeDefined();
   });
 
-  test("resetTracking restores the full deck model", () => {
+  test("jokers share one bucket", () => {
+    const ai = makeAI();
+    ai.trackSeenCard(c("JOKER_RED", 14, "j1"));
+    ai.trackSeenCard(c("JOKER_BLACK", 14, "j2"));
+    expect(ai.seenCards.size).toBe(1);
+  });
+
+  test("resetTracking forgets everything", () => {
     const ai = makeAI();
     ai.trackSeenCard(c("HEART", 1, "a1"));
     ai.resetTracking();
-    expect(ai.deckCardsRemaining.get("1-HEART")).toBe(2);
-    expect(ai.deckCardsRemaining.get("JOKER")).toBe(4);
     expect(ai.seenCards.size).toBe(0);
-  });
-
-  test("jokers share a single remaining bucket", () => {
-    const ai = makeAI();
-    ai.trackSeenCard(c("JOKER_RED", 14, "j1"));
-    expect(ai.deckCardsRemaining.get("JOKER")).toBe(3);
   });
 });
 
@@ -375,15 +368,6 @@ describe("AIPlayer discard selection", () => {
     expect(ai.selectBestDiscardAdvanced([h5, h6], [h5, h6], dangerous).id).toBe(
       "h5",
     );
-  });
-
-  test("selectCardFromMelds prefers the lowest-value non-joker", () => {
-    const h5 = c("HEART", 5, "h5");
-    const king = c("SPADE", 13, "k");
-    const joker = c("JOKER_RED", 14, "j");
-    expect(ai.selectCardFromMelds([[h5, king, joker]]).id).toBe("h5");
-    // All jokers → jokers are the last resort.
-    expect(ai.selectCardFromMelds([[joker]]).id).toBe("j");
   });
 });
 
@@ -465,7 +449,6 @@ describe("AIPlayer.determineMeldsToLay", () => {
     totalScore: 18,
     deadwoodValue: 2,
     canGoOut: false,
-    turnsToWin: 5,
     ...over,
   });
 
@@ -550,7 +533,6 @@ describe("AIPlayer.isBetterSolution", () => {
     totalScore: 0,
     deadwoodValue: 15,
     canGoOut: false,
-    turnsToWin: 1,
     ...over,
   });
 
@@ -608,7 +590,6 @@ describe("AIPlayer.updateOpponentModel", () => {
     ai.updateOpponentModel(2, "pick_discard", c("HEART", 8, "h8"));
     const model = ai.opponentModels.get(2)!;
     expect(model.pickedFromDiscard).toHaveLength(1);
-    expect(model.likelyHas.get("8-HEART")).toBe(100);
     expect(model.likelyNeeds.get("7-HEART")).toBeGreaterThan(0);
   });
 

@@ -13,7 +13,8 @@ import {
   it,
   jest,
 } from "@jest/globals";
-import { SocketEvent } from "../../shared";
+import { SocketEvent, encodeGameState } from "../../shared";
+import type { GameStateUpdate } from "../../shared/types/socket-events";
 import type { NetworkManager as NetworkManagerType } from "../lib/network-manager";
 
 // The client runs under ts-jest's ESM preset, where plain jest.mock does not
@@ -285,7 +286,7 @@ describe("NetworkManager", () => {
       const errors: any[] = [];
       net.on(SocketEvent.ERROR, (e: any) => errors.push(e));
 
-      net.drawCard();
+      net.drawCard("req-1");
 
       expect(socket.emissions(SocketEvent.DRAW_CARD)).toHaveLength(0);
       expect(errors[0]?.code).toBe("NETWORK_DISCONNECTED");
@@ -295,10 +296,13 @@ describe("NetworkManager", () => {
       const { net, socket } = await connectedManager();
       socket.fire(SocketEvent.ROOM_JOINED, { roomId: "ROOM1", playerId: "p1" });
 
-      net.drawCard();
+      const ok = net.drawCard("req-1");
 
+      expect(ok).toBe("sent");
+      // The room and player are derived server-side; only the correlation id
+      // travels with the action.
       expect(socket.emissions(SocketEvent.DRAW_CARD)).toEqual([
-        [{ roomId: "ROOM1" }],
+        [{ requestId: "req-1" }],
       ]);
     });
 
@@ -306,25 +310,24 @@ describe("NetworkManager", () => {
       const { net, socket } = await connectedManager();
       socket.fire(SocketEvent.ROOM_JOINED, { roomId: "ROOM1", playerId: "p1" });
 
-      net.discardCard("card-9");
-      net.layMelds([["a", "b", "c"]]);
-      net.skipMeld();
-      net.addCardToMeld("card-9", "owner-2", 1);
+      net.discardCard("req-1", "card-9");
+      net.layMelds("req-2", [["a", "b", "c"]]);
+      net.skipMeld("req-3");
+      net.addCardToMeld("req-4", "card-9", "owner-2", 1);
 
       expect(socket.emissions(SocketEvent.DISCARD_CARD)).toEqual([
-        [{ roomId: "ROOM1", cardId: "card-9" }],
+        [{ requestId: "req-1", cardId: "card-9" }],
       ]);
       expect(socket.emissions(SocketEvent.LAY_MELDS)).toEqual([
-        [{ roomId: "ROOM1", melds: [["a", "b", "c"]] }],
+        [{ requestId: "req-2", melds: [["a", "b", "c"]] }],
       ]);
       expect(socket.emissions(SocketEvent.SKIP_MELD)).toEqual([
-        [{ roomId: "ROOM1", playerId: "p1" }],
+        [{ requestId: "req-3" }],
       ]);
       expect(socket.emissions(SocketEvent.ADD_TO_MELD)).toEqual([
         [
           {
-            roomId: "ROOM1",
-            playerId: "p1",
+            requestId: "req-4",
             cardId: "card-9",
             meldOwner: "owner-2",
             meldIndex: 1,
@@ -337,11 +340,108 @@ describe("NetworkManager", () => {
       const { net, socket } = await connectedManager();
       socket.fire(SocketEvent.ROOM_JOINED, { roomId: "ROOM1", playerId: "p1" });
 
-      net.undoSpecialDraw();
+      net.undoSpecialDraw("req-9");
 
       expect(socket.emissions(SocketEvent.UNDO_SPECIAL_DRAW)).toEqual([
-        [{ roomId: "ROOM1" }],
+        [{ requestId: "req-9" }],
       ]);
+    });
+  });
+
+  describe("intent queue", () => {
+    it("holds one action while offline and replays it on reconnect", async () => {
+      const { net, socket } = await connectedManager();
+      socket.fire(SocketEvent.ROOM_JOINED, { roomId: "ROOM1", playerId: "p1" });
+
+      // Socket drops.
+      socket.connected = false;
+      socket.fire("disconnect", "transport close");
+
+      const ack = jest.fn();
+      const result = net.discardCard("req-offline", "card-9", ack);
+
+      expect(result).toBe("queued");
+      expect(net.hasPendingIntent()).toBe(true);
+      expect(socket.emissions(SocketEvent.DISCARD_CARD)).toHaveLength(0);
+
+      // Reconnect: the queued intent goes out with its original request id.
+      socket.connected = true;
+      socket.fire("connect");
+
+      expect(net.hasPendingIntent()).toBe(false);
+      const sent = socket.emissions(SocketEvent.DISCARD_CARD);
+      expect(sent).toHaveLength(1);
+      expect(sent[0][0]).toEqual({
+        requestId: "req-offline",
+        cardId: "card-9",
+      });
+
+      // The stored callback still receives the ack.
+      (sent[0][1] as (a: unknown) => void)({
+        requestId: "req-offline",
+        ok: true,
+      });
+      expect(ack).toHaveBeenCalledWith(expect.objectContaining({ ok: true }));
+    });
+
+    it("refuses a second action while one is already queued", async () => {
+      const { net, socket } = await connectedManager();
+      socket.fire(SocketEvent.ROOM_JOINED, { roomId: "ROOM1", playerId: "p1" });
+      socket.connected = false;
+      socket.fire("disconnect", "transport close");
+
+      net.drawCard("req-1");
+      const second = net.discardCard("req-2", "card-9");
+
+      expect(second).toBe("rejected");
+      expect(net.hasPendingIntent()).toBe(true);
+    });
+
+    it("drops an intent that has been waiting too long", async () => {
+      const { net, socket } = await connectedManager();
+      socket.fire(SocketEvent.ROOM_JOINED, { roomId: "ROOM1", playerId: "p1" });
+      socket.connected = false;
+      socket.fire("disconnect", "transport close");
+
+      const errors: any[] = [];
+      net.on(SocketEvent.ERROR, (e: any) => errors.push(e));
+
+      net.drawCard("req-old");
+      // Advance past the intent TTL.
+      const realNow = Date.now;
+      const now = realNow();
+      Date.now = () => now + 20_000;
+      try {
+        socket.connected = true;
+        socket.fire("connect");
+      } finally {
+        Date.now = realNow;
+      }
+
+      expect(socket.emissions(SocketEvent.DRAW_CARD)).toHaveLength(0);
+      expect(net.hasPendingIntent()).toBe(false);
+      expect(errors.at(-1)?.code).toBe("ACK_TIMEOUT");
+    });
+
+    it("replays after ROOM_JOINED when reconnect maps the player first", async () => {
+      const { net, socket } = await connectedManager();
+      socket.fire(SocketEvent.ROOM_JOINED, { roomId: "ROOM1", playerId: "p1" });
+      socket.connected = false;
+      socket.fire("disconnect", "transport close");
+
+      // Offline action never leaves.
+      net.skipMeld("req-rejoin");
+      expect(socket.emissions(SocketEvent.SKIP_MELD)).toHaveLength(0);
+
+      // Reconnect: connect fires before the server knows who we are.
+      socket.connected = true;
+      socket.fire("connect");
+      socket.fire(SocketEvent.ROOM_JOINED, {
+        roomId: "ROOM1",
+        playerId: "p1",
+      });
+
+      expect(socket.emissions(SocketEvent.SKIP_MELD)).toHaveLength(1);
     });
   });
 
@@ -362,7 +462,7 @@ describe("NetworkManager", () => {
       expect(net.getLastGameState()).toBe(state);
     });
 
-    it("back-fills myHand onto a state update using the cached MY_HAND_UPDATE", async () => {
+    it("keeps the hand as a separate slice instead of patching it into state", async () => {
       const { net, socket } = await connectedManager();
       const received = jest.fn();
       net.on(SocketEvent.GAME_STATE_UPDATE, received);
@@ -374,14 +474,122 @@ describe("NetworkManager", () => {
         version: 3,
       });
 
-      // State arrives without a private hand → it must be back-filled.
+      // State arrives without a private hand → it must stay absent, so what we
+      // cache is exactly what the server said.
       const state: any = { phase: "DRAW", players: [], currentPlayerId: "p1" };
       socket.fire(SocketEvent.GAME_STATE_UPDATE, state);
 
       expect(received).toHaveBeenCalledTimes(1);
-      const forwarded = received.mock.calls[0][0] as any;
-      expect(forwarded.myHand).toEqual(hand);
-      expect(forwarded.drewFinishingCard).toBe(true);
+      expect((received.mock.calls[0][0] as any).myHand).toBeUndefined();
+      expect(net.getLastHand()).toEqual({
+        myHand: hand,
+        drewFinishingCard: true,
+        version: 3,
+      });
+    });
+  });
+
+  describe("wire decoding", () => {
+    function card(id: string) {
+      return { id, suit: "HEART" as const, value: 10, isFaceUp: true };
+    }
+
+    function state(version: number): GameStateUpdate {
+      return {
+        currentPlayerId: "p1",
+        currentPlayerName: "P1",
+        phase: "MELD" as GameStateUpdate["phase"],
+        cumulativeScores: [],
+        version,
+        currentRound: 1,
+        totalRounds: 3,
+        players: [
+          {
+            id: "p1",
+            name: "P1",
+            handSize: 1,
+            hasOpened: true,
+            melds: [[card("m1"), card("m2"), card("m3")]],
+            isCurrentPlayer: true,
+            isConnected: true,
+            score: 0,
+            predictionStreak: 0,
+            avatarUrl: "/a/p1.webp",
+          },
+        ],
+        drawPileSize: 40,
+        discardPileTop: card("d1"),
+        finishingCard: null,
+        finishingCardDrawn: false,
+        predictionRevealed: false,
+        turnNumber: 1,
+        gameStartTime: 0,
+      };
+    }
+
+    it("decodes encoded state and reuses the card dictionary", async () => {
+      const { net, socket } = await connectedManager();
+      const received: any[] = [];
+      net.on(SocketEvent.GAME_STATE_UPDATE, (s: any) => received.push(s));
+
+      const first = encodeGameState(state(1), { full: true });
+      socket.fire(SocketEvent.GAME_STATE_UPDATE, first);
+
+      expect(received[0].version).toBe(1);
+      expect(received[0].players[0].melds[0][0]).toEqual(card("m1"));
+      expect(received[0].players[0].avatarUrl).toBe("/a/p1.webp");
+
+      // A later broadcast carries no card definitions and no avatar.
+      const second = encodeGameState(state(2), {
+        knownCards: new Set(first.cards.map((c) => c.id)),
+        includeAvatars: false,
+      });
+      expect(second.cards).toHaveLength(0);
+      socket.fire(SocketEvent.GAME_STATE_UPDATE, second);
+
+      expect(received[1].version).toBe(2);
+      expect(received[1].players[0].melds[0][2]).toEqual(card("m3"));
+      expect(received[1].players[0].avatarUrl).toBe("/a/p1.webp");
+    });
+
+    it("forwards GAME_SYNC as one payload with the private hand", async () => {
+      const { net, socket } = await connectedManager();
+      const received: any[] = [];
+      net.on(SocketEvent.GAME_SYNC, (p: any) => received.push(p));
+
+      const hand = [card("h1")];
+      // The sync is one encoded payload: full dictionary, private hand included.
+      const syncState = {
+        ...state(5),
+        // The server sends this flag with the state, and the client has to
+        // surface it from the same payload as the hand.
+        drewFinishingCard: true,
+      };
+      const encoded = encodeGameState(syncState, {
+        full: true,
+        myHand: hand,
+      });
+      socket.fire(SocketEvent.GAME_SYNC, encoded);
+
+      expect(received).toHaveLength(1);
+      expect(received[0].state.players[0].id).toBe("p1");
+      expect(received[0].state.myHand).toEqual(hand);
+      expect(received[0].hand.myHand).toEqual(hand);
+      // The cached slices are available for a scene restart.
+      expect(net.getLastGameState()!.version).toBe(5);
+      expect(net.getLastHand()!.drewFinishingCard).toBe(true);
+    });
+
+    it("asks for a resync when the dictionary has drifted", async () => {
+      const { net, socket } = await connectedManager();
+      const resync = jest.fn();
+      net.on("sync_required", resync);
+
+      const encoded = encodeGameState(state(1), { full: true });
+      encoded.players[0].melds[0][0] = "unknown-id";
+      socket.fire(SocketEvent.GAME_STATE_UPDATE, encoded);
+
+      expect(resync).toHaveBeenCalledTimes(1);
     });
   });
 

@@ -3,6 +3,7 @@ import * as Phaser from "phaser";
 import { Card } from "../../lib/card";
 import { CardData, GamePhase } from "../../../shared/types/socket-events";
 import { DEPTHS, CARD_WIDTH, CARD_HEIGHT } from "../common";
+import { snapPx, snapTweenPosition } from "./hand-layout";
 
 // =============================================================================
 // CONSTANTS
@@ -230,6 +231,7 @@ export class DragDropManager {
         y: origY,
         duration: 150,
         ease: "Back.easeOut",
+        onUpdate: () => snapTweenPosition(cardGO),
       });
     } else {
       cardGO.setPosition(origX, origY);
@@ -311,9 +313,13 @@ export class DragDropManager {
     this.isDragging = true;
 
     this.scene.tweens.killTweensOf(gameObject);
-    // Store original position for snap-back
-    gameObject.setData("origX", gameObject.x);
-    gameObject.setData("origY", gameObject.y);
+    // Store original position for snap-back. Snapped here rather than at each
+    // consumer: this is the card's resting slot, and every path that puts it
+    // back (animated snap-back, the immediate one, the multiplayer handler and
+    // the two undo dialogs) reassigns these values verbatim. A fractional
+    // origin would leave the card permanently off the pixel grid.
+    gameObject.setData("origX", snapPx(gameObject.x));
+    gameObject.setData("origY", snapPx(gameObject.y));
     gameObject.setData("wasDropped", false);
 
     // Bring to front while dragging
@@ -333,7 +339,12 @@ export class DragDropManager {
   ): void {
     if (!this.isDragEnabled) return;
 
-    gameObject.setPosition(dragX, dragY);
+    // Snap to whole canvas pixels. Cards are drawn 1:1 from a NEAREST atlas, so
+    // a fractional position makes the GPU duplicate and drop texels; the pattern
+    // changes with every pointer sample, which is the crawling, muddy edge
+    // visible while a card is moved. The pointer itself reports fractions of a
+    // canvas pixel, so this also keeps the card from jittering sub-pixel.
+    gameObject.setPosition(snapPx(dragX), snapPx(dragY));
   }
 
   private onDragEnd(

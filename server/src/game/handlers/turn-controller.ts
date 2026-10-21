@@ -51,6 +51,13 @@ export class TurnController {
     }
   }
 
+  /**
+   * Arm the turn deadline for the current player, if one applies.
+   *
+   * This also publishes the deadline to the client (via the game state) so the
+   * UI can count down. It must run *before* the state broadcast that starts the
+   * turn, otherwise the countdown would be one broadcast behind.
+   */
   armTurnTimer(roomId: string): void {
     // Always cancel any previously-armed turn timer first. This method
     // early-returns for bots / AI-controlled turns; without clearing here a
@@ -61,12 +68,28 @@ export class TurnController {
     const gameState = this.deps.gameStates.get(roomId);
     const room = this.deps.roomManager.getRoom(roomId);
     if (!gameState || !room) return;
-    if (room.getHumanConnectedPlayerCount() === 0) return;
+
+    // No timer, no countdown: clear any deadline left from a previous turn.
+    const clearDeadline = (): void => gameState.setTurnDeadline(null);
+
+    if (room.getHumanConnectedPlayerCount() === 0) {
+      clearDeadline();
+      return;
+    }
     const currentPlayerId =
       gameState.playerOrderIds[gameState.currentPlayerIndexValue];
     const player = room.getPlayer(currentPlayerId);
-    if (!player || player.isBot) return;
-    if (room.shouldAIControlPlayer(currentPlayerId)) return;
+    if (!player || player.isBot) {
+      clearDeadline();
+      return;
+    }
+    if (room.shouldAIControlPlayer(currentPlayerId)) {
+      clearDeadline();
+      return;
+    }
+
+    const deadline = Date.now() + GAME_CONFIG.TURN_TIMEOUT;
+    gameState.setTurnDeadline(deadline);
 
     this.deps.timers.schedule(
       `turn_timeout_${roomId}`,
@@ -107,6 +130,7 @@ export class TurnController {
 
     const result = gameState.forceDiscardForTimeout(currentPlayerId);
     if (result.roundOver && result.winner) {
+      gameState.setTurnDeadline(null);
       this.deps.broadcastGameState(roomId);
       this.deps.handleRoundEnd(
         roomId,

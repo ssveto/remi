@@ -9,21 +9,23 @@ export interface GameContextDeps {
   roomManager: RoomManager;
   gameStates: Map<string, ServerGameState>;
   sockets: SocketRegistry;
-  emitError(socket: Socket, error: ReturnType<typeof createError>): void;
 }
 
 /**
- * Resolve and authorise the caller of a game action.
+ * Resolve the caller of a game action.
  *
  * Repairs a stale socket mapping from `socket.data.playerId` (set by a
- * successful REJOIN_ROOM), verifies the player is in the claimed room, and
- * requires an active game. Emits the same errors as the former
- * GameServer.getGameContext().
+ * successful REJOIN_ROOM) and derives the room from the authenticated socket.
+ * Gameplay requests no longer carry a room id, so a stale client cannot aim an
+ * action at a table it is not sitting at.
+ *
+ * Failures are *returned*, not emitted: ack-based callers answer the action,
+ * while legacy callers emit the ERROR event themselves.
  */
 export function createGameContextResolver(
   deps: GameContextDeps,
-): (socket: Socket, roomId: string) => GameContextResult {
-  return (socket: Socket, roomId: string): GameContextResult => {
+): (socket: Socket, roomId?: string) => GameContextResult {
+  return (socket: Socket, roomId?: string): GameContextResult => {
     let playerId = deps.sockets.getPlayerId(socket.id);
 
     // Defensive: if the explicit map is missing but the socket still knows
@@ -33,27 +35,33 @@ export function createGameContextResolver(
     }
 
     if (!playerId) {
-      deps.emitError(socket, createError(ErrorCode.PLAYER_NOT_FOUND));
-      return { playerId: null, gameState: null };
+      return {
+        playerId: null,
+        gameState: null,
+        error: createError(ErrorCode.PLAYER_NOT_FOUND),
+      };
     }
 
     const actualRoomId = deps.roomManager.getRoomIdForPlayer(playerId);
-    if (!actualRoomId || actualRoomId !== roomId) {
-      deps.emitError(
-        socket,
-        createError(ErrorCode.UNAUTHORIZED, "Not a member of this room"),
-      );
-      return { playerId: null, gameState: null };
+    if (!actualRoomId || (roomId !== undefined && actualRoomId !== roomId)) {
+      return {
+        playerId: null,
+        gameState: null,
+        error: createError(ErrorCode.UNAUTHORIZED, "Not a member of this room"),
+      };
     }
 
-    const gameState = deps.gameStates.get(roomId);
-    deps.roomManager.getRoom(roomId)?.updateActivity();
+    const gameState = deps.gameStates.get(actualRoomId);
+    deps.roomManager.getRoom(actualRoomId)?.updateActivity();
 
     if (!gameState) {
-      deps.emitError(socket, createError(ErrorCode.GAME_NOT_STARTED));
-      return { playerId: null, gameState: null };
+      return {
+        playerId: null,
+        gameState: null,
+        error: createError(ErrorCode.GAME_NOT_STARTED),
+      };
     }
 
-    return { playerId, gameState };
+    return { playerId, gameState, roomId: actualRoomId };
   };
 }

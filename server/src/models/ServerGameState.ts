@@ -54,6 +54,12 @@ export class ServerGameState {
   private phase: GamePhase = GamePhase.DRAW;
   private turnNumber: number = 0;
   private gameStartedAt: number;
+  /**
+   * When the server will force the current turn to end, or null when the current
+   * player is AI-controlled. Owned by the turn controller and published with the
+   * state so the client can render a countdown.
+   */
+  private turnDeadline: number | null = null;
 
   // Round system
   private currentRound: number = 1;
@@ -833,6 +839,15 @@ export class ServerGameState {
       this.incrementVersion();
       return { success: true };
     }
+    // An unopened player must keep a card (see MoveValidator.canDiscard): with
+    // one card left there is nothing legal to shed, so the turn just passes
+    // instead of stranding them with an empty hand.
+    if (hand.length === 1 && !this.playersOpened.has(playerId)) {
+      this.nextTurn();
+      this.incrementVersion();
+      return { success: true };
+    }
+
     const [card] = hand.splice(Math.floor(Math.random() * hand.length), 1);
     this.discardPile.push(card);
 
@@ -1104,6 +1119,8 @@ export class ServerGameState {
       version: this.version,
       turnNumber: this.turnNumber,
       gameStartTime: this.gameStartedAt,
+      turnDeadline: this.turnDeadline ?? undefined,
+      serverTime: Date.now(),
     };
   }
 
@@ -1133,7 +1150,18 @@ export class ServerGameState {
       discardCardDrawnId: this.drewFromDiscard ? this.discardCardDrawnId : null,
       jokerDiscardPending: this.jokerDiscardPending,
       changedPlayer: this.getPlayerStateForClient(playerId, currentPlayerId),
+      turnDeadline: this.turnDeadline ?? undefined,
+      serverTime: Date.now(),
     };
+  }
+
+  /** Publish (or clear) the deadline for the current turn. */
+  setTurnDeadline(deadline: number | null): void {
+    this.turnDeadline = deadline;
+  }
+
+  getTurnDeadline(): number | null {
+    return this.turnDeadline;
   }
 
   /**
@@ -1674,6 +1702,19 @@ export class ServerGameState {
     return (
       this.turnNumber < this.playerOrder.length && !this.predictionRevealed
     );
+  }
+
+  /** Whether this player has already made (or declined) their bet. */
+  hasPredicted(playerId: string): boolean {
+    return this.roundPredictions.has(playerId);
+  }
+
+  /** Explicitly decline the bet, mirroring the client's "skip". */
+  skipPrediction(playerId: string): void {
+    if (!this.isPredictionWindowOpen()) return;
+    if (!this.roundPredictions.has(playerId)) {
+      this.roundPredictions.set(playerId, false);
+    }
   }
 
   isPredictionRevealed(): boolean {

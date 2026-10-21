@@ -12,6 +12,7 @@ process.env.TRUST_PROXY_HOPS = "1";
 process.env.MAX_SOCKET_CONNECTIONS_PER_IP = "1";
 
 const { createGameApp } = require("../setup-server");
+const { PROTOCOL_VERSION } = require("../../../shared");
 const { ENV } = require("../config/env");
 
 export {};
@@ -33,7 +34,11 @@ function makeSocket(opts: { ip?: string; xff?: string } = {}): FakeSocket {
   const headers: Record<string, string> = {};
   if (opts.xff !== undefined) headers["x-forwarded-for"] = opts.xff;
   return {
-    handshake: { address: opts.ip ?? "127.0.0.1", auth: {}, headers },
+    handshake: {
+      address: opts.ip ?? "127.0.0.1",
+      auth: { protocolVersion: PROTOCOL_VERSION },
+      headers,
+    },
     request: { headers },
     data: {},
     on: jest.fn(),

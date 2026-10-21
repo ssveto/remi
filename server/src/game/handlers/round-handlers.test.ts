@@ -62,7 +62,6 @@ describe("RoundHandlers", () => {
     h.sockets.setMapping("socket-1", "socket-1");
 
     h.actionHandlers.handleDiscardCard(socket as any, {
-      roomId: "ABC123",
       cardId: "card-1",
     });
 
@@ -122,7 +121,6 @@ describe("RoundHandlers", () => {
     h.sockets.setMapping("socket-1", "socket-1");
 
     h.actionHandlers.handleDiscardCard(socket as any, {
-      roomId: "ABC123",
       cardId: "card-1",
     });
 
@@ -172,7 +170,6 @@ describe("RoundHandlers", () => {
     h.sockets.setMapping("socket-1", "socket-1");
 
     h.actionHandlers.handleDiscardCard(socket as any, {
-      roomId: "ABC123",
       cardId: "card-1",
     });
     jest.advanceTimersByTime(3000);
@@ -205,12 +202,11 @@ describe("RoundHandlers", () => {
       const gameState = createMockGameState();
 
       (h.roomManager.getRoom as jest.Mock).mockReturnValue(room);
+      (h.roomManager.getRoomIdForPlayer as jest.Mock).mockReturnValue("ABC123");
       h.gameStates.set("ABC123", gameState as any);
       h.sockets.setMapping("socket-1", "socket-1");
 
-      h.roundHandlers.handleStartNewRound(socket as any, {
-        roomId: "ABC123",
-      });
+      h.roundHandlers.handleStartNewRound(socket as any);
 
       expect(gameState.startNewRound).toHaveBeenCalled();
       expect(h.io.emit).toHaveBeenCalledWith(
@@ -229,11 +225,10 @@ describe("RoundHandlers", () => {
       };
 
       (h.roomManager.getRoom as jest.Mock).mockReturnValue(room);
+      (h.roomManager.getRoomIdForPlayer as jest.Mock).mockReturnValue("ABC123");
       h.sockets.setMapping("socket-2", "socket-2");
 
-      h.roundHandlers.handleStartNewRound(socket as any, {
-        roomId: "ABC123",
-      });
+      h.roundHandlers.handleStartNewRound(socket as any);
 
       expect(socket.emit).toHaveBeenCalledWith(
         SocketEvent.ERROR,
@@ -256,12 +251,11 @@ describe("RoundHandlers", () => {
       });
 
       (h.roomManager.getRoom as jest.Mock).mockReturnValue(room);
+      (h.roomManager.getRoomIdForPlayer as jest.Mock).mockReturnValue("ABC123");
       h.gameStates.set("ABC123", gameState as any);
       h.sockets.setMapping("socket-1", "socket-1");
 
-      h.roundHandlers.handleStartNewRound(socket as any, {
-        roomId: "ABC123",
-      });
+      h.roundHandlers.handleStartNewRound(socket as any);
 
       expect(h.io.to).toHaveBeenCalledWith("ABC123");
       expect(h.io.emit).toHaveBeenCalledWith(

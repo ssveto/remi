@@ -1,11 +1,24 @@
 import type { Socket } from "socket.io";
 import { ErrorCode, createError } from "../../../../shared";
+import type { ActionAck } from "../../../../shared/types/socket-events";
 import logger, { withCorrelation } from "../../utils/logger";
 import type { SocketRateLimiter } from "../socket-rate-limiter";
+import type { ActionDedupe } from "./action-dedupe";
+import type { ProtocolMetrics } from "../protocol-metrics";
+
+/**
+ * Actions that are idempotent by nature and therefore not worth remembering.
+ * A reorder applied twice lands on the same order.
+ */
+const NON_DEDUPED_ACTIONS: ReadonlySet<string> = new Set(["reorderHand"]);
 
 export interface HandlerWrapperDeps {
   rateLimiter: SocketRateLimiter;
   emitError: (socket: Socket, error: ReturnType<typeof createError>) => void;
+  /** Shared across connections so a retry on a new socket is recognised. */
+  dedupe?: ActionDedupe;
+  /** Optional protocol counters (ack failures, replays). */
+  metrics?: ProtocolMetrics;
 }
 
 /**
@@ -105,5 +118,110 @@ export function createHandlerWrappers(
     };
   };
 
-  return { wrapHandler, wrapHandlerCallback, wrapHandlerWithBinary };
+  /**
+   * Wrap a gameplay action so it always acknowledges its outcome.
+   *
+   * Every gameplay emit carries a `requestId` and gets exactly one `ActionAck`
+   * back: success with the produced state version, or a rejection with the
+   * error code. The client no longer has to infer success from a later state
+   * broadcast, so an optimistic UI change can be rolled back precisely.
+   *
+   * A client that sends no ack callback still gets the legacy ERROR event, so
+   * older bundles keep working during a deploy window.
+   */
+  const wrapActionHandler = <T extends { requestId?: string }>(
+    event: string,
+    handler: (
+      socket: Socket,
+      data: T,
+      ack: (result: Omit<ActionAck, "requestId">) => void,
+    ) => void | Promise<void>,
+  ) => {
+    return async (data: T, callback?: (ack: ActionAck) => void) => {
+      return withCorrelation(socket.id, async () => {
+        logger.debug({ event, socketId: socket.id }, `INCOMING ${event}`);
+
+        const requestId = data?.requestId ?? "";
+        const playerKey = socket.data.playerId ?? socket.id;
+        const dedupe = NON_DEDUPED_ACTIONS.has(event) ? undefined : deps.dedupe;
+
+        const acknowledge = (result: Omit<ActionAck, "requestId">): void => {
+          if (callback) {
+            // The ack is the authoritative answer: the client shows the message
+            // and decides whether to resync. Emitting the legacy ERROR as well
+            // would deliver the same rejection twice.
+            callback({ requestId, ...result });
+            return;
+          }
+          // No ack callback (an older bundle, or a non-JS client): keep the
+          // legacy ERROR event so a failure is still reported.
+          if (!result.ok) {
+            deps.emitError(
+              socket,
+              createError(
+                (result.code as ErrorCode) ?? ErrorCode.UNKNOWN_ERROR,
+                result.message,
+              ),
+            );
+          }
+        };
+
+        // Every action is answered exactly once, and remembered so a retry of
+        // the same intent is answered instead of applied again.
+        const ack = (result: Omit<ActionAck, "requestId">): void => {
+          if (!result.ok) {
+            deps.metrics?.recordAckFailure(
+              (result.code as string) ?? ErrorCode.UNKNOWN_ERROR,
+            );
+          }
+          dedupe?.remember(playerKey, requestId, result);
+          acknowledge(result);
+        };
+
+        // A retried intent (the client lost the socket mid-action) must not run
+        // twice: a discard replayed would remove a second card. Re-send the
+        // original outcome instead.
+        const replay = dedupe?.recall(playerKey, requestId);
+        if (replay) {
+          logger.info(
+            { event, socketId: socket.id, requestId },
+            "Replaying ack for a retried action",
+          );
+          deps.metrics?.recordAckReplay();
+          acknowledge(replay.result as Omit<ActionAck, "requestId">);
+          return;
+        }
+
+        if (!(await deps.rateLimiter.consume(event, socket))) {
+          ack({
+            ok: false,
+            code: ErrorCode.RATE_LIMIT_EXCEEDED,
+            message: "Too many actions, slow down",
+          });
+          return;
+        }
+
+        try {
+          await handler(socket, data, ack);
+        } catch (error) {
+          logger.error(
+            { error, event, socketId: socket.id },
+            `❌ CRASH in handler for ${event}`,
+          );
+          ack({
+            ok: false,
+            code: ErrorCode.INTERNAL_SERVER_ERROR,
+            message: "Internal server error",
+          });
+        }
+      });
+    };
+  };
+
+  return {
+    wrapHandler,
+    wrapHandlerCallback,
+    wrapHandlerWithBinary,
+    wrapActionHandler,
+  };
 }

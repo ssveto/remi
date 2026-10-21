@@ -6,6 +6,7 @@
 // restoreTurnState() API (which is also used by the client's undo feature).
 import { Remi } from "./remi";
 import { Card } from "./card";
+import { AIDifficulty, randomnessForDifficulty } from "./ai-player";
 import { GameEventType } from "./game-event";
 import { GamePhase } from "../types/game-state.types";
 import type { Suit } from "../types/card-data.types";
@@ -55,6 +56,26 @@ function find(
   if (!match) throw new Error(`Card ${value}-${suit} not in hand`);
   return match;
 }
+
+describe("randomnessForDifficulty", () => {
+  it("makes weaker tiers play less predictably", () => {
+    const easy = randomnessForDifficulty(AIDifficulty.EASY);
+    const medium = randomnessForDifficulty(AIDifficulty.MEDIUM);
+    const hard = randomnessForDifficulty(AIDifficulty.HARD);
+    const expert = randomnessForDifficulty(AIDifficulty.EXPERT);
+
+    expect(easy).toBeGreaterThan(medium);
+    expect(medium).toBeGreaterThan(hard);
+    expect(hard).toBeGreaterThan(expert);
+    expect(expert).toBeGreaterThan(0);
+  });
+
+  it("is stable per tier, so both managers agree", () => {
+    expect(randomnessForDifficulty(AIDifficulty.HARD)).toBe(
+      randomnessForDifficulty(AIDifficulty.HARD),
+    );
+  });
+});
 
 describe("Remi.newGame", () => {
   it("deals, sets the finishing card, and emits start/turn events", () => {
@@ -379,6 +400,26 @@ describe("Remi.addCardToMeld", () => {
     expect(remi.getPlayerHand(0)).toHaveLength(2);
   });
 
+  it("refuses to add the only card left in hand (must keep one to discard)", () => {
+    const remi = remiInTurn([card("SPADE", 10, "s10")], {
+      opened: [true, false],
+      melds: [
+        [
+          card("HEART", 10, "h10"),
+          card("DIAMOND", 10, "d10"),
+          card("CLUB", 10, "c10"),
+        ],
+      ],
+    });
+
+    const s10 = find(remi, 0, "SPADE", 10);
+    // Attaching it would leave an empty hand in MELD phase: no discard, no
+    // turn end. Going out must always happen through a discard.
+    expect(remi.addCardToMeld(0, s10, 0, 0)).toBe(false);
+    expect(remi.getPlayerHand(0)).toHaveLength(1);
+    expect(remi.getState().phase).toBe(GamePhase.MELD);
+  });
+
   it("replaces a joker with the card it stands for and returns the joker", () => {
     const remi = remiInTurn(
       [card("HEART", 8, "h8"), card("CLUB", 9, "spare")],
@@ -602,6 +643,22 @@ describe("Remi accessors & undo snapshot", () => {
     const before = remi.getState().drawPileSize;
     expect(remi.peekDeckCard()).not.toBeNull();
     expect(remi.getState().drawPileSize).toBe(before);
+  });
+
+  it("peekDeckCard returns the card the next draw will actually deal", () => {
+    const remi = new Remi();
+    remi.newGame(2);
+    // Player 0 is the dealer and already holds the extra card; hand the turn
+    // to player 1 so a draw is legal.
+    remi.endTurn();
+
+    const peeked = remi.peekDeckCard();
+    expect(peeked).not.toBeNull();
+
+    expect(remi.drawCard(1)).toBe(true);
+    expect(remi.getPlayerHand(1).some((card) => card.id === peeked!.id)).toBe(
+      true,
+    );
   });
 
   it("restoreTurnState installs hand, melds, phase, finishing card, and opened flags", () => {

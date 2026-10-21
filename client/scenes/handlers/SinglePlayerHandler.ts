@@ -31,7 +31,6 @@ import {
   HAND_LAYOUT,
   PlayerMeld,
 } from "../managers";
-import { AIDifficulty } from "lib/ai-player";
 import {
   GamePhase,
   MoveValidator,
@@ -42,6 +41,7 @@ import {
   calculateHandPenalty as calculateHandPenaltyShared,
 } from "@shared/index";
 import { SinglePlayerUndo } from "../../lib/single-player-undo";
+import { snapPx, snapTweenPosition } from "../managers/hand-layout";
 
 // =============================================================================
 // TYPES
@@ -127,7 +127,6 @@ export interface GameSceneInterface {
 export interface SinglePlayerConfig {
   numPlayers?: number;
   numRounds?: number; // ADD
-  aiDifficulty?: AIDifficulty; // ADD (import AIDifficulty if needed)
   /** Enable the "guess the round" prediction bet (defaults to on). */
   predictionEnabled?: boolean;
   layout: {
@@ -400,10 +399,11 @@ export class SinglePlayerHandler {
       // Animate the card to discard pile
       this.gameScene.tweens.add({
         targets: cardGO,
-        x: width * this.config.layout.DISCARD_PILE.x,
-        y: height * this.config.layout.DISCARD_PILE.y,
+        x: snapPx(width * this.config.layout.DISCARD_PILE.x),
+        y: snapPx(height * this.config.layout.DISCARD_PILE.y),
         duration: 150,
         ease: "Power2",
+        onUpdate: () => snapTweenPosition(cardGO),
         onComplete: () => {
           // Show the discarded card on the pile
           if (this.gameScene.discardPileSprite) {

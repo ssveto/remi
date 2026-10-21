@@ -1,11 +1,8 @@
 import type { Socket } from "socket.io";
-import {
-  ErrorCode,
-  MyHandUpdatePayload,
-  SocketEvent,
-  createError,
-} from "../../../../shared";
+import { ErrorCode, SocketEvent, createError } from "../../../../shared";
+import type { GameError } from "../../../../shared";
 import type {
+  ActionAck,
   AddToMeldRequest,
   ChatMessageRequest,
   DiscardCardRequest,
@@ -22,14 +19,21 @@ import logger from "../../utils/logger";
 import { sanitizeChatMessage } from "../../utils/sanitize";
 import type { GameContextResult } from "./types";
 
+/** Reply for one gameplay action; always sent by the socket wrapper. */
+export type ActionReply = (result: Omit<ActionAck, "requestId">) => void;
+
 export interface ActionHandlerDeps {
   roomManager: RoomManager;
   gameStates: Map<string, ServerGameState>;
   aiManagers: Map<string, ServerAIManager>;
   sockets: SocketRegistry;
   broadcaster: GameBroadcaster;
-  getGameContext(socket: Socket, roomId: string): GameContextResult;
+  getGameContext(socket: Socket, roomId?: string): GameContextResult;
   broadcastGameState(roomId: string): void;
+  /** Mid-turn patch: shared scalars + the acting player's public state. */
+  broadcastGameDelta(roomId: string, actorPlayerId: string): void;
+  /** Push the acting player's private hand after a delta-tracked action. */
+  sendHandUpdate(roomId: string, playerId: string): void;
   handleRoundEnd(
     roomId: string,
     winnerId: string,
@@ -41,152 +45,181 @@ export interface ActionHandlerDeps {
 
 /**
  * Gameplay action handlers: draw/discard, melds, hand reordering, undo and chat.
- * Bodies are a 1:1 move from the former GameServer methods.
+ *
+ * Every gameplay handler answers its action exactly once: success carries the
+ * state version the action produced, failure carries the error code. Handlers
+ * never emit ERROR themselves — the socket wrapper turns a failed ack into the
+ * legacy ERROR event for clients that did not send an ack callback.
  */
 export class ActionHandlers {
   constructor(private readonly deps: ActionHandlerDeps) {}
 
-  handleDrawCard(socket: Socket, data: DrawCardRequest): void {
-    const { playerId, gameState } = this.deps.getGameContext(
-      socket,
-      data.roomId,
-    );
-    if (!playerId || !gameState) return;
+  // ===========================================================================
+  // DRAW
+  // ===========================================================================
 
-    const result = gameState.drawCard(playerId);
+  handleDrawCard(
+    socket: Socket,
+    data: DrawCardRequest,
+    reply?: ActionReply,
+  ): void {
+    const context = this.deps.getGameContext(socket);
+    if (!this.requireContext(socket, context, reply)) return;
+    const { playerId, gameState, roomId } = context;
+
+    const result = gameState!.drawCard(playerId!);
 
     if (!result.success) {
-      this.deps.broadcaster.emitToSocket(
-        socket,
-        SocketEvent.ERROR,
-        result.error ?? createError(ErrorCode.UNKNOWN_ERROR),
-      );
+      this.reject(socket, reply, result.error);
       return;
     }
 
-    this.deps.broadcastGameState(data.roomId);
-    const aiManager = this.deps.aiManagers.get(data.roomId);
+    // A draw only changes the drawing player's hand size, the phase and the
+    // pile size — all of which a delta carries.
+    this.deps.broadcastGameDelta(roomId!, playerId!);
+    this.deps.sendHandUpdate(roomId!, playerId!);
+    this.succeed(reply, gameState!);
+
+    const aiManager = this.deps.aiManagers.get(roomId!);
     if (aiManager) {
-      const actorIndex = gameState.playerOrderIds.indexOf(playerId);
+      const actorIndex = gameState!.playerOrderIds.indexOf(playerId!);
       aiManager.notifyOpponentAction(actorIndex, "draw_deck");
     }
   }
 
-  handleDrawFromDiscard(socket: Socket, data: DrawCardRequest): void {
-    const { playerId, gameState } = this.deps.getGameContext(
-      socket,
-      data.roomId,
-    );
-    if (!playerId || !gameState) return;
+  handleDrawFromDiscard(
+    socket: Socket,
+    data: DrawCardRequest,
+    reply?: ActionReply,
+  ): void {
+    const context = this.deps.getGameContext(socket);
+    if (!this.requireContext(socket, context, reply)) return;
+    const { playerId, gameState, roomId } = context;
 
-    const result = gameState.drawFromDiscard(playerId);
+    const result = gameState!.drawFromDiscard(playerId!);
 
     if (!result.success) {
-      this.deps.broadcaster.emitToSocket(
-        socket,
-        SocketEvent.ERROR,
-        result.error ?? createError(ErrorCode.UNKNOWN_ERROR),
-      );
+      this.reject(socket, reply, result.error);
       return;
     }
 
-    this.deps.broadcastGameState(data.roomId);
-    const aiManager = this.deps.aiManagers.get(data.roomId);
+    this.deps.broadcastGameDelta(roomId!, playerId!);
+    this.deps.sendHandUpdate(roomId!, playerId!);
+    this.succeed(reply, gameState!);
+
+    const aiManager = this.deps.aiManagers.get(roomId!);
     if (aiManager) {
-      const actorIndex = gameState.playerOrderIds.indexOf(playerId);
+      const actorIndex = gameState!.playerOrderIds.indexOf(playerId!);
       aiManager.notifyOpponentAction(actorIndex, "pick_discard", result.card);
     }
   }
 
-  handleTakeFinishingCard(socket: Socket, data: DrawCardRequest): void {
-    const { playerId, gameState } = this.deps.getGameContext(
-      socket,
-      data.roomId,
-    );
-    if (!playerId || !gameState) return;
+  handleTakeFinishingCard(
+    socket: Socket,
+    _data: DrawCardRequest,
+    reply?: ActionReply,
+  ): void {
+    const context = this.deps.getGameContext(socket);
+    if (!this.requireContext(socket, context, reply)) return;
+    const { playerId, gameState, roomId } = context;
 
-    const result = gameState.takeFinishingCard(playerId);
+    const result = gameState!.takeFinishingCard(playerId!);
 
     if (!result.success) {
-      this.deps.broadcaster.emitToSocket(
-        socket,
-        SocketEvent.ERROR,
-        result.error ?? createError(ErrorCode.UNKNOWN_ERROR),
-      );
+      this.reject(socket, reply, result.error);
       return;
     }
 
-    this.deps.broadcastGameState(data.roomId);
+    // The finishing card itself disappears from the table, so this stays a full
+    // broadcast (a delta has no finishing-card fields).
+    this.deps.broadcastGameState(roomId!);
+    this.succeed(reply, gameState!);
   }
 
-  handleDiscardCard(socket: Socket, data: DiscardCardRequest): void {
-    const { playerId, gameState } = this.deps.getGameContext(
-      socket,
-      data.roomId,
-    );
-    if (!playerId || !gameState) return;
+  // ===========================================================================
+  // DISCARD
+  // ===========================================================================
 
-    const result = gameState.discardCard(playerId, data.cardId);
-
-    if (!result.success) {
-      this.deps.broadcaster.emitToSocket(
+  handleDiscardCard(
+    socket: Socket,
+    data: DiscardCardRequest,
+    reply?: ActionReply,
+  ): void {
+    if (!data || typeof data.cardId !== "string") {
+      this.reject(
         socket,
-        SocketEvent.ERROR,
-        result.error ?? createError(ErrorCode.UNKNOWN_ERROR),
+        reply,
+        createError(ErrorCode.INVALID_INPUT, "invalid discard payload"),
       );
       return;
     }
 
-    const aiManager = this.deps.aiManagers.get(data.roomId);
+    const context = this.deps.getGameContext(socket);
+    if (!this.requireContext(socket, context, reply)) return;
+    const { playerId, gameState, roomId } = context;
+
+    const result = gameState!.discardCard(playerId!, data.cardId);
+
+    if (!result.success) {
+      this.reject(socket, reply, result.error);
+      return;
+    }
+
+    const aiManager = this.deps.aiManagers.get(roomId!);
     if (aiManager) {
-      const actorIndex = gameState.playerOrderIds.indexOf(playerId);
+      const actorIndex = gameState!.playerOrderIds.indexOf(playerId!);
       aiManager.notifyOpponentAction(actorIndex, "discard", result.card);
     }
 
     // Check if predictions were just revealed (all first turns complete)
-    if (gameState.isPredictionRevealed()) {
+    if (gameState!.isPredictionRevealed()) {
       this.deps.broadcaster.emitToRoom(
-        data.roomId,
+        roomId!,
         SocketEvent.PREDICTION_REVEAL,
-        gameState.getPredictionRevealData(),
+        gameState!.getPredictionRevealData(),
       );
     }
 
-    // Check for round end (not necessarily game end)
+    // A discard normally ends the turn, so the rest of the table needs the new
+    // current player, phase and piles: full snapshot.
     if (result.roundOver && result.winner) {
-      this.deps.broadcastGameState(data.roomId);
+      this.deps.broadcastGameState(roomId!);
+      this.succeed(reply, gameState!);
       this.deps.handleRoundEnd(
-        data.roomId,
+        roomId!,
         result.winner,
         result.usedFinishingCard ?? false,
         result.openedAndFinished ?? false,
       );
-
       return;
     }
 
-    this.deps.broadcastGameState(data.roomId);
+    this.deps.broadcastGameState(roomId!);
+    this.succeed(reply, gameState!);
+
     // Don't advance AI turn if a joker bonus discard is pending
     if (!result.jokerDiscardBonus) {
-      this.deps.checkAndRunAITurn(data.roomId);
+      this.deps.checkAndRunAITurn(roomId!);
     }
   }
 
-  handleUndoSpecialDraw(socket: Socket, data: { roomId: string }): void {
-    const { playerId, gameState } = this.deps.getGameContext(
-      socket,
-      data.roomId,
-    );
-    if (!playerId || !gameState) return;
+  // ===========================================================================
+  // MELDS
+  // ===========================================================================
 
-    const result = gameState.undoSpecialDraw(playerId);
+  handleUndoSpecialDraw(
+    socket: Socket,
+    _data: unknown,
+    reply?: ActionReply,
+  ): void {
+    const context = this.deps.getGameContext(socket);
+    if (!this.requireContext(socket, context, reply)) return;
+    const { playerId, gameState, roomId } = context;
+
+    const result = gameState!.undoSpecialDraw(playerId!);
 
     if (!result.success) {
-      this.deps.broadcaster.emitToSocket(
-        socket,
-        SocketEvent.ERROR,
-        result.error ?? createError(ErrorCode.UNKNOWN_ERROR),
-      );
+      this.reject(socket, reply, result.error);
       return;
     }
 
@@ -194,21 +227,25 @@ export class ActionHandlers {
       type:
         result.undoType === "DISCARD" ? "DRAW_FROM_DISCARD" : "FINISHING_CARD",
     });
-    this.deps.broadcastGameState(data.roomId);
+    this.deps.broadcastGameState(roomId!);
+    this.succeed(reply, gameState!);
   }
 
-  handleLayMelds(socket: Socket, data: LayMeldsRequest): void {
+  handleLayMelds(
+    socket: Socket,
+    data: LayMeldsRequest,
+    reply?: ActionReply,
+  ): void {
     if (
       !data ||
-      typeof data.roomId !== "string" ||
       !Array.isArray(data.melds) ||
       !data.melds.every(
         (m) => Array.isArray(m) && m.every((c) => typeof c === "string"),
       )
     ) {
-      this.deps.broadcaster.emitToSocket(
+      this.reject(
         socket,
-        SocketEvent.ERROR,
+        reply,
         createError(
           ErrorCode.INVALID_INPUT,
           "melds must be an array of card-id arrays",
@@ -217,29 +254,28 @@ export class ActionHandlers {
       return;
     }
 
-    const { playerId, gameState } = this.deps.getGameContext(
-      socket,
-      data.roomId,
-    );
-    if (!playerId || !gameState) return;
+    const context = this.deps.getGameContext(socket);
+    if (!this.requireContext(socket, context, reply)) return;
+    const { playerId, gameState, roomId } = context;
 
-    const wasOpened = gameState.hasPlayerOpened(playerId);
-    const result = gameState.layMelds(playerId, data.melds);
+    const wasOpened = gameState!.hasPlayerOpened(playerId!);
+    const result = gameState!.layMelds(playerId!, data.melds);
 
     if (!result.success) {
-      this.deps.broadcaster.emitToSocket(
-        socket,
-        SocketEvent.ERROR,
-        result.error ?? createError(ErrorCode.UNKNOWN_ERROR),
-      );
+      this.reject(socket, reply, result.error);
       return;
     }
 
-    this.deps.broadcastGameState(data.roomId);
+    // Laying melds changes only the acting player's public state (melds,
+    // hand size, opened flag) — the other players' melds and the turn are
+    // untouched, so a delta is sufficient.
+    this.deps.broadcastGameDelta(roomId!, playerId!);
+    this.deps.sendHandUpdate(roomId!, playerId!);
+    this.succeed(reply, gameState!);
 
-    const aiManager = this.deps.aiManagers.get(data.roomId);
+    const aiManager = this.deps.aiManagers.get(roomId!);
     if (aiManager) {
-      const actorIndex = gameState.playerOrderIds.indexOf(playerId);
+      const actorIndex = gameState!.playerOrderIds.indexOf(playerId!);
       aiManager.notifyOpponentAction(
         actorIndex,
         "lay_melds",
@@ -252,59 +288,54 @@ export class ActionHandlers {
     }
   }
 
-  handleSkipMeld(socket: Socket, data: { roomId: string }): void {
-    const { playerId, gameState } = this.deps.getGameContext(
-      socket,
-      data.roomId,
-    );
-    if (!playerId || !gameState) return;
+  handleSkipMeld(socket: Socket, _data: unknown, reply?: ActionReply): void {
+    const context = this.deps.getGameContext(socket);
+    if (!this.requireContext(socket, context, reply)) return;
+    const { playerId, gameState, roomId } = context;
 
-    const result = gameState.skipMeld(playerId);
+    const result = gameState!.skipMeld(playerId!);
 
     if (!result.success) {
-      this.deps.broadcaster.emitToSocket(
-        socket,
-        SocketEvent.ERROR,
-        result.error ?? createError(ErrorCode.UNKNOWN_ERROR),
-      );
+      this.reject(socket, reply, result.error);
       return;
     }
 
-    this.deps.broadcaster.emitToRoom(
-      data.roomId,
-      SocketEvent.MELD_PHASE_SKIPPED,
-      { playerId },
-    );
+    this.deps.broadcaster.emitToRoom(roomId!, SocketEvent.MELD_PHASE_SKIPPED, {
+      playerId: playerId!,
+    });
 
-    this.deps.broadcastGameState(data.roomId);
+    // Only the phase changes; the table and turn stay put.
+    this.deps.broadcastGameDelta(roomId!, playerId!);
+    this.succeed(reply, gameState!);
   }
 
-  handleAddToMeld(socket: Socket, data: AddToMeldRequest): void {
+  handleAddToMeld(
+    socket: Socket,
+    data: AddToMeldRequest,
+    reply?: ActionReply,
+  ): void {
     if (
       !data ||
-      typeof data.roomId !== "string" ||
       typeof data.cardId !== "string" ||
       typeof data.meldOwner !== "string" ||
       !Number.isInteger(data.meldIndex) ||
       data.meldIndex < 0
     ) {
-      this.deps.broadcaster.emitToSocket(
+      this.reject(
         socket,
-        SocketEvent.ERROR,
+        reply,
         createError(ErrorCode.INVALID_INPUT, "invalid addToMeld payload"),
       );
       return;
     }
 
-    const { playerId, gameState } = this.deps.getGameContext(
-      socket,
-      data.roomId,
-    );
-    if (!playerId || !gameState) return;
+    const context = this.deps.getGameContext(socket);
+    if (!this.requireContext(socket, context, reply)) return;
+    const { playerId, gameState, roomId } = context;
 
     logger.debug(
       {
-        roomId: data.roomId,
+        roomId,
         playerId,
         cardId: data.cardId,
         meldOwner: data.meldOwner,
@@ -313,8 +344,8 @@ export class ActionHandlers {
       "Attempting to add card to meld",
     );
 
-    const result = gameState.addToMeld(
-      playerId,
+    const result = gameState!.addToMeld(
+      playerId!,
       data.cardId,
       data.meldOwner,
       data.meldIndex,
@@ -322,83 +353,120 @@ export class ActionHandlers {
 
     if (!result.success) {
       logger.warn(
-        {
-          roomId: data.roomId,
-          playerId,
-          reason: result.error,
-        },
+        { roomId, playerId, reason: result.error },
         "❌ AddToMeld operation rejected",
       );
-      this.deps.broadcaster.emitToSocket(
-        socket,
-        SocketEvent.ERROR,
-        result.error ?? createError(ErrorCode.UNKNOWN_ERROR),
-      );
+      this.reject(socket, reply, result.error);
       return;
     }
-    logger.debug(
-      {
-        roomId: data.roomId,
-        playerId,
-        cardId: data.cardId,
-      },
-      "State mutated: Card successfully appended to meld",
-    );
 
-    this.deps.broadcastGameState(data.roomId);
+    this.deps.broadcastGameDelta(roomId!, playerId!);
+    this.deps.sendHandUpdate(roomId!, playerId!);
+    this.succeed(reply, gameState!);
   }
 
-  handleReorderHand(socket: Socket, data: ReorderHandRequest): void {
+  handleReorderHand(
+    socket: Socket,
+    data: ReorderHandRequest,
+    reply?: ActionReply,
+  ): void {
     if (
       !data ||
-      typeof data.roomId !== "string" ||
       !Number.isInteger(data.fromIndex) ||
       !Number.isInteger(data.toIndex)
     ) {
-      this.deps.broadcaster.emitToSocket(
+      this.reject(
         socket,
-        SocketEvent.ERROR,
+        reply,
         createError(ErrorCode.INVALID_INPUT, "invalid reorderHand payload"),
       );
       return;
     }
 
-    const { playerId, gameState } = this.deps.getGameContext(
-      socket,
-      data.roomId,
-    );
-    if (!playerId || !gameState) return;
+    const context = this.deps.getGameContext(socket);
+    if (!this.requireContext(socket, context, reply)) return;
+    const { playerId, gameState, roomId } = context;
 
-    gameState.reorderHand(playerId, data.fromIndex, data.toIndex);
+    gameState!.reorderHand(playerId!, data.fromIndex, data.toIndex);
 
     // Reordering only changes this player's hand order, so send a hand-only
     // update instead of rebuilding and serializing the whole public state.
-    const priv = gameState.getPrivateState(playerId);
-    this.deps.broadcaster.emitToSocket(socket, SocketEvent.MY_HAND_UPDATE, {
-      myHand: priv.myHand,
-      drewFinishingCard: priv.drewFinishingCard,
-      version: gameState.getVersion(),
-    } satisfies MyHandUpdatePayload);
+    this.deps.sendHandUpdate(roomId!, playerId!);
+    this.succeed(reply, gameState!);
   }
+
+  // ===========================================================================
+  // CHAT
+  // ===========================================================================
 
   handleChatMessage(socket: Socket, data: ChatMessageRequest): void {
     const playerId = this.deps.sockets.getPlayerId(socket.id);
     if (!playerId) return;
 
-    const room = this.deps.roomManager.getRoom(data.roomId);
+    const roomId = this.deps.roomManager.getRoomIdForPlayer(playerId);
+    if (!roomId) return;
+
+    const room = this.deps.roomManager.getRoom(roomId);
     if (!room) return;
 
     const player = room.getPlayer(playerId);
     if (!player) return;
 
-    const message = sanitizeChatMessage(data.message);
+    const message = sanitizeChatMessage(data?.message ?? "");
     if (!message) return; // reject empty/whitespace-only messages
 
-    this.deps.broadcaster.emitToRoom(data.roomId, SocketEvent.CHAT_MESSAGE, {
+    this.deps.broadcaster.emitToRoom(roomId, SocketEvent.CHAT_MESSAGE, {
       playerId,
       playerName: player.name,
       message,
       timestamp: Date.now(),
     });
+  }
+
+  // ===========================================================================
+  // ACK HELPERS
+  // ===========================================================================
+
+  /**
+   * Ensure the caller is authenticated and seated. When not, the error from the
+   * resolver is acknowledged so the client is never left waiting.
+   */
+  private requireContext(
+    socket: Socket,
+    context: GameContextResult,
+    reply: ActionReply | undefined,
+  ): context is GameContextResult & {
+    playerId: string;
+    gameState: ServerGameState;
+    roomId: string;
+  } {
+    if (context.playerId && context.gameState && context.roomId) return true;
+    this.reject(socket, reply, context.error);
+    return false;
+  }
+
+  private succeed(
+    reply: ActionReply | undefined,
+    gameState: ServerGameState,
+  ): void {
+    reply?.({ ok: true, version: gameState.getVersion() });
+  }
+
+  /**
+   * Report a rejected action. Ack-based callers get it in the ack; a caller
+   * with no ack (a legacy client, or an internal call) still gets the ERROR
+   * event, so a failure is never silent.
+   */
+  private reject(
+    socket: Socket,
+    reply: ActionReply | undefined,
+    error?: GameError,
+  ): void {
+    const resolved = error ?? createError(ErrorCode.UNKNOWN_ERROR);
+    if (reply) {
+      reply({ ok: false, code: resolved.code, message: resolved.message });
+      return;
+    }
+    this.deps.broadcaster.emitToSocket(socket, SocketEvent.ERROR, resolved);
   }
 }

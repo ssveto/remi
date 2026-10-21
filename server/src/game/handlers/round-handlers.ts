@@ -198,7 +198,7 @@ export class RoundHandlers {
   /**
    * Handle request to start new round (host only)
    */
-  handleStartNewRound(socket: Socket, data: StartNewRoundRequest): void {
+  handleStartNewRound(socket: Socket, _data?: StartNewRoundRequest): void {
     const playerId = this.deps.sockets.getPlayerId(socket.id);
     if (!playerId) {
       this.deps.broadcaster.emitToSocket(
@@ -209,7 +209,18 @@ export class RoundHandlers {
       return;
     }
 
-    const room = this.deps.roomManager.getRoom(data.roomId);
+    // The room comes from the authenticated socket, never from the payload.
+    const roomId = this.deps.roomManager.getRoomIdForPlayer(playerId);
+    if (!roomId) {
+      this.deps.broadcaster.emitToSocket(
+        socket,
+        SocketEvent.ERROR,
+        createError(ErrorCode.ROOM_NOT_FOUND),
+      );
+      return;
+    }
+
+    const room = this.deps.roomManager.getRoom(roomId);
     if (!room) {
       this.deps.broadcaster.emitToSocket(
         socket,
@@ -238,7 +249,7 @@ export class RoundHandlers {
       );
       return;
     }
-    const gameState = this.deps.gameStates.get(data.roomId);
+    const gameState = this.deps.gameStates.get(roomId);
     if (!gameState) {
       this.deps.broadcaster.emitToSocket(
         socket,
@@ -255,8 +266,8 @@ export class RoundHandlers {
       );
       return;
     }
-    this.deps.timers.clear(`roundEnd:${data.roomId}`);
-    this.startNewRound(data.roomId);
+    this.deps.timers.clear(`roundEnd:${roomId}`);
+    this.startNewRound(roomId);
   }
 
   private async persistMatch(

@@ -11,7 +11,7 @@ export type { MeldValidationResult } from "./types/game-state.types";
 
 export type { PlayerScoreEntry } from "./types/player.types";
 
-export { SocketEvent, EmoteType } from "./types/socket-events";
+export { SocketEvent } from "./types/socket-events";
 export type {
   CreateRoomRequest,
   JoinRoomRequest,
@@ -38,18 +38,17 @@ export type {
   PlayerReconnectedData,
   RoomListEntry,
   MeldPhaseSkippedData,
-  CardAddedToMeldData,
   UndoConfirmedData,
   ServerToClientEvents,
   ErrorResponse,
   InfoMessage,
   ChatMessage,
   RoomState,
-  Emote,
   VoiceClipBroadcastData,
   VoiceClipRequest,
   MyHandUpdatePayload,
   GameStateDelta,
+  ResyncRequest,
   PredictWinRequest,
   PredictionRevealData,
 } from "./types/socket-events";
@@ -66,6 +65,30 @@ export {
   type ValidatablePlayer,
 } from "./validation/move-validator";
 export { ValidationBridge } from "./validation/validation-bridge";
+
+// Transport (protocol revision + compact wire encoding)
+export {
+  PROTOCOL_VERSION,
+  PROTOCOL_MISMATCH_PREFIX,
+} from "./transport/protocol";
+export {
+  WIRE_FORMAT,
+  encodeGameState,
+  encodeGameStateDelta,
+  decodeGameState,
+  decodeGameStateDelta,
+  isEncodedGameState,
+  isEncodedGameStateDelta,
+  type EncodedGameState,
+  type EncodedGameStateDelta,
+  type EncodedGameSyncPayload,
+  type EncodedServerToClientEvents,
+  cardsInState,
+  type EncodedPlayer,
+  type EncodeOptions,
+  type DecodeOptions,
+  type DecodedPayload,
+} from "./transport/wire";
 
 // Constants
 export { GAME_CONFIG, getNumDecks } from "./constants/game-config";
@@ -88,6 +111,10 @@ export { Deck } from "./AI/deck";
 export { Remi } from "./AI/remi";
 export type { NewGameOptions } from "./AI/remi";
 export type { IRemiGame } from "./AI/interfaceRemi";
-export { AIPlayer, AIDifficulty } from "./AI/ai-player";
+export {
+  AIPlayer,
+  AIDifficulty,
+  randomnessForDifficulty,
+} from "./AI/ai-player";
 export { GameEventType, GameEventEmitter } from "./AI/game-event";
 export type { AnyGameEvent } from "./AI/game-event";

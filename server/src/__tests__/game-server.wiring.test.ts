@@ -17,7 +17,15 @@ process.env.JWT_SECRET = "test-secret-key-do-not-use-in-prod-1234567890";
 process.env.SKIP_AI_POOL = "true";
 
 const { GameServer } = require("../game-server");
-const { SocketEvent, getNumDecks } = require("../../../shared");
+const {
+  SocketEvent,
+  getNumDecks,
+  decodeGameState,
+  decodeGameStateDelta,
+  isEncodedGameState,
+  isEncodedGameStateDelta,
+  cardsInState,
+} = require("../../../shared");
 
 export {};
 
@@ -316,29 +324,82 @@ describe("GameServer real wiring: one AI-driven round", () => {
     ).toEqual([...playerOrder].sort());
 
     // ── Broadcast invariants over the whole round ───────────────────────
-    const updates = h.broadcasts
-      .filter((b) => b.event === SocketEvent.GAME_STATE_UPDATE)
-      .map((b) => b.data);
+    //
+    // Broadcasts are wire-encoded with a cumulative card dictionary, so decode
+    // them in the exact order a client receives them, sharing one dictionary.
+    const cardCache = new Map<string, any>();
+    const updates: any[] = [];
+    const deltas: any[] = [];
+    const encodedDeltas: any[] = [];
+    const encodedUpdates: any[] = [];
+    /** Every state payload in wire order, with whether it was encoded. */
+    const wireLog: Array<{ encoded: boolean; cards: number }> = [];
+
+    for (const b of h.broadcasts) {
+      if (b.event === SocketEvent.GAME_STATE_UPDATE) {
+        const encoded = isEncodedGameState(b.data);
+        wireLog.push({ encoded, cards: encoded ? b.data.cards.length : 0 });
+        if (encoded) {
+          const decoded = decodeGameState(b.data, { cardCache });
+          for (const c of decoded.newCards) cardCache.set(c.id, c);
+          encodedUpdates.push(b.data);
+          updates.push(decoded.value);
+        } else {
+          for (const c of cardsInState(b.data)) cardCache.set(c.id, c);
+          encodedUpdates.push(b.data);
+          updates.push(b.data);
+        }
+      } else if (b.event === SocketEvent.GAME_STATE_DELTA) {
+        const encoded = isEncodedGameStateDelta(b.data);
+        wireLog.push({ encoded, cards: encoded ? b.data.cards.length : 0 });
+        if (encoded) {
+          const decoded = decodeGameStateDelta(b.data, { cardCache });
+          for (const c of decoded.newCards) cardCache.set(c.id, c);
+          encodedDeltas.push(b.data);
+          deltas.push(decoded.value);
+        } else {
+          const delta = b.data;
+          for (const c of cardsInState({
+            players: [delta.changedPlayer],
+            discardPileTop: delta.discardPileTop,
+          })) {
+            cardCache.set(c.id, c);
+          }
+          encodedDeltas.push(b.data);
+          deltas.push(delta);
+        }
+      }
+    }
 
     expect(updates.length).toBeGreaterThan(1);
 
+    // ── Wire form ───────────────────────────────────────────────────────
+    // The first state payload of a game is plain (an encoded payload has to
+    // carry the whole dictionary, which is larger), and every later one is
+    // incremental.
+    expect(wireLog.length).toBeGreaterThan(2);
+    expect(wireLog[0].encoded).toBe(false);
+    expect(wireLog.slice(1).every((entry: any) => entry.encoded)).toBe(true);
+    // Only that first payload can carry a full dictionary.
+    expect(wireLog[0].cards).toBe(0);
+
     // ── T2-1: AI sub-steps use lightweight deltas, not full states ───────
-    const deltas = h.broadcasts
-      .filter((b) => b.event === SocketEvent.GAME_STATE_DELTA)
-      .map((b) => b.data);
     expect(deltas.length).toBeGreaterThan(0);
-    for (const delta of deltas) {
-      // A delta is a partial patch for exactly one player.
-      expect(delta.changedPlayer).toBeDefined();
-      expect(delta.changedPlayer.id).toBeDefined();
-      expect(delta.currentPlayerId).toBeDefined();
+    for (const encoded of encodedDeltas) {
+      // Deltas are wire-encoded: `delta` holds the shared scalars, the
+      // changed player is a compact entry and cards live in a dictionary.
+      expect(encoded.format).toBe("d1");
+      expect(encoded.changedPlayer).toBeDefined();
+      expect(encoded.changedPlayer.id).toBeDefined();
+      expect(encoded.delta.currentPlayerId).toBeDefined();
       // It never carries other players' entries or a hand.
-      expect((delta as any).players).toBeUndefined();
+      expect((encoded as any).players).toBeUndefined();
+      expect((encoded as any).myHand).toBeUndefined();
     }
     const avgBytes = (xs: any[]): number =>
       xs.reduce((sum, x) => sum + JSON.stringify(x).length, 0) / xs.length;
     // Deltas must be materially smaller than full public updates.
-    expect(avgBytes(deltas)).toBeLessThan(avgBytes(updates));
+    expect(avgBytes(encodedDeltas)).toBeLessThan(avgBytes(encodedUpdates));
 
     // version is strictly non-decreasing, and the round actually changed state.
     for (let i = 1; i < updates.length; i++) {

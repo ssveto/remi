@@ -180,6 +180,24 @@ export class RemiGameStateAdapter {
     return this.gameState.ai.jokerDiscardPending();
   }
 
+  // Prediction ("guess the round") — bots use the same window as humans.
+  isPredictionWindowOpen(): boolean {
+    return this.gameState.isPredictionWindowOpen();
+  }
+
+  hasPredicted(playerIndex: number): boolean {
+    return this.gameState.hasPredicted(this.getPlayerId(playerIndex));
+  }
+
+  registerPrediction(playerIndex: number): boolean {
+    return this.gameState.registerPrediction(this.getPlayerId(playerIndex))
+      .success;
+  }
+
+  skipPrediction(playerIndex: number): void {
+    this.gameState.skipPrediction(this.getPlayerId(playerIndex));
+  }
+
   getState(): GameStateSnapshot {
     const handSizes = this.playerOrder.map(
       (playerId, idx) => this.getPlayerHand(idx).length,

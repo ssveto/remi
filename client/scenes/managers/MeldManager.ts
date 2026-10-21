@@ -9,6 +9,7 @@ import {
   LayoutMetrics,
 } from "../../lib/layout-manager";
 import { planMeldSync } from "./meld-sync";
+import { snapPx, snapTweenPosition } from "./hand-layout";
 import type { MeldUpdate } from "./meld-sync";
 
 // =============================================================================
@@ -40,7 +41,8 @@ export const MELD_CONFIG = {
   EXTRA_GAP_FACTOR: 0.015,
 } as const;
 
-const OPPONENT_MELD_CONFIG = {
+/** Where opponents' melds are drawn. Exported so other HUD elements can align. */
+export const OPPONENT_MELD_CONFIG = {
   START_X: 0.27,
   START_Y: 0.23,
   MELD_SPACING: 0.15,
@@ -305,7 +307,7 @@ export class MeldManager {
     this.scene.tweens.killTweensOf(cardGO);
     cardGO.removeAllListeners();
     cardGO
-      .setPosition(x, y)
+      .setPosition(snapPx(x), snapPx(y))
       .setOrigin(0.5, 0.5)
       .setDisplaySize(
         this.layoutMetrics.cardWidth,
@@ -427,8 +429,12 @@ export class MeldManager {
 
     // 6. Reposition ALL cards based on sorted order
     sortedMeldData.forEach((cardData, index) => {
-      const finalX = meld.position.x + index * width * MELD_CONFIG.CARD_OVERLAP;
-      const finalY = meld.position.y;
+      // Snapped to whole pixels so the NEAREST-sampled card stays crisp; the
+      // overlap step is a fraction of the card width, so it never lands on one.
+      const finalX = snapPx(
+        meld.position.x + index * width * MELD_CONFIG.CARD_OVERLAP,
+      );
+      const finalY = snapPx(meld.position.y);
 
       // Find the sprite for this card
       const sprite = meld.cards.find(
@@ -446,6 +452,7 @@ export class MeldManager {
           y: finalY,
           duration: 150,
           ease: "Back.easeOut",
+          onUpdate: () => snapTweenPosition(sprite),
           onComplete: () => {
             sprite.disableInteractive();
             sprite.setDepth(DEPTHS.CARDS + index);
@@ -500,8 +507,12 @@ export class MeldManager {
     this.repositionMeldsForPlayer(meld.meldOwner, meld.meldIndex);
     // Reposition ALL cards based on sorted order
     sortedMeldData.forEach((cardData, index) => {
-      const finalX = meld.position.x + index * width * MELD_CONFIG.CARD_OVERLAP;
-      const finalY = meld.position.y;
+      // Snapped to whole pixels so the NEAREST-sampled card stays crisp; the
+      // overlap step is a fraction of the card width, so it never lands on one.
+      const finalX = snapPx(
+        meld.position.x + index * width * MELD_CONFIG.CARD_OVERLAP,
+      );
+      const finalY = snapPx(meld.position.y);
 
       const sprite = meld.cards.find(
         (go) => go.getData("cardId") === cardData.id,
@@ -514,6 +525,7 @@ export class MeldManager {
           y: finalY,
           duration: 300,
           ease: "Back.easeOut",
+          onUpdate: () => snapTweenPosition(sprite),
           onComplete: () => {
             sprite.disableInteractive();
           },
@@ -550,12 +562,19 @@ export class MeldManager {
   }
 
   /**
-   * Show opponent's melds in the display area
+   * Show an opponent's melds in the display area.
+   *
+   * This is *only* for other players. The local player's melds are always on
+   * screen, so treating "show my own" as a view change would hide whoever is
+   * actually being inspected — which is exactly what happened when the caller
+   * reported "a player just opened" without excluding the local seat.
    */
   public showOpponentMelds(
     playerIndex: number,
     melds: Card[][] | CardData[][],
   ): void {
+    if (this.isMyMeld(playerIndex)) return;
+
     // 1. Hide all opponent melds/drop-zones first
     this.allPlayerMelds.forEach((playerMelds, pIndex) => {
       if (!this.isMyMeld(pIndex)) {
@@ -893,8 +912,8 @@ export class MeldManager {
 
     // reposition each card
     meld.cards.forEach((cardGO, idx) => {
-      const cardX = baseX + idx * overlap;
-      const cardY = baseY;
+      const cardX = snapPx(baseX + idx * overlap);
+      const cardY = snapPx(baseY);
       // A sync can land mid-animation; the rebuild path used to destroy the
       // sprite, so make sure a stale tween cannot fight the server position.
       this.scene.tweens.killTweensOf(cardGO);

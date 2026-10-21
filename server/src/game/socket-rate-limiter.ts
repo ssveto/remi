@@ -51,11 +51,35 @@ export const SOCKET_RATE_LIMITS: Record<string, RateLimitConfig> = {
 
   // Social
   [SocketEvent.CHAT_MESSAGE]: { points: 100, duration: 60 }, // 5 / 10s
-  [SocketEvent.EMOTE]: { points: 60, duration: 60 },
 
   // Recovery / resync
   [SocketEvent.GET_GAME_STATE]: { points: 30, duration: 60 },
 };
+
+/**
+ * Events that are only ever emitted by an authenticated, seated player.
+ *
+ * These key on `playerId` (falling back to the socket id) instead of the IP.
+ * Keying them by IP meant every guest behind one NAT — a household, an office,
+ * a tournament venue — shared a single bucket, so co-located players throttled
+ * each other. Room life-cycle events keep the IP fallback because the player is
+ * not known yet and the cap is there to bound pre-auth abuse.
+ */
+export const PER_PLAYER_EVENTS: ReadonlySet<string> = new Set([
+  SocketEvent.DRAW_CARD,
+  SocketEvent.DRAW_FROM_DISCARD,
+  SocketEvent.TAKE_FINISHING_CARD,
+  SocketEvent.DISCARD_CARD,
+  SocketEvent.LAY_MELDS,
+  SocketEvent.SKIP_MELD,
+  SocketEvent.ADD_TO_MELD,
+  SocketEvent.UNDO_SPECIAL_DRAW,
+  SocketEvent.REORDER_HAND,
+  SocketEvent.PREDICT_WIN,
+  SocketEvent.CHAT_MESSAGE,
+  SocketEvent.VOICE_CLIP,
+  SocketEvent.GET_GAME_STATE,
+]);
 
 /** Fallback for any event missing from the table — 30/min per key. */
 export const DEFAULT_RATE_LIMIT: RateLimitConfig = { points: 30, duration: 60 };
@@ -98,7 +122,7 @@ export class SocketRateLimiter {
    * the rejection is logged at most once per throttle window.
    */
   async consume(event: string, socket: ThrottledSocket): Promise<boolean> {
-    const key = socket.data.playerId ?? socket.data.ip ?? socket.id;
+    const key = this.keyFor(event, socket);
     try {
       await this.limiterFor(event).consume(key);
       return true;
@@ -106,6 +130,20 @@ export class SocketRateLimiter {
       this.logRejection(event, socket);
       return false;
     }
+  }
+
+  /**
+   * Bucket key for an event.
+   *
+   * Per-player events never fall back to the IP: a seated player always has an
+   * id, and letting the IP leak into the key would make co-located players
+   * share a bucket again.
+   */
+  keyFor(event: string, socket: ThrottledSocket): string {
+    const playerId = socket.data.playerId;
+    if (playerId) return playerId;
+    if (PER_PLAYER_EVENTS.has(event)) return socket.id;
+    return socket.data.ip ?? socket.id;
   }
 
   /**

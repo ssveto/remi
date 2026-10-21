@@ -23,6 +23,12 @@ const LOWEST_RUN_POSITION = 0;
 const HIGHEST_RUN_POSITION = 15;
 // With no two adjacent jokers in <=6 slots the most a run can hold is 3.
 const MAX_JOKERS_PER_MELD = 3;
+// Cap on how many duplicate-copy combinations one run window may fan out to.
+// A multi-deck shoe can hold several copies of the same card; the interesting
+// variants are the ones that free a copy for another meld, and they differ in
+// only one or two slots, so a small cap captures the gain without blowing up
+// candidate generation.
+const MAX_COPY_VARIANTS = 6;
 // Deterministic suit order so candidates (and therefore self-play) reproduce.
 const SUIT_ORDER: Suit[] = ["HEART", "DIAMOND", "CLUB", "SPADE"];
 
@@ -42,6 +48,51 @@ export interface AIConfig {
   difficulty: AIDifficulty;
   thinkDelay: number;
   randomness: number;
+  /**
+   * Source of randomness for the two decision paths that jitter. Injected so a
+   * game can be replayed: the same seed produces the same bots. Defaults to
+   * `Math.random`.
+   */
+  rng?: () => number;
+}
+
+/**
+ * Deterministic PRNG (mulberry32).
+ *
+ * Used to seed a bot from a game/room id so a self-play run is reproducible —
+ * `Math.random` made every AI report impossible to replay.
+ */
+export function seededRng(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/**
+ * How much a tier second-guesses its own best move.
+ *
+ * Both the client's AIManager and the server's ServerAIManager use this, so a
+ * tier means the same thing online and offline. It lives here rather than in
+ * either caller because the two had already drifted: constructing an AI with a
+ * difficulty did not derive its randomness, so an EASY bot kept the default
+ * "expert" randomness and played a confusing mix of both.
+ */
+export function randomnessForDifficulty(difficulty: AIDifficulty): number {
+  switch (difficulty) {
+    case AIDifficulty.EASY:
+      return 0.3;
+    case AIDifficulty.MEDIUM:
+      return 0.15;
+    case AIDifficulty.HARD:
+      return 0.08;
+    case AIDifficulty.EXPERT:
+    default:
+      return 0.02;
+  }
 }
 
 interface MeldCandidate {
@@ -59,19 +110,16 @@ interface HandSolution {
   totalScore: number;
   deadwoodValue: number;
   canGoOut: boolean;
-  turnsToWin: number;
 }
 
 interface OpponentModel {
   playerIndex: number;
   discardedCards: Card[];
   pickedFromDiscard: Card[];
-  estimatedDeadwood: number;
   hasOpened: boolean;
   meldCount: number;
   handSize: number;
   likelyNeeds: Map<string, number>;
-  likelyHas: Map<string, number>;
   dangerLevel: number;
   playStyle: "aggressive" | "defensive" | "balanced";
 }
@@ -82,10 +130,10 @@ interface OpponentModel {
 
 export class AIPlayer {
   private config: AIConfig;
+  private random: () => number;
 
   // Card tracking
   private seenCards: Map<string, Card> = new Map();
-  private deckCardsRemaining: Map<string, number> = new Map();
 
   // Opponent modeling
   private opponentModels: Map<number, OpponentModel> = new Map();
@@ -100,6 +148,7 @@ export class AIPlayer {
   private MAX_CACHE_SIZE = 500;
   constructor(config: AIConfig) {
     this.config = config;
+    this.random = config.rng ?? Math.random;
     this.resetTracking();
   }
 
@@ -123,132 +172,95 @@ export class AIPlayer {
 
       this.trackSeenCard(topDiscard);
 
-      // Simulate adding the card
+      // Build the plan the bot would actually play with the card in hand — the
+      // same code path `planMeldAndDiscard` uses, so this cannot disagree with
+      // what happens after the draw.
+      //
+      // The card must be *used* by that plan. Taking a card and then wanting to
+      // discard it is an illegal turn (the engine refuses to discard while a
+      // discard-pile card is unused), which is what used to strand EASY turns:
+      // its plan never laid the card off, so the discard was always rejected.
       const simulatedHand = [...hand, topDiscard];
-      const solution = await this.solveHandWithValidation(
+      const plan = await this.planFor(
         simulatedHand,
         logic,
         playerIndex,
-      );
-
-      // Determine melds to lay
-      const meldsToLay = this.determineMeldsToLay(
-        solution,
         hasOpened,
-        simulatedHand,
       );
 
-      // Check if discard card is used in new melds
-      const discardCardIsInMelds = meldsToLay.some((meld) =>
-        meld.some((card) => card.id === topDiscard.id),
-      );
-
-      // If not in new melds, check if it can be added to existing table melds
-      let canAddToTableMeld = false;
-      if (hasOpened && !discardCardIsInMelds) {
-        const allTableMelds = this.getAllTableMelds(logic, state);
-        canAddToTableMeld = allTableMelds.some((tableMeld) =>
-          this.canAddCardToMeld(topDiscard, tableMeld.cards),
+      const usesDrawnCard =
+        plan.meldsToLay.some((meld) =>
+          meld.some((card) => card.id === topDiscard.id),
+        ) ||
+        plan.cardsToAddToMelds.some(
+          (addition) => addition.card.id === topDiscard.id,
         );
-      }
 
-      // Reject if card won't be used: neither in new melds, nor addable to table
-      if (!discardCardIsInMelds && !canAddToTableMeld) {
-        return false;
-      }
+      if (!usesDrawnCard) return false;
 
-      const meldedCardIds = new Set(
-        meldsToLay.flatMap((m) => m.map((c) => c.id)),
-      );
-      const remainingAfterMelds = simulatedHand.filter(
-        (c) => !meldedCardIds.has(c.id),
-      );
+      // Opening is proven by the plan: `planFor` drops melds until the opening
+      // requirement and the keep-one-card rule both hold.
+      if (!hasOpened) return true;
 
-      if (
-        remainingAfterMelds.length === 0 &&
-        discardCardIsInMelds &&
-        meldsToLay.length > 0
-      ) {
-        let lowestMeldIndex = 0;
-        let lowestScore = Infinity;
-        meldsToLay.forEach((meld, idx) => {
-          const score = this.calcScore(meld);
-          if (score < lowestScore) {
-            lowestScore = score;
-            lowestMeldIndex = idx;
-          }
-        });
-        const drawnStillInRemaining = meldsToLay.some(
-          (meld, idx) =>
-            idx !== lowestMeldIndex && meld.some((c) => c.id === topDiscard.id),
-        );
-        if (!drawnStillInRemaining) {
-          return false;
-        }
-      }
-
-      // Check the opening-point requirement (unopened players only)
-      if (!hasOpened) {
-        const totalScore = meldsToLay.reduce(
-          (sum, meld) => sum + this.calcScore(meld),
-          0,
-        );
-        if (totalScore < GAME_CONFIG.OPENING_REQUIREMENT) {
-          return false;
-        }
-      }
-
-      // Fix 4b: For opened players adding to an existing table meld,
-      // skip strategic evaluation — it can't measure this case.
-      if (hasOpened && canAddToTableMeld) {
-        return true;
-      }
-
-      // Strategic evaluation
+      // Strong tiers also take a usable card to keep it away from a player who
+      // is close to going out. (It has to be usable regardless — the engine
+      // will not let us discard it afterwards.)
       if (
         this.config.difficulty === AIDifficulty.EXPERT ||
         this.config.difficulty === AIDifficulty.HARD
       ) {
-        // Can win immediately?
-        if (solution.canGoOut) return true;
-
-        // Deny opponent critical card
-        const opponentDanger = this.getHighestOpponentDanger();
-        if (opponentDanger.dangerLevel > 70) {
-          const wouldHelp = this.wouldHelpOpponent(
-            topDiscard,
-            opponentDanger.playerIndex,
-          );
-          if (wouldHelp) return true;
+        const danger = this.getHighestOpponentDanger();
+        if (
+          danger.dangerLevel > 70 &&
+          this.wouldHelpOpponent(topDiscard, danger.playerIndex)
+        ) {
+          return true;
         }
-
-        // Score improvement check — lower threshold when draw pile is low
-        const currentSolution = await this.solveHandWithValidation(
-          hand,
-          logic,
-          playerIndex,
-        );
-        const improvement = solution.totalScore - currentSolution.totalScore;
-
-        // When draw pile is low, be more aggressive (any useful card is worth picking up)
-        const drawPileSize = state.drawPileSize ?? 50;
-        const threshold = drawPileSize < 10 ? 0 : 2;
-
-        return improvement >= threshold;
       }
 
-      // Medium/Easy
+      // An already-opened player taking a lay-off is always a gain.
+      if (plan.meldsToLay.length === 0) return true;
+
+      // Score improvement check — lower threshold when the draw pile is low.
       const currentSolution = await this.solveHandWithValidation(
         hand,
         logic,
         playerIndex,
       );
-      this.pruneCache();
-      return solution.totalScore - currentSolution.totalScore >= 5;
+      const improvement = plan.solution.totalScore - currentSolution.totalScore;
+
+      const drawPileSize = state.drawPileSize ?? 50;
+      let threshold = this.pileDrawMargin();
+      if (drawPileSize < 10 && this.config.difficulty !== AIDifficulty.EASY) {
+        // Late in the round, any useful card is worth taking.
+        threshold = 0;
+      }
+
+      return improvement >= threshold;
     } catch (error) {
       console.error("[AI] Error in shouldDrawFromDiscard:", error);
       this.pruneCache();
       return false;
+    }
+  }
+
+  /**
+   * Score improvement a pile card must offer before this tier takes it.
+   *
+   * Weak tiers insist on a bigger gain, which is what makes them visibly worse
+   * at using the discard pile without making them illegal.
+   */
+  private pileDrawMargin(): number {
+    switch (this.config.difficulty) {
+      case AIDifficulty.EASY:
+        return 8;
+      case AIDifficulty.MEDIUM:
+        return 4;
+      case AIDifficulty.HARD:
+        return 2;
+      case AIDifficulty.EXPERT:
+      default:
+        return 2;
     }
   }
 
@@ -341,7 +353,7 @@ export class AIPlayer {
       if (solution.totalScore >= threshold || closeToGoingOut) return true;
 
       // Not confident enough: fall back to a difficulty-scaled coin flip.
-      return Math.random() < this.config.randomness;
+      return this.random() < this.config.randomness;
     } catch (error) {
       console.error("[AI] Error in shouldPredictWin:", error);
       return false;
@@ -370,122 +382,23 @@ export class AIPlayer {
         throw new Error("No cards in hand");
       }
 
-      this.updateGamePhase(state);
-      this.turnNumber++;
-
-      // Clear cache periodically
-      if (this.turnNumber % 5 === 0) {
-        this.solutionCache.clear();
-      }
-
-      const solution = await this.solveHandWithValidation(
+      this.beginTurn(state);
+      const plan = await this.planFor(hand, logic, playerIndex, hasOpened);
+      const cardToDiscard = this.chooseDiscardCard(
+        plan,
         hand,
         logic,
-        playerIndex,
+        state,
+        hasOpened,
       );
-
-      let meldsToLay: Card[][] = [];
-      const cardsToAddToMelds: Array<{
-        card: Card;
-        meldOwner: number;
-        meldIndex: number;
-      }> = [];
-
-      // Determine melds to lay
-      if (!hasOpened && state.turnNumber < state.numPlayers) {
-        meldsToLay = [];
-      } else {
-        meldsToLay = this.determineMeldsToLay(solution, hasOpened, hand);
-      }
-
-      // The structured generator already emits melds in a canonical valid order
-      // (ascending runs with jokers in their gap slots), so leave valid melds
-      // untouched. Re-ordering them both risks turning a legal run with more
-      // than one joker into an adjacent-joker sequence and can change the
-      // meld's score, which would invalidate the opening total.
-      meldsToLay = meldsToLay.map((meld) =>
-        MeldValidator.isValidSet(meld) || MeldValidator.isValidRun(meld)
-          ? meld
-          : this.orderCardsInMeldAdvanced(meld),
-      );
-
-      // Ensure the plan is actually layable: at least one non-joker must remain
-      // for the discard, and an unopened player must still clear the opening
-      // requirement after any meld is dropped. Dropping the lowest-scoring meld
-      // first is optimal for both constraints (it frees a regular card and
-      // leaves the most opening points). Repeatedly drop until legal.
-      while (
-        meldsToLay.length > 0 &&
-        !this.isLayPlanLegal(meldsToLay, hand, hasOpened)
-      ) {
-        const meldScores = meldsToLay.map((meld, index) => ({
-          meld,
-          index,
-          score: this.calcScore(meld),
-        }));
-        meldScores.sort((a, b) => a.score - b.score);
-        meldsToLay = meldsToLay.filter((_, idx) => idx !== meldScores[0].index);
-      }
-
-      // Find meld additions (only if opened)
-      if (
-        hasOpened &&
-        (this.config.difficulty === AIDifficulty.EXPERT ||
-          this.config.difficulty === AIDifficulty.HARD ||
-          this.config.difficulty === AIDifficulty.MEDIUM)
-      ) {
-        const additions = this.findOptimalMeldAdditions(
-          hand,
-          meldsToLay,
-          logic,
-          state,
-          playerIndex,
-        );
-        cardsToAddToMelds.push(...additions);
-      }
-
-      // Select discard
-      const usedCardIds = new Set([
-        ...meldsToLay.flat().map((c) => c.id),
-        ...cardsToAddToMelds.map((a) => a.card.id),
-      ]);
-      const cardsAvailableToDiscard = hand.filter(
-        (c) => !usedCardIds.has(c.id),
-      );
-
-      // Cards that could extend any laid meld on the table
-      const dangerousDiscardIds = new Set<string>();
-      for (let i = 0; i < state.numPlayers; i++) {
-        const melds = logic.getPlayerMelds(i);
-        for (const meld of melds) {
-          for (const card of cardsAvailableToDiscard) {
-            if (this.canAddCardToMeld(card, meld)) {
-              dangerousDiscardIds.add(card.id);
-            }
-          }
-        }
-      }
-
-      let cardToDiscard: Card;
-      if (cardsAvailableToDiscard.length === 0) {
-        if (meldsToLay.length > 0) {
-          cardToDiscard = this.selectCardFromMelds(meldsToLay);
-        } else {
-          // Fallback - pick any non-joker card
-          const nonJoker = hand.find((c) => !this.isJoker(c));
-          cardToDiscard = nonJoker || hand[0]; // Only use joker as absolute last resort
-        }
-      } else {
-        cardToDiscard = this.selectBestDiscardAdvanced(
-          cardsAvailableToDiscard,
-          hand,
-          dangerousDiscardIds,
-        );
-      }
 
       this.trackSeenCard(cardToDiscard);
       this.pruneCache();
-      return { meldsToLay, cardToDiscard, cardsToAddToMelds };
+      return {
+        meldsToLay: plan.meldsToLay,
+        cardToDiscard,
+        cardsToAddToMelds: plan.cardsToAddToMelds,
+      };
     } catch (error) {
       console.error("[AI] Error in planMeldAndDiscard:", error);
 
@@ -495,10 +408,269 @@ export class AIPlayer {
       this.pruneCache();
       return {
         meldsToLay: [],
-        cardToDiscard: nonJoker || hand[0], // Only joker as absolute last resort
+        cardToDiscard: (nonJoker ?? hand[0]) as Card,
         cardsToAddToMelds: [],
       };
     }
+  }
+
+  /** Per-turn bookkeeping: phase estimate, turn counter, cache hygiene. */
+  private beginTurn(state: GameStateSnapshot): void {
+    this.updateGamePhase(state);
+    this.turnNumber++;
+    if (this.turnNumber % 5 === 0) {
+      this.solutionCache.clear();
+    }
+  }
+
+  /**
+   * Everything the bot intends to *do* with a hand, before choosing a discard.
+   *
+   * This is the single source of truth for the meld side of a turn: both
+   * `planMeldAndDiscard` and the discard-pile decision (`shouldDrawFromDiscard`)
+   * go through it, so "would this card be used?" is answered by the same code
+   * that will actually be played. Two implementations is how the drawn-card
+   * rule drifted away from the plan in the first place.
+   *
+   * Does not touch per-turn counters, so it is safe to call speculatively.
+   */
+  private async planFor(
+    hand: Card[],
+    logic: IRemiGame,
+    playerIndex: number,
+    hasOpened: boolean,
+  ): Promise<{
+    meldsToLay: Card[][];
+    cardsToAddToMelds: Array<{
+      card: Card;
+      meldOwner: number;
+      meldIndex: number;
+    }>;
+    solution: HandSolution;
+  }> {
+    const state = logic.getState();
+
+    const solution = await this.solveHandWithValidation(
+      hand,
+      logic,
+      playerIndex,
+    );
+
+    let meldsToLay: Card[][] = [];
+    const cardsToAddToMelds: Array<{
+      card: Card;
+      meldOwner: number;
+      meldIndex: number;
+    }> = [];
+
+    // Determine melds to lay
+    if (!hasOpened && state.turnNumber < state.numPlayers) {
+      meldsToLay = [];
+    } else {
+      meldsToLay = this.determineMeldsToLay(solution, hasOpened, hand);
+    }
+
+    // The structured generator already emits melds in a canonical valid order
+    // (ascending runs with jokers in their gap slots), so leave valid melds
+    // untouched. Re-ordering them both risks turning a legal run with more
+    // than one joker into an adjacent-joker sequence and can change the
+    // meld's score, which would invalidate the opening total.
+    meldsToLay = meldsToLay.map((meld) =>
+      MeldValidator.isValidSet(meld) || MeldValidator.isValidRun(meld)
+        ? meld
+        : this.orderCardsInMeldAdvanced(meld),
+    );
+
+    // Ensure the plan is actually layable: at least one non-joker must remain
+    // for the discard, and an unopened player must still clear the opening
+    // requirement after any meld is dropped. Dropping the lowest-scoring meld
+    // first is optimal for both constraints (it frees a regular card and
+    // leaves the most opening points). Repeatedly drop until legal.
+    while (
+      meldsToLay.length > 0 &&
+      !this.isLayPlanLegal(meldsToLay, hand, hasOpened)
+    ) {
+      const meldScores = meldsToLay.map((meld, index) => ({
+        meld,
+        index,
+        score: this.calcScore(meld),
+      }));
+      meldScores.sort((a, b) => a.score - b.score);
+      meldsToLay = meldsToLay.filter((_, idx) => idx !== meldScores[0].index);
+    }
+
+    // Find meld additions. Every tier lays off: refusing to would make a
+    // discard-pile draw unusable, and an unusable draw is an illegal turn
+    // rather than a weaker one. Tiers differ in how well they *choose*, not in
+    // whether they are allowed.
+    if (hasOpened) {
+      const additions = this.findOptimalMeldAdditions(
+        hand,
+        meldsToLay,
+        logic,
+        state,
+        playerIndex,
+      );
+      cardsToAddToMelds.push(...additions);
+    }
+
+    // Laying off must not strip the hand down to jokers. The engine refuses a
+    // discard that would leave only jokers, and a bot holding just jokers can
+    // only churn the joker-discard bonus. Drop the least valuable lay-off until
+    // a regular card survives.
+    this.keepARegularCard(cardsToAddToMelds, hand, meldsToLay);
+
+    return { meldsToLay, cardsToAddToMelds, solution };
+  }
+
+  /**
+   * Drop lay-offs until the post-plan hand keeps a regular card.
+   *
+   * Nothing to do when the hand has no regular cards to begin with (then jokers
+   * are all there is) or when the melds already reserve one.
+   */
+  private keepARegularCard(
+    additions: Array<{ card: Card; meldOwner: number; meldIndex: number }>,
+    hand: Card[],
+    meldsToLay: Card[][],
+  ): void {
+    const used = new Set([
+      ...meldsToLay.flat().map((c) => c.id),
+      ...additions.map((a) => a.card.id),
+    ]);
+    const remaining = () => hand.filter((c) => !used.has(c.id));
+
+    while (
+      additions.length > 0 &&
+      remaining().length > 0 &&
+      remaining().every((c) => this.isJoker(c))
+    ) {
+      // Remove the lay-off that buys the least: lowest card value first.
+      const weakest = additions.reduce((worst, addition) =>
+        this.getCardPoints(addition.card) < this.getCardPoints(worst.card)
+          ? addition
+          : worst,
+      );
+      used.delete(weakest.card.id);
+      additions.splice(additions.indexOf(weakest), 1);
+    }
+  }
+
+  /**
+   * Pick the card to discard for a plan.
+   *
+   * Two things make this more than "the worst card in hand":
+   *
+   *  - a joker replacement *returns* a joker to the hand, so the hand after the
+   *    plan is not `hand - used`; a plan that ignores that can end up holding
+   *    only jokers, which the engine (correctly) refuses to let you discard
+   *    into;
+   *  - the card taken from the discard pile must be used, so it can never be
+   *    the discard itself.
+   *
+   * Both are modelled here, and the chosen card is filtered against the rule
+   * the engine will actually apply, so a plan is legal before it is submitted
+   * rather than recovered from afterwards.
+   */
+  private chooseDiscardCard(
+    plan: {
+      meldsToLay: Card[][];
+      cardsToAddToMelds: Array<{
+        card: Card;
+        meldOwner: number;
+        meldIndex: number;
+      }>;
+    },
+    hand: Card[],
+    logic: IRemiGame,
+    state: GameStateSnapshot,
+    hasOpened: boolean,
+  ): Card {
+    const usedCardIds = new Set([
+      ...plan.meldsToLay.flat().map((c) => c.id),
+      ...plan.cardsToAddToMelds.map((a) => a.card.id),
+    ]);
+
+    // Jokers that a lay-off gives back to the hand.
+    const returnedJokers: Card[] = [];
+    for (const addition of plan.cardsToAddToMelds) {
+      const meld = logic.getPlayerMelds(addition.meldOwner)[addition.meldIndex];
+      if (!meld) continue;
+      for (const card of meld) {
+        if (!this.isJoker(card)) continue;
+        if (
+          MeldValidator.canCardReplaceJoker(
+            cardsToCardData([addition.card])[0],
+            cardsToCardData([card])[0],
+            cardsToCardData(meld),
+          )
+        ) {
+          returnedJokers.push(card);
+          break;
+        }
+      }
+    }
+
+    const postPlanHand = [
+      ...hand.filter((card) => !usedCardIds.has(card.id)),
+      ...returnedJokers,
+    ];
+
+    // Cards that could extend any laid meld on the table.
+    const dangerousDiscardIds = new Set<string>();
+    for (let i = 0; i < state.numPlayers; i++) {
+      const melds = logic.getPlayerMelds(i);
+      for (const meld of melds) {
+        for (const card of postPlanHand) {
+          if (this.canAddCardToMeld(card, meld)) {
+            dangerousDiscardIds.add(card.id);
+          }
+        }
+      }
+    }
+
+    // Opening happens before the discard, so a plan that opens makes an empty
+    // hand a win rather than an illegal state.
+    const willBeOpened = hasOpened || plan.meldsToLay.length > 0;
+
+    const legal = postPlanHand.filter((card) =>
+      this.canDiscardSafely(card, postPlanHand, willBeOpened),
+    );
+
+    if (legal.length === 0) {
+      // Nothing is legal (a hand of jokers only). Submit the least bad card and
+      // let the caller's recovery handle it; never a melded card, which is no
+      // longer in hand by the time the discard happens.
+      return postPlanHand[0] as Card;
+    }
+
+    return this.selectBestDiscardAdvanced(
+      legal,
+      postPlanHand,
+      dangerousDiscardIds,
+    );
+  }
+
+  /**
+   * Would discarding `card` leave a legal hand?
+   *
+   * Mirrors `MoveValidator.wouldLeaveOnlyJokers`: a player must never end a
+   * discard holding only jokers, because the last one could never be shed.
+   * Going out (an empty hand) is legal only after opening.
+   */
+  private canDiscardSafely(
+    card: Card,
+    hand: Card[],
+    willBeOpened: boolean,
+  ): boolean {
+    // Discarding a joker is exempt from the all-jokers rule, but an opened
+    // player may not discard one from a hand that would have none left (the
+    // forced bonus discard would have nothing to take).
+    if (this.isJoker(card)) return !(willBeOpened && hand.length < 2);
+
+    const remaining = hand.filter((c) => c.id !== card.id);
+    if (remaining.length === 0) return willBeOpened;
+    return remaining.some((c) => !this.isJoker(c));
   }
 
   // ===========================================================================
@@ -520,12 +692,10 @@ export class AIPlayer {
           playerIndex,
           discardedCards: [],
           pickedFromDiscard: [],
-          estimatedDeadwood: 140,
           hasOpened: false,
           meldCount: 0,
           handSize: 14,
           likelyNeeds: new Map(),
-          likelyHas: new Map(),
           dangerLevel: 0,
           playStyle: "balanced",
         };
@@ -548,7 +718,6 @@ export class AIPlayer {
             model.pickedFromDiscard.push(card);
             this.inferLikelyNeeds(model, card);
             model.handSize++;
-            model.likelyHas.set(this.getCardKey(card), 100);
             model.dangerLevel = Math.min(100, model.dangerLevel + 15);
           }
           break;
@@ -760,7 +929,7 @@ export class AIPlayer {
 
       // Slight randomization for unpredictability
       if (this.config.randomness > 0 && scores.length > 1) {
-        if (Math.random() < this.config.randomness) {
+        if (this.random() < this.config.randomness) {
           return scores[Math.min(1, scores.length - 1)].card;
         }
       }
@@ -983,83 +1152,34 @@ export class AIPlayer {
     return true;
   }
 
+  /**
+   * Which melds to lay this turn.
+   *
+   * Rummy has no cost to laying: a laid meld cannot be taken away, it shrinks
+   * the hand (less deadwood if someone else goes out) and it gives the player a
+   * target to lay off onto. So the correct policy at *every* tier is "lay every
+   * meld the rules allow", and the tiers differ where the real choices are —
+   * discard selection, lay-offs and how readily the discard pile is taken.
+   *
+   * This used to carry four difficulty branches of which every leaf assigned
+   * `solution.melds`, so the tiers cost nothing and differed in nothing.
+   */
   private determineMeldsToLay(
     solution: HandSolution,
     hasOpened: boolean,
-    hand: Card[],
+    _hand: Card[],
   ): Card[][] {
-    let meldsToLay: Card[][] = [];
-    const totalScore = solution.totalScore;
+    if (solution.melds.length === 0) return [];
 
-    // No melds found
-    if (solution.melds.length === 0) {
+    // An unopened player may only lay a set of melds that meets the opening
+    // requirement; `isLayPlanLegal` enforces the same floor, so returning the
+    // melds here and letting it trim is not enough — the whole opening would be
+    // rejected card-by-card instead.
+    if (!hasOpened && solution.totalScore < GAME_CONFIG.OPENING_REQUIREMENT) {
       return [];
     }
 
-    if (
-      this.config.difficulty === AIDifficulty.HARD ||
-      this.config.difficulty === AIDifficulty.EXPERT
-    ) {
-      if (hasOpened) {
-        // Already opened - be more strategic about laying additional melds
-        if (solution.canGoOut && solution.remainingCards.length === 1) {
-          // Can win! Lay everything
-          meldsToLay = solution.melds;
-        } else if (
-          solution.remainingCards.length <= 3 &&
-          solution.deadwoodValue <= 15
-        ) {
-          // Close to winning - lay melds
-          meldsToLay = solution.melds;
-        } else if (totalScore >= 20) {
-          // Decent melds - lay them to reduce hand size
-          meldsToLay = solution.melds;
-        } else if (solution.melds.length > 0) {
-          // Lay at least some melds to reduce hand size
-          meldsToLay = solution.melds;
-        }
-      } else {
-        // Not opened yet - need the opening requirement to lay melds
-        if (totalScore >= GAME_CONFIG.OPENING_REQUIREMENT) {
-          const remainingAfterMelds = hand.filter(
-            (c) => !solution.melds.flat().some((mc) => mc.id === c.id),
-          );
-          const remainingDeadwood = this.calculateDeadwood(remainingAfterMelds);
-
-          // STRATEGIC DECISION: Should we open now?
-          //
-          // In Rummy, opening is almost ALWAYS good because:
-          // 1. You can start adding cards to your melds
-          // 2. You reduce your hand size (less penalty if someone else wins)
-          // 3. You put pressure on opponents
-          //
-          // The ONLY reason to hold back is if you're about to win anyway
-          // and don't want to reveal your hand.
-
-          // Can win immediately? Always lay!
-          if (solution.canGoOut && remainingAfterMelds.length === 1) {
-            meldsToLay = solution.melds;
-          }
-          // Very close to winning (2-3 cards, low deadwood) - MAYBE hold back
-          else if (remainingDeadwood <= 15 && remainingAfterMelds.length <= 3) {
-            meldsToLay = solution.melds;
-          }
-          // DEFAULT: If we meet the opening requirement, OPEN!
-          else {
-            meldsToLay = solution.melds;
-          }
-        }
-      }
-    } else {
-      // MEDIUM/EASY difficulty - simple logic: if you can open, open!
-      if (hasOpened) {
-        meldsToLay = solution.melds;
-      } else if (totalScore >= GAME_CONFIG.OPENING_REQUIREMENT) {
-        meldsToLay = solution.melds;
-      }
-    }
-
-    return meldsToLay;
+    return solution.melds;
   }
 
   // ===========================================================================
@@ -1072,23 +1192,10 @@ export class AIPlayer {
     this.solutionCache.clear();
     this.turnNumber = 0;
     this.gamePhase = "early";
-
-    this.deckCardsRemaining.clear();
-    const suits = ["HEART", "DIAMOND", "CLUB", "SPADE"];
-    for (const suit of suits) {
-      for (let value = 1; value <= 13; value++) {
-        this.deckCardsRemaining.set(`${value}-${suit}`, 2);
-      }
-    }
-    this.deckCardsRemaining.set("JOKER", 4);
   }
 
   private trackSeenCard(card: Card): void {
-    const key = this.getCardKey(card);
-    this.seenCards.set(key, card);
-
-    const remaining = this.deckCardsRemaining.get(key) || 0;
-    this.deckCardsRemaining.set(key, Math.max(0, remaining - 1));
+    this.seenCards.set(this.getCardKey(card), card);
   }
 
   private getCardKey(card: Card): string {
@@ -1149,7 +1256,6 @@ export class AIPlayer {
       ...solution,
       deadwoodValue,
       canGoOut,
-      turnsToWin: canGoOut ? 0 : Math.ceil(solution.remainingCards.length / 2),
     };
 
     // Cache result
@@ -1197,10 +1303,16 @@ export class AIPlayer {
   /**
    * Structured SET proposals.
    *
-   * Group non-joker cards by value and collapse duplicate value+suit copies to
-   * one, then emit every distinct-suit 3- and 4-card combination plus the
-   * one-joker variants (2 regulars + joker, 3 regulars + joker). Each proposal
-   * is filtered through MeldValidator.isValidSet, the single source of truth.
+   * Group non-joker cards by value, then emit every distinct-suit 3- and 4-card
+   * combination plus the one-joker variants (2 regulars + joker, 3 regulars +
+   * joker). Each proposal is filtered through MeldValidator.isValidSet, the
+   * single source of truth.
+   *
+   * Duplicate copies of the same suit+value are kept as separate physical cards.
+   * A set can only use one of them, but *which* one matters globally: a multi-deck
+   * shoe routinely holds two HEART-5s, and the other copy may be needed by a run
+   * while this one joins a set. Collapsing them hid that whole combination from
+   * the solver.
    */
   private generateSetProposals(hand: Card[]): Card[][] {
     const proposals: Card[][] = [];
@@ -1213,31 +1325,37 @@ export class AIPlayer {
     for (const card of hand) {
       if (this.isJoker(card)) continue;
       const group = byValue.get(card.value);
-      if (!group) {
-        byValue.set(card.value, [card]);
-      } else if (!group.some((c) => c.suit === card.suit)) {
-        group.push(card);
-      }
+      if (group) group.push(card);
+      else byValue.set(card.value, [card]);
     }
 
     const values = [...byValue.keys()].sort((a, b) => a - b);
     for (const value of values) {
-      const regulars = byValue
+      const group = byValue
         .get(value)!
         .slice()
         .sort(
-          (a, b) => SUIT_ORDER.indexOf(a.suit) - SUIT_ORDER.indexOf(b.suit),
+          (a, b) =>
+            SUIT_ORDER.indexOf(a.suit) - SUIT_ORDER.indexOf(b.suit) ||
+            a.id.localeCompare(b.id),
         );
 
-      // All-regular sets of size 3 and 4.
-      proposals.push(...this.getCombinations(regulars, 3));
-      proposals.push(...this.getCombinations(regulars, 4));
+      // Combinations of every physical copy, filtered to distinct suits below.
+      // Two copies of one suit can never share a set, so this is the only
+      // restriction the generator needs to impose.
+      const combos = (size: number): Card[][] =>
+        this.getCombinations(group, size).filter(
+          (combo) => new Set(combo.map((c) => c.suit)).size === combo.length,
+        );
 
-      // Sets with a single joker (the maximum a set may contain). One variant
-      // per available joker identity keeps the candidate set a superset of the
-      // legacy brute-force enumeration, which saw every physical copy.
-      const pairs = this.getCombinations(regulars, 2);
-      const triples = this.getCombinations(regulars, 3);
+      const pairs = combos(2);
+      const triples = combos(3);
+      const quads = combos(4);
+
+      proposals.push(...triples);
+      proposals.push(...quads);
+
+      // Sets with a single joker (the maximum a set may contain).
       for (const joker of jokers) {
         for (const combo of pairs) proposals.push([...combo, joker]);
         for (const combo of triples) proposals.push([...combo, joker]);
@@ -1267,7 +1385,9 @@ export class AIPlayer {
       .filter((c) => this.isJoker(c))
       .sort((a, b) => a.id.localeCompare(b.id));
 
-    const bySuit = new Map<Suit, Map<number, Card>>();
+    // Every physical copy per suit+value. As with sets, the *choice* of copy
+    // matters globally even though a run can only hold one of them.
+    const bySuit = new Map<Suit, Map<number, Card[]>>();
     for (const card of hand) {
       if (this.isJoker(card)) continue;
       let byValue = bySuit.get(card.suit);
@@ -1275,7 +1395,9 @@ export class AIPlayer {
         byValue = new Map();
         bySuit.set(card.suit, byValue);
       }
-      if (!byValue.has(card.value)) byValue.set(card.value, card);
+      const group = byValue.get(card.value);
+      if (group) group.push(card);
+      else byValue.set(card.value, [card]);
     }
 
     for (const suit of SUIT_ORDER) {
@@ -1288,7 +1410,7 @@ export class AIPlayer {
           length <= MAX_MELD_SIZE && start + length - 1 <= HIGHEST_RUN_POSITION;
           length++
         ) {
-          for (const window of this.buildRunWindow(
+          for (const window of this.buildRunWindowVariants(
             byValue,
             jokers,
             start,
@@ -1391,6 +1513,75 @@ export class AIPlayer {
     return results;
   }
 
+  /**
+   * Build one window for every combination of duplicate copies it can use.
+   *
+   * A window that touches a duplicated value has more than one physical card to
+   * place in that slot. Trying each combination is what lets the solver spend
+   * one HEART-5 on a run and the other on a set, which is a real play in a
+   * multi-deck shoe and used to be invisible to candidate generation.
+   */
+  private buildRunWindowVariants(
+    byValue: Map<number, Card[]>,
+    jokers: Card[],
+    start: number,
+    length: number,
+  ): Card[][] {
+    const duplicated: Array<{ slot: number; cards: Card[] }> = [];
+    for (let slot = start; slot < start + length; slot++) {
+      const cards = this.cardsForRunValue(byValue, slot);
+      if (cards && cards.length > 1) duplicated.push({ slot, cards });
+    }
+
+    const representative = (): Map<number, Card> => {
+      const map = new Map<number, Card>();
+      for (const [value, cards] of byValue) {
+        if (cards.length > 0) map.set(value, cards[0]);
+      }
+      return map;
+    };
+
+    if (duplicated.length === 0) {
+      return this.buildRunWindow(representative(), jokers, start, length);
+    }
+
+    const results: Card[][] = [];
+    const chosen = new Map<number, Card>();
+    let variants = 0;
+
+    const walk = (index: number): void => {
+      if (variants >= MAX_COPY_VARIANTS) return;
+      if (index === duplicated.length) {
+        variants++;
+        const map = representative();
+        for (const [slot, card] of chosen) map.set(slot, card);
+        results.push(...this.buildRunWindow(map, jokers, start, length));
+        return;
+      }
+
+      const { slot, cards } = duplicated[index];
+      for (const card of cards) {
+        chosen.set(slot, card);
+        walk(index + 1);
+        chosen.delete(slot);
+      }
+    };
+
+    walk(0);
+    return results;
+  }
+
+  private cardsForRunValue(
+    byValue: Map<number, Card[]>,
+    value: number,
+  ): Card[] | undefined {
+    const direct = byValue.get(value);
+    if (direct) return direct;
+    // A physical Ace (value 1) can also represent the high Ace (value 14).
+    if (value === ACE_HIGH_VALUE) return byValue.get(1);
+    return undefined;
+  }
+
   private cardForRunValue(
     byValue: Map<number, Card>,
     value: number,
@@ -1481,7 +1672,6 @@ export class AIPlayer {
         totalScore: currentScore,
         deadwoodValue: this.calculateDeadwood(availableCards),
         canGoOut: availableCards.length === 1,
-        turnsToWin: 99,
       };
     }
 
@@ -1491,7 +1681,6 @@ export class AIPlayer {
       totalScore: currentScore,
       deadwoodValue: this.calculateDeadwood(availableCards),
       canGoOut: availableCards.length === 1,
-      turnsToWin: 99,
     };
 
     for (let i = 0; i < candidates.length; i++) {
@@ -1692,21 +1881,6 @@ export class AIPlayer {
     }
 
     return Math.max(0, 20 - connections);
-  }
-
-  private selectCardFromMelds(melds: Card[][]): Card {
-    const allMeldCards = melds.flat();
-
-    // Filter out jokers - never discard them
-    const nonJokers = allMeldCards.filter((c) => !this.isJoker(c));
-    const cardsToConsider = nonJokers.length > 0 ? nonJokers : allMeldCards;
-
-    const scores = cardsToConsider.map((card) => ({
-      card,
-      score: this.isJoker(card) ? 9999 : this.getCardPoints(card), // Jokers last resort
-    }));
-    scores.sort((a, b) => a.score - b.score);
-    return scores[0].card;
   }
 
   private isJoker(card: Card): boolean {

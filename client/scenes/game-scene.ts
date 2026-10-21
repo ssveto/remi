@@ -12,6 +12,7 @@ import {
 import { UIHelpers } from "../lib/ui-helpers";
 import { hex } from "../lib/palette";
 import { AIDifficulty } from "../lib/ai-player";
+import { normalizeDifficulty } from "../lib/ai-difficulty";
 import { createChatWheel, type ChatWheel } from "../lib/chat-wheel-dom";
 import { fetchChatWheel, getCachedAvatarUrl } from "../lib/auth";
 import {
@@ -36,12 +37,15 @@ import {
   AIManager,
   CardGameObject,
   PlayerDisplayInfo,
+  OPPONENT_MELD_CONFIG,
 } from "./managers";
 
 // Import handlers
 import { SinglePlayerHandler, MultiplayerHandler } from "./handlers";
 
 import { LayoutManager, LayoutMetrics } from "../lib/layout-manager";
+import { snapPx } from "./managers/hand-layout";
+import { clockOffset, describeTurnCountdown } from "../lib/turn-countdown";
 import { VoiceClipManager } from "../lib/voice-manager";
 import {
   createThemeBackground,
@@ -74,6 +78,8 @@ export type GameSceneLaunchData =
         maxPlayers?: number;
         rounds?: number;
         aiCount?: number;
+        /** Bot skill tier chosen on the setup screen. */
+        aiDifficulty?: AIDifficulty;
         predictionEnabled?: boolean;
       };
       numPlayers?: number;
@@ -133,6 +139,12 @@ export class GameScene extends Phaser.Scene {
   // -------------------------------------------------------------------------
   private phaseText: Phaser.GameObjects.Text | null = null;
   private turnIndicator: Phaser.GameObjects.Text | null = null;
+  private turnTimerText: Phaser.GameObjects.Text | null = null;
+  /** Server-published deadline for the current turn, if one applies. */
+  private turnDeadline: number | null = null;
+  /** `serverTime - Date.now()` at the last snapshot, to correct clock skew. */
+  private clockOffsetMs: number = 0;
+  private turnTimerEvent: Phaser.Time.TimerEvent | null = null;
   private meldScoreText: Phaser.GameObjects.Text | null = null;
   private meldButton: Phaser.GameObjects.Container | null = null;
   private backBtn: Phaser.GameObjects.Container | null = null;
@@ -190,13 +202,13 @@ export class GameScene extends Phaser.Scene {
       if (data.gameConfig) {
         this.numPlayers = data.gameConfig.maxPlayers || 4;
         this.numRounds = data.gameConfig.rounds || 3;
-        this.aiDifficulty = AIDifficulty.EXPERT; // Or get from data if available
+        this.aiDifficulty = normalizeDifficulty(data.gameConfig.aiDifficulty);
         this.predictionEnabled = data.gameConfig.predictionEnabled ?? true;
       } else {
         // Fallback for direct scene start
         this.numPlayers = data.numPlayers || 4;
         this.numRounds = data.numRounds || 3;
-        this.aiDifficulty = data.aiDifficulty || AIDifficulty.EXPERT;
+        this.aiDifficulty = normalizeDifficulty(data.aiDifficulty);
         this.predictionEnabled = data.predictionEnabled ?? true;
       }
 
@@ -257,6 +269,11 @@ export class GameScene extends Phaser.Scene {
     this.destroyFinishingCard();
 
     // Destroy UI elements
+    this.turnTimerEvent?.destroy();
+    this.turnTimerEvent = null;
+    this.turnTimerText?.destroy();
+    this.turnTimerText = null;
+    this.turnDeadline = null;
     this.phaseText?.destroy();
     this.turnIndicator?.destroy();
     this.meldScoreText?.destroy();
@@ -401,7 +418,9 @@ export class GameScene extends Phaser.Scene {
           this.meldManager.showOpponentMelds(idx, melds);
         },
       },
-      { difficulty: AIDifficulty.EXPERT },
+      // `init()` has already run, so the tier chosen on the setup screen is
+      // known here.
+      { difficulty: this.aiDifficulty },
     );
   }
 
@@ -413,7 +432,6 @@ export class GameScene extends Phaser.Scene {
     this.singlePlayerHandler = new SinglePlayerHandler(this, {
       numPlayers: this.numPlayers,
       numRounds: this.numRounds, // Add this
-      aiDifficulty: this.aiDifficulty, // Add this
       predictionEnabled: this.predictionEnabled,
       layout: LAYOUT,
     });
@@ -486,8 +504,8 @@ export class GameScene extends Phaser.Scene {
     if (this.drawPileSprites) {
       this.drawPileSprites.forEach((sprite, i) => {
         sprite.setPosition(
-          safeZone.centerX - safeZone.width * 0.2 + i * 2,
-          safeZone.centerY - safeZone.height * 0.05,
+          snapPx(safeZone.centerX - safeZone.width * 0.2 + i * 2),
+          snapPx(safeZone.centerY - safeZone.height * 0.05),
         );
         sprite.setDisplaySize(
           this.currentMetrics.cardWidth,
@@ -512,8 +530,8 @@ export class GameScene extends Phaser.Scene {
     // B. Update Discard Pile (if applicable)
     if (this.discardPileSprite) {
       this.discardPileSprite.setPosition(
-        safeZone.centerX + safeZone.width * 0.2,
-        safeZone.centerY - safeZone.height * 0.05,
+        snapPx(safeZone.centerX + safeZone.width * 0.2),
+        snapPx(safeZone.centerY - safeZone.height * 0.05),
       );
       this.discardPileSprite.setDisplaySize(
         this.currentMetrics.cardWidth,
@@ -542,8 +560,8 @@ export class GameScene extends Phaser.Scene {
     // 3. Update Finishing Card
     if (this.finishingCardSprite) {
       this.finishingCardSprite.setPosition(
-        safeZone.centerX,
-        safeZone.centerY - safeZone.height * 0.06,
+        snapPx(safeZone.centerX),
+        snapPx(safeZone.centerY - safeZone.height * 0.06),
       );
       this.finishingCardSprite.setDisplaySize(
         this.currentMetrics.cardWidth,
@@ -560,6 +578,12 @@ export class GameScene extends Phaser.Scene {
     if (this.turnIndicator) {
       this.turnIndicator
         .setPosition(safeZone.centerX, safeZone.centerY - 170)
+        .setFontSize(this.currentMetrics.fontSize.small);
+    }
+
+    if (this.turnTimerText) {
+      this.turnTimerText
+        .setPosition(safeZone.centerX, this.getTurnTimerY())
         .setFontSize(this.currentMetrics.fontSize.small);
     }
 
@@ -713,6 +737,13 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
+  /** Seat index of the local player (0 in single player). */
+  private getMyPlayerIndex(): number {
+    return this.isMultiplayer
+      ? (this.multiplayerHandler?.getMyPlayerIndex() ?? 0)
+      : 0;
+  }
+
   private handlePredictWinClick(): void {
     if (this.isMultiplayer) {
       if (!this.multiplayerHandler) return;
@@ -769,6 +800,11 @@ export class GameScene extends Phaser.Scene {
   }
 
   private viewPlayerMelds(playerIndex: number): void {
+    // Your own melds are always on screen, so there is nothing to inspect.
+    // Clicking your own icon used to switch the view to yourself (and, before
+    // opening, show "you have not opened yet").
+    if (playerIndex === this.getMyPlayerIndex()) return;
+
     const hasMelds = this.isMultiplayer
       ? (this.multiplayerHandler?.hasPlayerOpened(playerIndex) ?? false)
       : (this.singlePlayerHandler?.hasPlayerOpened(playerIndex) ?? false);
@@ -811,6 +847,29 @@ export class GameScene extends Phaser.Scene {
       })
       .setOrigin(0.5)
       .setDepth(DEPTHS.UI);
+
+    // Turn countdown. The server enforces the deadline and force-discards when
+    // it passes, so showing the time left turns an unexplained move into an
+    // expected one. It sits centred over the opponent meld band — the part of
+    // the table that is otherwise empty in the middle — and only appears in the
+    // last few seconds (see VISIBLE_SECONDS).
+    this.turnTimerText = this.add
+      .text(safeZone.centerX, this.getTurnTimerY(), "", {
+        fontSize: this.currentMetrics.fontSize.small,
+        fontFamily: FONT_FAMILIES.data,
+        color: hex(COLORS.TEXT_SECONDARY),
+        fontStyle: "bold",
+      })
+      .setOrigin(0.5)
+      .setDepth(DEPTHS.UI)
+      .setVisible(false);
+
+    // A clock-driven tick keeps the countdown accurate between broadcasts.
+    this.turnTimerEvent = this.time.addEvent({
+      delay: 250,
+      loop: true,
+      callback: () => this.renderTurnTimer(),
+    });
 
     this.meldScoreText = this.add
       .text(0, 0, "0", {
@@ -1130,8 +1189,8 @@ export class GameScene extends Phaser.Scene {
     for (let i = 0; i < 3; i++) {
       const sprite = this.add
         .image(
-          safeZone.centerX - safeZone.width * 0.2 + i * 3,
-          safeZone.centerY - safeZone.height * 0.05,
+          snapPx(safeZone.centerX - safeZone.width * 0.2 + i * 3),
+          snapPx(safeZone.centerY - safeZone.height * 0.05),
           ASSET_KEYS.CARDS,
           54,
         )
@@ -1172,8 +1231,8 @@ export class GameScene extends Phaser.Scene {
 
     this.discardPileSprite = this.add
       .image(
-        safeZone.centerX + safeZone.width * 0.2,
-        safeZone.centerY - safeZone.height * 0.05,
+        snapPx(safeZone.centerX + safeZone.width * 0.2),
+        snapPx(safeZone.centerY - safeZone.height * 0.05),
         ASSET_KEYS.CARDS,
         0,
       )
@@ -1199,8 +1258,8 @@ export class GameScene extends Phaser.Scene {
 
     this.finishingCardSprite = this.add
       .image(
-        safeZone.centerX,
-        safeZone.centerY - safeZone.height * 0.06,
+        snapPx(safeZone.centerX),
+        snapPx(safeZone.centerY - safeZone.height * 0.06),
         ASSET_KEYS.CARDS,
         this.handManager.getCardFrame(card),
       )
@@ -1234,8 +1293,8 @@ export class GameScene extends Phaser.Scene {
     if (this.finishingCardSprite) this.finishingCardSprite.destroy();
     this.finishingCardSprite = this.add
       .image(
-        safeZone.centerX,
-        safeZone.centerY - safeZone.height * 0.06,
+        snapPx(safeZone.centerX),
+        snapPx(safeZone.centerY - safeZone.height * 0.06),
         ASSET_KEYS.CARDS,
         frameValid ? frameIndex : 0,
       )
@@ -1291,6 +1350,53 @@ export class GameScene extends Phaser.Scene {
   // ==========================================================================
   // UI UPDATES (called by handlers)
   // ==========================================================================
+
+  /**
+   * Apply the server's turn deadline.
+   *
+   * `serverTime` corrects for clock skew: a device whose clock is a minute off
+   * would otherwise render a countdown that is a minute wrong. The offset is
+   * recomputed on every snapshot, so drift is corrected as it happens.
+   */
+  setTurnDeadline(deadline: number | null, serverTime?: number): void {
+    if (typeof serverTime === "number") {
+      this.clockOffsetMs = clockOffset(serverTime, Date.now());
+    }
+    this.turnDeadline = deadline ?? null;
+    this.renderTurnTimer();
+  }
+
+  /**
+   * Vertical centre of the opponent meld band, centred on screen.
+   *
+   * Reuses MeldManager's own ratio so the countdown cannot drift away from the
+   * melds it is meant to sit above.
+   */
+  private getTurnTimerY(): number {
+    const safeZone = this.currentMetrics.safeZone;
+    return safeZone.top + safeZone.height * OPPONENT_MELD_CONFIG.START_Y;
+  }
+
+  private renderTurnTimer(): void {
+    if (!this.turnTimerText) return;
+
+    const view = describeTurnCountdown(
+      this.turnDeadline,
+      Date.now(),
+      this.clockOffsetMs,
+      { gameOver: this.currentPhase === GamePhase.GAME_OVER },
+    );
+
+    this.turnTimerText.setVisible(view.visible);
+    if (!view.visible) return;
+
+    this.turnTimerText.setText(view.label);
+    // Red only in the final seconds: it is the player's only warning before the
+    // server plays a move for them.
+    this.turnTimerText.setColor(
+      view.urgent ? hex(COLORS.ERROR) : hex(COLORS.TEXT_SECONDARY),
+    );
+  }
 
   updatePhaseUI(): void {
     const phaseNames: Record<GamePhase, string> = {

@@ -8,10 +8,12 @@ import { LayoutMetrics } from "../../lib/layout-manager";
 import type { DragDropManager } from "./DragDropManager";
 import {
   decideHandReflow,
-  reflowDuration,
   tweenEndsAt,
+  REFLOW_TOLERANCE,
   type TweenDataLike,
 } from "./hand-reflow";
+import { planHandSync } from "./hand-reconcile";
+import { planHandSlots, snapPx, snapTweenPosition } from "./hand-layout";
 
 // =============================================================================
 // CONSTANTS
@@ -32,6 +34,8 @@ const SUIT_FRAMES: Record<string, number> = {
 
 export const HAND_LAYOUT = {
   MAX_HAND_WIDTH_RATIO: 1, // Use 90% of screen width
+  /** Cards never squeeze closer than this fraction of their own width. */
+  MIN_SPACING_RATIO: 0.2,
   ANIMATION_DURATION: 300,
 } as const;
 
@@ -64,6 +68,24 @@ export interface HandReflowOptions {
   ease?: string;
 }
 
+export interface ReconcileOptions {
+  /**
+   * Where a card that has no sprite yet should enter from (draw pile, discard
+   * pile, finishing card, ...). Returning null falls back to the hand's centre.
+   */
+  sourcePosition?: (
+    cardId: string,
+    card: Card,
+  ) => { x: number; y: number } | null;
+  /**
+   * Animate newly created cards in from their source. Defaults to true when the
+   * hand already had sprites (an incremental update) and false when it was
+   * empty (first deal, round start, undo restore) — there is nothing to flow
+   * from in those cases.
+   */
+  animateNew?: boolean;
+}
+
 // =============================================================================
 // HAND MANAGER
 // =============================================================================
@@ -85,6 +107,11 @@ export class HandManager {
   private handCards: Card[] = [];
   private selectedCards: Set<CardGameObject> = new Set();
   private handDropZones: Phaser.GameObjects.Zone[] = [];
+  /**
+   * Cards still playing their entry animation. They are skipped by
+   * `updateHandDisplay` so a concurrent reflow cannot kill or restart it.
+   */
+  private pendingDraw: Set<CardGameObject> = new Set();
 
   // Meld validation state
   private currentValidMelds: Card[][] = [];
@@ -135,49 +162,144 @@ export class HandManager {
   }
 
   /**
-   * Set the hand data and create visuals
+   * Set the hand data and reconcile the visuals.
    */
   setHand(cards: Card[]): void {
-    this.handCards = [...cards];
-    this.createHandVisuals();
+    this.reconcile(cards, { animateNew: false });
   }
 
   /**
-   * Add a card to the hand
+   * Add a card to the hand.
    */
   addCard(card: Card, fromX?: number, fromY?: number): CardGameObject {
     const { width } = this.scene.scale;
-    const { safeZone } = this.getLayoutMetrics();
-    this.handCards.push(card);
+    const origin = {
+      x: fromX ?? width / 2,
+      y: fromY ?? this.getHandY(),
+    };
 
-    const startX = fromX ?? width / 2;
-    const startY = fromY ?? this.getHandY();
-
-    const cardGO = this.createCardSprite(card, startX, startY);
-    this.handSprites.push(cardGO);
-
-    // Animate to hand position
-    const layout = this.calculateHandLayout();
-    const targetX =
-      layout.startX + (this.handSprites.length - 1) * layout.spacing;
-
-    this.scene.tweens.add({
-      targets: cardGO,
-      x: targetX,
-      y: this.getHandY(),
-      scaleX: layout.scaleFactor,
-      scaleY: layout.scaleFactor,
-      duration: HAND_LAYOUT.ANIMATION_DURATION,
-      ease: "Back.easeOut",
-      onStart: () => cardGO.setDepth(30),
-      onComplete: () => {
-        this.makeCardInteractive(cardGO);
-        this.updateHandDisplay();
-        this.updateHandDropZones();
-      },
+    const sprites = this.reconcile([...this.handCards, card], {
+      sourcePosition: (cardId) => (cardId === card.id ? origin : null),
+      animateNew: true,
     });
 
-    return cardGO;
+    return (
+      sprites.find((sprite) => (sprite.cardData as Card)?.id === card.id) ??
+      sprites[sprites.length - 1]
+    );
+  }
+
+  /**
+   * Reconcile the hand sprites with `cards`.
+   *
+   * This is the single render path for the hand: full snapshot, incremental
+   * add, and removal all go through it. Cards are matched by id, so a card that
+   * survives an update keeps its sprite (selection tint, bound listeners and
+   * in-flight animation included) instead of being destroyed and recreated.
+   * Only genuinely new cards get an entry animation, and only genuinely gone
+   * cards are destroyed.
+   */
+  reconcile(cards: Card[], options: ReconcileOptions = {}): CardGameObject[] {
+    const animateNew = options.animateNew ?? this.handSprites.length > 0;
+    const desiredKeys = cards.map((card) => card.id);
+    const existingKeys = this.handSprites.map(
+      (sprite) => (sprite.cardData as Card)?.id ?? "",
+    );
+    const plan = planHandSync(existingKeys, desiredKeys);
+
+    const spritesByKey = new Map<string, CardGameObject>();
+    this.handSprites.forEach((sprite) => {
+      const key = (sprite.cardData as Card)?.id;
+      if (!key || spritesByKey.has(key)) {
+        // A sprite without card data, or a duplicate for the same card, has no
+        // slot in the reconciled hand.
+        this.selectedCards.delete(sprite);
+        this.pendingDraw.delete(sprite);
+        this.destroyCardSafely(sprite);
+        return;
+      }
+      spritesByKey.set(key, sprite);
+    });
+
+    for (const key of plan.remove) {
+      const sprite = spritesByKey.get(key);
+      if (!sprite) continue;
+      spritesByKey.delete(key);
+      this.selectedCards.delete(sprite);
+      this.pendingDraw.delete(sprite);
+      this.destroyCardSafely(sprite);
+    }
+
+    const nextSprites: CardGameObject[] = [];
+    const created: Array<{ sprite: CardGameObject; index: number }> = [];
+
+    cards.forEach((card, index) => {
+      const existing = spritesByKey.get(card.id);
+      if (existing) {
+        this.syncSpriteToCard(existing, card);
+        nextSprites.push(existing);
+        return;
+      }
+
+      const origin = options.sourcePosition?.(card.id, card) ?? {
+        x: this.scene.scale.width / 2,
+        y: this.getHandY(),
+      };
+      const sprite = this.createCardSprite(card, origin.x, origin.y);
+      this.makeCardInteractive(sprite);
+      spritesByKey.set(card.id, sprite);
+      nextSprites.push(sprite);
+      created.push({ sprite, index });
+    });
+
+    this.handCards = [...cards];
+    this.handSprites = nextSprites;
+
+    if (created.length > 0) {
+      const layout = this.calculateHandLayout();
+      const handY = this.getHandY();
+      for (const { sprite, index } of created) {
+        const targetX = layout.startX + index * layout.spacing;
+        if (animateNew) {
+          this.animateNewCard(sprite, targetX, handY, layout.scaleFactor);
+        } else {
+          // A full hand replacement (deal, round start, undo) lays the cards
+          // out directly instead of flying them in from a single point.
+          sprite.setPosition(targetX, handY).setScale(layout.scaleFactor);
+        }
+      }
+    }
+
+    // Existing cards may have shifted slots; new ones are owned by their entry
+    // tween and skipped here.
+    this.updateHandDisplay();
+    this.updateHandDropZones();
+
+    // A card entering or leaving the hand changes what the current selection
+    // can meld (and may invalidate the "lay melds" button), so re-check it.
+    if (
+      this.selectedCards.size > 0 &&
+      (created.length > 0 ||
+        plan.remove.length > 0 ||
+        plan.duplicates.length > 0)
+    ) {
+      this.validateCurrentSelection();
+    }
+
+    return nextSprites;
+  }
+
+  /**
+   * Keep an existing sprite in sync with the card data of the same id (frame
+   * can change if the server re-sends a card as a different value, and the
+   * data reference must reflect the newest snapshot).
+   */
+  private syncSpriteToCard(sprite: CardGameObject, card: Card): void {
+    sprite.cardData = card;
+    const frame = this.getCardFrame(card);
+    if (sprite.getData("cardFrame") !== frame) {
+      sprite.setFrame(frame).setData("cardFrame", frame);
+    }
   }
 
   /**
@@ -200,6 +322,7 @@ export class HandManager {
     if (this.selectedCards.has(cardGO)) {
       this.selectedCards.delete(cardGO);
     }
+    this.pendingDraw.delete(cardGO);
 
     return cardGO;
   }
@@ -217,6 +340,7 @@ export class HandManager {
       if (card && cardIds.has(card.id)) {
         removed.push(sprite);
         this.selectedCards.delete(sprite);
+        this.pendingDraw.delete(sprite);
         sprite.clearTint();
         return false;
       }
@@ -338,7 +462,8 @@ export class HandManager {
       cardGO.clearTint();
       cardGO.setY(handY);
       if (cardGO.input) {
-        this.scene.input.setDraggable(cardGO, false);
+        // Selection is being cleared, so the card is selectable/draggable again.
+        this.scene.input.setDraggable(cardGO, true);
       }
     });
     this.selectedCards.clear();
@@ -355,6 +480,7 @@ export class HandManager {
     });
     this.handSprites = [];
     this.handCards = [];
+    this.pendingDraw.clear();
 
     // Clear drop zones
     this.handDropZones.forEach((zone) => zone.destroy());
@@ -434,6 +560,13 @@ export class HandManager {
     const ease = options.ease ?? "Sine.easeOut";
 
     this.handSprites.forEach((sprite, index) => {
+      // A card that is still flying in from the deck owns its own animation.
+      // If that tween was killed elsewhere, fall through and place it normally.
+      if (this.pendingDraw.has(sprite)) {
+        if (this.scene.tweens.getTweensOf(sprite).length > 0) return;
+        this.pendingDraw.delete(sprite);
+      }
+
       const finalX = layout.startX + index * layout.spacing;
       const isSelected = this.selectedCards.has(sprite);
       const finalY = isSelected ? handY - 10 : handY;
@@ -451,29 +584,105 @@ export class HandManager {
       );
       if (action !== "retarget") return;
 
-      // Short slides finish sooner; see REFLOW_TIMING.
-      const distance = Math.hypot(finalX - sprite.x, finalY - sprite.y);
-
       this.scene.tweens.killTweensOf(sprite);
+      this.setReflowTarget(sprite, finalX, finalY);
       this.scene.tweens.add({
         targets: sprite,
         x: finalX,
         y: finalY,
-        duration: options.duration ?? reflowDuration(distance),
+        // Flat duration. This was briefly scaled with the travel distance, but
+        // that shortened a one-slot reorder to ~165 ms, which reads as a snap
+        // rather than a slide — especially next to the 300 ms draw animation
+        // running at the same time.
+        duration: options.duration ?? HAND_LAYOUT.ANIMATION_DURATION,
         ease,
+        // Stay on the pixel grid for the whole slide, not just at the ends.
+        onUpdate: () => snapTweenPosition(sprite),
+        onComplete: () => this.clearReflowTarget(sprite, finalX, finalY),
       });
     });
   }
 
   /**
    * Does an in-flight tween already end exactly at this point?
+   *
+   * Phaser only fills in a tween's `end` values on its first update tick, so a
+   * tween created in the current tick reports `0,0` and looks like it is not
+   * heading anywhere. That used to cause fresh tweens to be killed and
+   * recreated until something else moved the card. The intended target is now
+   * recorded on the sprite when the tween starts, with the tween data as a
+   * fallback for animations started outside this manager.
    */
   private isHeadingTo(sprite: CardGameObject, x: number, y: number): boolean {
-    for (const tween of this.scene.tweens.getTweensOf(sprite)) {
+    const tweens = this.scene.tweens.getTweensOf(sprite);
+    if (tweens.length === 0) {
+      this.clearReflowTarget(sprite);
+      return false;
+    }
+
+    const targetX = sprite.getData("reflowTargetX");
+    const targetY = sprite.getData("reflowTargetY");
+    if (typeof targetX === "number" && typeof targetY === "number") {
+      return (
+        Math.abs(targetX - x) < REFLOW_TOLERANCE &&
+        Math.abs(targetY - y) < REFLOW_TOLERANCE
+      );
+    }
+
+    for (const tween of tweens) {
       const data = tween.data as TweenDataLike[] | undefined;
       if (Array.isArray(data) && tweenEndsAt(data, { x, y })) return true;
     }
     return false;
+  }
+
+  private setReflowTarget(sprite: CardGameObject, x: number, y: number): void {
+    sprite.setData("reflowTargetX", x);
+    sprite.setData("reflowTargetY", y);
+  }
+
+  private clearReflowTarget(
+    sprite: CardGameObject,
+    x?: number,
+    y?: number,
+  ): void {
+    if (typeof x === "number" && typeof y === "number") {
+      const targetX = sprite.getData("reflowTargetX");
+      const targetY = sprite.getData("reflowTargetY");
+      // A newer reflow may already own the sprite; only clear our own target.
+      if (targetX !== x || targetY !== y) return;
+    }
+    sprite.setData("reflowTargetX", undefined);
+    sprite.setData("reflowTargetY", undefined);
+  }
+
+  /** Animate a newly created card from its source into its hand slot. */
+  private animateNewCard(
+    sprite: CardGameObject,
+    x: number,
+    y: number,
+    scaleFactor: number,
+  ): void {
+    this.pendingDraw.add(sprite);
+    this.setReflowTarget(sprite, x, y);
+
+    this.scene.tweens.add({
+      targets: sprite,
+      x,
+      y,
+      scaleX: scaleFactor,
+      scaleY: scaleFactor,
+      duration: HAND_LAYOUT.ANIMATION_DURATION,
+      ease: "Back.easeOut",
+      onStart: () => sprite.setDepth(30),
+      onUpdate: () => snapTweenPosition(sprite),
+      onComplete: () => {
+        this.pendingDraw.delete(sprite);
+        this.clearReflowTarget(sprite, x, y);
+        this.updateHandDisplay();
+        this.updateHandDropZones();
+      },
+    });
   }
 
   /**
@@ -611,6 +820,7 @@ export class HandManager {
       .setInteractive()
       .setData({
         cardId: card.id,
+        cardFrame: frame,
         isSelected: false,
       }) as CardGameObject;
 
@@ -628,6 +838,11 @@ export class HandManager {
    * Make a card interactive (clickable, draggable)
    */
   makeCardInteractive(cardGO: CardGameObject): void {
+    // Re-binding would stack a second pointerup handler, and every click would
+    // then select and immediately deselect the card.
+    if (cardGO.getData("interactionBound")) return;
+    cardGO.setData("interactionBound", true);
+
     cardGO.setInteractive({ useHandCursor: true });
     this.scene.input.setDraggable(cardGO, true);
 
@@ -661,6 +876,11 @@ export class HandManager {
   destroyCardSafely(cardGO: Phaser.GameObjects.Image | CardGameObject): void {
     if (!cardGO || !cardGO.scene) return;
 
+    const handSprite = cardGO as CardGameObject;
+    this.pendingDraw.delete(handSprite);
+    this.selectedCards.delete(handSprite);
+    this.clearReflowTarget(handSprite);
+
     this.scene.tweens.killTweensOf(cardGO);
     cardGO.removeAllListeners();
 
@@ -687,6 +907,7 @@ export class HandManager {
     this.handSprites = [];
     this.handCards = [];
     this.selectedCards.clear();
+    this.pendingDraw.clear();
     this.handDropZones.forEach((zone) => zone.destroy());
     this.handDropZones = [];
     this.currentValidMelds = [];
@@ -699,8 +920,10 @@ export class HandManager {
   private getHandY(): number {
     const m = this.getLayoutMetrics();
 
-    // Place hand near the bottom of the safe zone, with a little padding
-    return m.safeZone.top + m.safeZone.height * m.handVerticalFraction;
+    // Place hand near the bottom of the safe zone, with a little padding.
+    // Snapped: a NEAREST-sampled card sprite at a fractional y duplicates and
+    // drops texels, which is what makes a dragged card look muddy.
+    return snapPx(m.safeZone.top + m.safeZone.height * m.handVerticalFraction);
   }
 
   private calculateHandLayout(): HandLayout {
@@ -717,57 +940,22 @@ export class HandManager {
       };
     }
 
-    const cardWidth = m.cardWidth;
-    // Use a spacing proportional to card width (e.g., 60% of card width)
-    const baseSpacing = m.handGap;
-
-    // Calculate total width needed
-    let totalWidth = cardWidth + (numCards - 1) * baseSpacing;
-    // Maximum allowed width
-    const maxWidth = safeZone.width * HAND_LAYOUT.MAX_HAND_WIDTH_RATIO;
-
-    let finalSpacing = baseSpacing;
-    if (totalWidth > maxWidth) {
-      // Reduce spacing to fit
-      finalSpacing = (maxWidth - cardWidth) / (numCards - 1);
-      // Never go below a minimum (e.g., cardWidth * 0.2)
-      finalSpacing = Math.max(finalSpacing, cardWidth * 0.2);
-      totalWidth = cardWidth + (numCards - 1) * finalSpacing;
-    }
-
-    // Center the hand horizontally within the safe zone
-    const startX = safeZone.centerX - totalWidth / 2;
+    // Snapped to whole pixels — see `planHandSlots`.
+    const slots = planHandSlots({
+      centerX: safeZone.centerX,
+      count: numCards,
+      cardWidth: m.cardWidth,
+      handGap: m.handGap,
+      maxWidth: safeZone.width * HAND_LAYOUT.MAX_HAND_WIDTH_RATIO,
+      minSpacingRatio: HAND_LAYOUT.MIN_SPACING_RATIO,
+    });
 
     return {
-      startX,
-      spacing: finalSpacing,
+      startX: slots.startX,
+      spacing: slots.spacing,
       scaleFactor: 1,
       numCards,
     };
-  }
-
-  // ===========================================================================
-  // PRIVATE - HAND CREATION
-  // ===========================================================================
-
-  private createHandVisuals(): void {
-    // Clear existing sprites
-    this.handSprites.forEach((sprite) => this.destroyCardSafely(sprite));
-    this.handSprites = [];
-
-    const handY = this.getHandY();
-    const layout = this.calculateHandLayout();
-
-    this.handCards.forEach((card, index) => {
-      const x = layout.startX + index * layout.spacing;
-      const cardGO = this.createCardSprite(card, x, handY);
-      cardGO.setScale(layout.scaleFactor);
-      this.makeCardInteractive(cardGO);
-      this.handSprites.push(cardGO);
-    });
-
-    this.updateHandDisplay();
-    this.updateHandDropZones();
   }
 
   // ===========================================================================

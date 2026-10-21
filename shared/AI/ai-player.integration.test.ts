@@ -193,9 +193,17 @@ describe("AIPlayer on the real Remi engine", () => {
       }
     }
 
-    // The engine advanced through many AI-controlled turns without throwing,
-    // and without stalling (guard stayed well clear of its ceiling).
-    expect(remi.getState().turnNumber - startTurn).toBeGreaterThanOrEqual(12);
+    // The loop must terminate on its own, never via the deadlock guard, and
+    // never by exhausting its ceiling. Either outcome is fine: the bot may play
+    // the round out (GAME_OVER) or the twelve-turn window may close first. An
+    // earlier version asserted exactly twelve turns, which started failing once
+    // the AI got strong enough to finish the round sooner — the property worth
+    // pinning is "no stall", not a turn count.
     expect(guard).toBeLessThan(800);
+    const advanced = remi.getState().turnNumber - startTurn;
+    expect(remi.getPhase() === GamePhase.GAME_OVER || advanced >= 12).toBe(
+      true,
+    );
+    expect(advanced).toBeGreaterThan(0);
   });
 });

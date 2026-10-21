@@ -282,6 +282,19 @@ export class MoveValidator {
       };
     }
 
+    // Going out happens by discarding, and only an opened player may go out.
+    // An unopened player who sheds their last card is left with an empty hand
+    // and no way to end the round: every later turn draws one card and must
+    // discard it again, so the table spins until the turn timer force-discards
+    // forever. They must keep a card until they have opened.
+    if (!player.hasOpened && hand.length <= 1) {
+      return {
+        valid: false,
+        error: ERROR_MESSAGES[ErrorCode.MUST_KEEP_CARD],
+        errorCode: ErrorCode.MUST_KEEP_CARD,
+      };
+    }
+
     // A player may never end up holding a hand of only jokers. Reject any
     // discard of a regular card that would leave no regular cards in hand
     // (the single-card case is the familiar "lone joker").
@@ -706,7 +719,36 @@ export class MoveValidator {
     // as discarding — see wouldLeaveOnlyJokers). A joker replacement returns a
     // joker to hand, so removing the last regular is still stranding.
     const remaining = hand.filter((c) => c.id !== cardId);
-    if (remaining.length > 0 && remaining.every((c) => isJoker(c))) {
+
+    // Going out always happens by discarding, so a player must keep at least one
+    // card. Attaching the last card to a meld would otherwise leave an empty
+    // hand in MELD phase, where no discard is possible and the turn can never
+    // end. A joker replacement is rejected here too when the returned joker
+    // would be the only card left (the "lone joker" case).
+    if (remaining.length === 0) {
+      const addedCard = card;
+      const replacesJoker =
+        addedCard !== undefined &&
+        meld.some(
+          (meldCard) =>
+            isJoker(meldCard) &&
+            MeldValidator.canCardReplaceJoker(addedCard, meldCard, meld),
+        );
+
+      return replacesJoker
+        ? {
+            valid: false,
+            error: ERROR_MESSAGES[ErrorCode.JOKER_LAST_CARD],
+            errorCode: ErrorCode.JOKER_LAST_CARD,
+          }
+        : {
+            valid: false,
+            error: "Must keep a card to discard",
+            errorCode: ErrorCode.CARDS_REMAINING,
+          };
+    }
+
+    if (remaining.every((c) => isJoker(c))) {
       return {
         valid: false,
         error: ERROR_MESSAGES[ErrorCode.JOKER_LAST_CARD],

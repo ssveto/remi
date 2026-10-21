@@ -48,6 +48,45 @@ function getHandSize(game: ServerGameState, playerId: string): number {
   return getPlayerHand(game, playerId).length;
 }
 
+describe("turn deadline", () => {
+  it("omits the deadline until the turn controller publishes one", () => {
+    const game = new ServerGameState(
+      ["p1", "p2"],
+      createPlayerNames(["p1", "p2"]),
+    );
+
+    expect(game.getPublicState().turnDeadline).toBeUndefined();
+    expect(game.getPublicState().serverTime).toEqual(expect.any(Number));
+  });
+
+  it("publishes the deadline in full state and in deltas", () => {
+    const game = new ServerGameState(
+      ["p1", "p2"],
+      createPlayerNames(["p1", "p2"]),
+    );
+    const deadline = Date.now() + GAME_CONFIG.TURN_TIMEOUT;
+
+    game.setTurnDeadline(deadline);
+
+    expect(game.getPublicState().turnDeadline).toBe(deadline);
+    expect(game.getPublicDeltaFor("p1").turnDeadline).toBe(deadline);
+    expect(game.getTurnDeadline()).toBe(deadline);
+  });
+
+  it("clears the deadline when the turn passes to an AI seat", () => {
+    const game = new ServerGameState(
+      ["p1", "p2"],
+      createPlayerNames(["p1", "p2"]),
+    );
+    game.setTurnDeadline(Date.now() + 1000);
+
+    game.setTurnDeadline(null);
+
+    expect(game.getPublicState().turnDeadline).toBeUndefined();
+    expect(game.getPublicDeltaFor("p1").turnDeadline).toBeUndefined();
+  });
+});
+
 describe("ServerGameState", () => {
   let playerIds: string[];
   let playerNames: Map<string, string>;

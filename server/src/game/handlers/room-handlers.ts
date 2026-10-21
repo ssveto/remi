@@ -17,6 +17,10 @@ import type { Player } from "../../models/Room";
 import { ServerGameState as ServerGameStateClass } from "../../models/ServerGameState";
 import type { ServerAIManager } from "../ServerAIManager";
 import { ServerAIManager as ServerAIManagerClass } from "../ServerAIManager";
+import { AIDifficulty } from "../../../../shared/AI/ai-player";
+
+/** Tiers a bot may be created with; anything else falls back to the default. */
+const BOT_DIFFICULTIES: readonly string[] = Object.values(AIDifficulty);
 import { RemiGameStateAdapter } from "../RemiGameStateAdapter";
 import type { AIWorkerPool } from "../ai-worker-pool";
 import type { SessionStore } from "../session-store";
@@ -479,6 +483,7 @@ export class RoomHandlers {
     const aiManager = new ServerAIManagerClass(
       undefined,
       this.deps.aiWorkerPool,
+      roomId,
     );
     this.deps.aiManagers.set(roomId, aiManager);
 
@@ -486,7 +491,16 @@ export class RoomHandlers {
       .map((p, idx) => (p.isBot ? idx : -1))
       .filter((idx) => idx !== -1);
 
-    aiManager.initialize(botIndices);
+    // Each bot keeps the tier the host chose for it in the lobby; without this
+    // every bot played at the manager default no matter what was selected.
+    const difficulties = new Map<number, AIDifficulty>();
+    room.players.forEach((player, index) => {
+      if (!player.isBot) return;
+      const tier = BOT_DIFFICULTIES.find((d) => d === player.botDifficulty);
+      if (tier) difficulties.set(index, tier as AIDifficulty);
+    });
+
+    aiManager.initialize(botIndices, difficulties);
 
     broadcaster.emitToRoom(roomId, SocketEvent.GAME_STARTED);
     broadcaster.emitToRoom(roomId, SocketEvent.ROUND_STARTED, {

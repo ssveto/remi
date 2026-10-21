@@ -13,38 +13,6 @@ import type { Pt } from "../../lib/pen";
 /** Distance under which a card counts as already being in its slot. */
 export const REFLOW_TOLERANCE = 0.5;
 
-/**
- * How long a slide takes.
- *
- * A fixed 300 ms is fine for a card crossing the whole hand, but most reorders
- * move a card one or two slots (~110–220 px), and 300 ms of `Sine.easeOut` on
- * that distance spends its last third creeping a few pixels. That reads as
- * lag rather than motion. Scaling the duration with the distance keeps short
- * nudges crisp and long slides unhurried.
- */
-export const REFLOW_TIMING = {
-  /** Used for the shortest moves. */
-  minMs: 120,
-  /** Used at `fullDistance` and beyond. */
-  maxMs: 300,
-  /** Distance (CSS px) at which a slide reaches `maxMs`. */
-  fullDistance: 420,
-} as const;
-
-/** Tween length for a slide of `distance` CSS px. */
-export function reflowDuration(
-  distance: number,
-  timing: {
-    minMs: number;
-    maxMs: number;
-    fullDistance: number;
-  } = REFLOW_TIMING,
-): number {
-  if (!Number.isFinite(distance) || distance <= 0) return timing.minMs;
-  const t = Math.min(1, distance / timing.fullDistance);
-  return Math.round(timing.minMs + (timing.maxMs - timing.minMs) * t);
-}
-
 export type ReflowAction = "skip" | "keep" | "retarget";
 
 /**

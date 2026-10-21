@@ -2,7 +2,11 @@
 import * as Phaser from "phaser";
 import { Card } from "../../lib/card";
 import { Remi } from "../../lib/remi";
-import { AIPlayer, AIDifficulty } from "../../lib/ai-player";
+import {
+  AIPlayer,
+  AIDifficulty,
+  randomnessForDifficulty,
+} from "../../lib/ai-player";
 import { GamePhase, GAME_CONFIG } from "@shared/index";
 import { AI_TIMING } from "../../lib/ai-timing";
 
@@ -58,10 +62,13 @@ export class AIManager {
   ) {
     this.scene = scene;
     this.callbacks = callbacks;
+    const difficulty = config?.difficulty ?? AIDifficulty.HARD;
     this.config = {
-      difficulty: config?.difficulty ?? AIDifficulty.HARD,
+      difficulty,
       thinkDelay: config?.thinkDelay ?? 800,
-      randomness: config?.randomness ?? 0.1,
+      // Derived from the tier, not a fixed default: constructing with EASY used
+      // to keep "expert" randomness, so the bot played a mix of both.
+      randomness: config?.randomness ?? randomnessForDifficulty(difficulty),
     };
   }
 
@@ -177,22 +184,7 @@ export class AIManager {
    */
   setDifficulty(difficulty: AIDifficulty): void {
     this.config.difficulty = difficulty;
-
-    // Update randomness based on difficulty
-    switch (difficulty) {
-      case AIDifficulty.EASY:
-        this.config.randomness = 0.3;
-        break;
-      case AIDifficulty.MEDIUM:
-        this.config.randomness = 0.15;
-        break;
-      case AIDifficulty.HARD:
-        this.config.randomness = 0.08;
-        break;
-      case AIDifficulty.EXPERT:
-        this.config.randomness = 0.02;
-        break;
-    }
+    this.config.randomness = randomnessForDifficulty(difficulty);
 
     // Reinitialize existing AI players with new difficulty
     const existingIndices = Array.from(this.aiPlayers.keys());
@@ -578,8 +570,15 @@ export class AIManager {
       return;
     }
 
-    this.executeDiscardPhase(aiIndex, plan);
+    const discarded = this.executeDiscardPhase(aiIndex, plan);
     this.callbacks.updatePlayerIcons();
+
+    if (!discarded) {
+      // Nothing legal could be discarded, so the turn cannot end normally: force
+      // it forward rather than leaving the table stuck in MELD phase.
+      this.forceCompleteTurn(turnId);
+      return;
+    }
 
     // Complete turn
     this.completeTurn(turnId);
@@ -714,55 +713,54 @@ export class AIManager {
     }
   }
 
-  private executeDiscardPhase(aiIndex: number, plan: AITurnPlan): void {
+  /**
+   * Discard for the bot and end its turn.
+   *
+   * The return value is checked: `discardCard` refuses illegal moves (an unused
+   * card taken from the discard pile, a hand that would be left holding only
+   * jokers, shedding the last card before opening). Ignoring it used to leave
+   * the game frozen in MELD phase with no turn advancing and nothing on screen.
+   */
+  private executeDiscardPhase(aiIndex: number, plan: AITurnPlan): boolean {
     const logic = this.callbacks.getLogic();
     const aiPlayer = this.aiPlayers.get(aiIndex);
 
     if (!logic) {
       console.error(`[AIManager] Discard phase: missing logic`);
-      return;
+      return false;
     }
 
-    try {
-      const currentHand = logic.getPlayerHand(aiIndex);
+    const attempt = (card: { id: string } | undefined): boolean => {
+      if (!card) return false;
+      if (!logic.discardCard(aiIndex, card as never)) return false;
+      this.notifyOpponentDiscard(aiIndex, card as never);
+      return true;
+    };
 
-      if (currentHand.length === 0) {
-        return;
-      }
+    const currentHand = logic.getPlayerHand(aiIndex);
+    if (currentHand.length === 0) return false;
 
-      // Try planned card first
-      let cardToDiscard = currentHand.find(
-        (c) => c.id === plan.cardToDiscard.id,
+    // Planned card first.
+    if (attempt(currentHand.find((c) => c.id === plan.cardToDiscard?.id))) {
+      return true;
+    }
+
+    // The plan was rejected; try the engine's own preference, then every
+    // remaining card. One of them is legal unless the hand is unplayable.
+    if (aiPlayer) {
+      const recalculated = aiPlayer.selectBestDiscardAdvanced(
+        currentHand,
+        currentHand,
       );
-
-      // Fallback: recalculate
-      if (!cardToDiscard && aiPlayer) {
-        cardToDiscard = aiPlayer.selectBestDiscardAdvanced(
-          currentHand,
-          currentHand,
-        );
-      }
-
-      // Last fallback: first card
-      if (!cardToDiscard) {
-        cardToDiscard = currentHand[0];
-      }
-
-      logic.discardCard(aiIndex, cardToDiscard);
-      this.notifyOpponentDiscard(aiIndex, cardToDiscard);
-    } catch (error) {
-      console.error(`[AIManager] Error in discard phase:`, error);
-
-      // Emergency discard
-      try {
-        const hand = logic.getPlayerHand(aiIndex);
-        if (hand.length > 0) {
-          logic.discardCard(aiIndex, hand[0]);
-        }
-      } catch (e) {
-        console.error(`[AIManager] Emergency discard failed:`, e);
-      }
+      if (attempt(recalculated)) return true;
     }
+
+    for (const card of currentHand) {
+      if (attempt(card)) return true;
+    }
+
+    console.error(`[AIManager] AI ${aiIndex} has no legal discard`);
+    return false;
   }
 
   // ===========================================================================

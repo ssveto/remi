@@ -605,22 +605,27 @@ export class PlayerIconManager {
     ]);
     container.setDepth(DEPTHS.UI);
 
-    // Make circle interactive for clicking
-    circle.setInteractive({ useHandCursor: true });
-    circle.on("pointerup", () => {
-      this.config.onPlayerClick?.(playerIndex);
-    });
+    // Make circle interactive for clicking — opponents only. The local seat is
+    // drawn by `createSelfIcon`, but this branch can still be reached for it
+    // before the player id is known, and a click on yourself has no meaning:
+    // your own melds are always visible.
+    if (!player.isMe) {
+      circle.setInteractive({ useHandCursor: true });
+      circle.on("pointerup", () => {
+        this.config.onPlayerClick?.(playerIndex);
+      });
 
-    // Hover effects
-    circle.on("pointerover", () => {
-      if (!player.isCurrentPlayer) {
-        circle.setScale(1.1);
-      }
-    });
+      // Hover effects
+      circle.on("pointerover", () => {
+        if (!player.isCurrentPlayer) {
+          circle.setScale(1.1);
+        }
+      });
 
-    circle.on("pointerout", () => {
-      circle.setScale(1.0);
-    });
+      circle.on("pointerout", () => {
+        circle.setScale(1.0);
+      });
+    }
 
     // Apply current player highlight if needed
     if (player.isCurrentPlayer) {

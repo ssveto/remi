@@ -19,6 +19,8 @@ import type {
   RejoinRoomRequest,
   ReorderHandRequest,
   StartNewRoundRequest,
+  TakeFinishingCardRequest,
+  ResyncRequest,
 } from "../../../../shared/types/socket-events";
 import type { RoomManager } from "../../room-manager";
 import type { ServerGameState } from "../../models/ServerGameState";
@@ -33,8 +35,11 @@ import type { GameBroadcaster } from "../broadcast/game-broadcaster";
 import type { TimerRegistry } from "../turn/timer-registry";
 import { installSocketEmitInstrumentation } from "./emit-instrumentation";
 import { createHandlerWrappers } from "./handler-wrappers";
+import { ActionDedupe } from "./action-dedupe";
+import type { ProtocolMetrics } from "../protocol-metrics";
 import { hasDuplicateName } from "../handlers/input-validation";
 import type { GameContextResult } from "../handlers/types";
+import type { ActionReply } from "../handlers/action-handlers";
 import { ENV } from "../../config/env";
 import logger from "../../utils/logger";
 import { sanitizeForLog, sanitizePlayerName } from "../../utils/sanitize";
@@ -49,15 +54,47 @@ export interface SocketHandlerCallbacks {
   ): void;
   handleStartGame(socket: Socket, data: { totalRounds?: number }): void;
   handleStartNewRound(socket: Socket, data: StartNewRoundRequest): void;
-  handleDrawCard(socket: Socket, data: DrawCardRequest): void;
-  handleDrawFromDiscard(socket: Socket, data: DrawCardRequest): void;
-  handleTakeFinishingCard(socket: Socket, data: DrawCardRequest): void;
-  handleDiscardCard(socket: Socket, data: DiscardCardRequest): void;
-  handleLayMelds(socket: Socket, data: LayMeldsRequest): void;
-  handleSkipMeld(socket: Socket, data: { roomId: string }): void;
-  handleAddToMeld(socket: Socket, data: AddToMeldRequest): void;
-  handleReorderHand(socket: Socket, data: ReorderHandRequest): void;
-  handleUndoSpecialDraw(socket: Socket, data: { roomId: string }): void;
+  handleDrawCard(
+    socket: Socket,
+    data: DrawCardRequest,
+    reply?: ActionReply,
+  ): void;
+  handleDrawFromDiscard(
+    socket: Socket,
+    data: DrawCardRequest,
+    reply?: ActionReply,
+  ): void;
+  handleTakeFinishingCard(
+    socket: Socket,
+    data: TakeFinishingCardRequest,
+    reply?: ActionReply,
+  ): void;
+  handleDiscardCard(
+    socket: Socket,
+    data: DiscardCardRequest,
+    reply?: ActionReply,
+  ): void;
+  handleLayMelds(
+    socket: Socket,
+    data: LayMeldsRequest,
+    reply?: ActionReply,
+  ): void;
+  handleSkipMeld(socket: Socket, data: unknown, reply?: ActionReply): void;
+  handleAddToMeld(
+    socket: Socket,
+    data: AddToMeldRequest,
+    reply?: ActionReply,
+  ): void;
+  handleReorderHand(
+    socket: Socket,
+    data: ReorderHandRequest,
+    reply?: ActionReply,
+  ): void;
+  handleUndoSpecialDraw(
+    socket: Socket,
+    data: unknown,
+    reply?: ActionReply,
+  ): void;
   handleChatMessage(socket: Socket, data: ChatMessageRequest): void;
   handleDisconnect(socket: Socket, reason: string): void;
 }
@@ -73,9 +110,11 @@ export interface SocketHandlerDeps {
   broadcaster: GameBroadcaster;
   timers: TimerRegistry;
   emitError: (socket: Socket, error: ReturnType<typeof createError>) => void;
-  getGameContext(socket: Socket, roomId: string): GameContextResult;
+  getGameContext(socket: Socket, roomId?: string): GameContextResult;
   checkAndRunAITurn(roomId: string): void;
   handlers: SocketHandlerCallbacks;
+  /** Optional protocol counters. */
+  metrics?: ProtocolMetrics;
 }
 
 /**
@@ -85,16 +124,29 @@ export interface SocketHandlerDeps {
 export function registerSocketHandlers(deps: SocketHandlerDeps): void {
   const { io, broadcaster, roomManager, sockets } = deps;
 
+  // One dedupe window per server, not per socket: a retried intent arrives on a
+  // fresh socket after the reconnect.
+  const actionDedupe = new ActionDedupe();
+
   io.on("connection", (socket: Socket) => {
     installSocketEmitInstrumentation(socket, deps.clientErrorThrottle);
 
     logger.info({ socketId: socket.id }, "Client connected");
 
-    const { wrapHandler, wrapHandlerCallback, wrapHandlerWithBinary } =
-      createHandlerWrappers(
-        { rateLimiter: deps.rateLimiter, emitError: deps.emitError },
-        socket,
-      );
+    const {
+      wrapHandler,
+      wrapHandlerCallback,
+      wrapHandlerWithBinary,
+      wrapActionHandler,
+    } = createHandlerWrappers(
+      {
+        rateLimiter: deps.rateLimiter,
+        emitError: deps.emitError,
+        dedupe: actionDedupe,
+        metrics: deps.metrics,
+      },
+      socket,
+    );
 
     socket.on("error", (err) => {
       logger.warn({ err, socketId: socket.id }, "socket error");
@@ -328,7 +380,10 @@ export function registerSocketHandlers(deps: SocketHandlerDeps): void {
         const gameState = deps.gameStates.get(roomId);
         if (gameState) {
           gameState.setPlayerConnected(playerId, true);
-          broadcaster.broadcastGameState(roomId);
+          // One private snapshot for the rejoining player. The previous code
+          // broadcast the full state to the whole room here, and the client then
+          // asked for it again on ROOM_JOINED — three payloads for one reconnect.
+          broadcaster.sendGameSync(roomId, playerId);
           // Kick the AI if the current player is a bot or a disconnected
           // human. Without this, a rejoin into a stuck game stays stuck.
           deps.checkAndRunAITurn(roomId);
@@ -433,54 +488,33 @@ export function registerSocketHandlers(deps: SocketHandlerDeps): void {
 
     socket.on(
       SocketEvent.GET_GAME_STATE,
+      // Derives the room from the authenticated socket, exactly like every
+      // gameplay action. A client-supplied room id was the odd one out.
       wrapHandler(
         SocketEvent.GET_GAME_STATE,
-        (sock, data: { roomId: string }) => {
-          const playerId = sockets.getPlayerId(sock.id);
-          if (!playerId) {
-            broadcaster.emitToSocket(
-              sock,
-              SocketEvent.ERROR,
-              createError(ErrorCode.PLAYER_NOT_FOUND),
-            );
+        (sock, data: ResyncRequest | undefined) => {
+          deps.metrics?.recordResync(data?.reason ?? "unknown");
+          const { playerId, gameState, roomId, error } =
+            deps.getGameContext(sock);
+          if (!playerId || !gameState || !roomId) {
+            if (error) broadcaster.emitToSocket(sock, SocketEvent.ERROR, error);
             return;
           }
-          const actualRoomId = roomManager.getRoomIdForPlayer(playerId);
-          if (!actualRoomId || actualRoomId !== data.roomId) {
-            broadcaster.emitToSocket(
-              sock,
-              SocketEvent.ERROR,
-              createError(ErrorCode.UNAUTHORIZED, "Not a member of this room"),
-            );
-            return;
-          }
-          const gameState = deps.gameStates.get(data.roomId);
-          if (!gameState) {
-            broadcaster.emitToSocket(
-              sock,
-              SocketEvent.ERROR,
-              createError(ErrorCode.GAME_NOT_STARTED),
-            );
-            return;
-          }
-          broadcaster.emitToSocket(
-            sock,
-            SocketEvent.GAME_STATE_UPDATE,
-            gameState.getPublicState(),
-          );
-          broadcaster.emitToSocket(sock, SocketEvent.MY_HAND_UPDATE, {
-            ...gameState.getPrivateState(playerId),
-            version: gameState.getPublicState().version ?? 0,
-          });
+          // One atomic snapshot (public state + private hand) instead of two
+          // separate emissions built from two different reads of the state.
+          broadcaster.sendGameSync(roomId, playerId);
         },
       ),
     );
 
     socket.on(
       SocketEvent.PREDICT_WIN,
-      wrapHandler(SocketEvent.PREDICT_WIN, (sock, data: PredictWinRequest) => {
-        const { playerId, gameState } = deps.getGameContext(sock, data.roomId);
-        if (!playerId || !gameState) return;
+      wrapHandler(SocketEvent.PREDICT_WIN, (sock) => {
+        const { playerId, gameState, error } = deps.getGameContext(sock);
+        if (!playerId || !gameState) {
+          if (error) broadcaster.emitToSocket(sock, SocketEvent.ERROR, error);
+          return;
+        }
         const result = gameState.registerPrediction(playerId);
         if (!result.success) {
           broadcaster.emitToSocket(
@@ -494,47 +528,56 @@ export function registerSocketHandlers(deps: SocketHandlerDeps): void {
     );
 
     // Game actions
+    //
+    // These use the ack wrapper: each emit carries a requestId and receives
+    // exactly one ActionAck. Handlers therefore answer instead of guessing.
     socket.on(
       SocketEvent.DRAW_CARD,
-      wrapHandler(SocketEvent.DRAW_CARD, deps.handlers.handleDrawCard),
+      wrapActionHandler(SocketEvent.DRAW_CARD, deps.handlers.handleDrawCard),
     );
     socket.on(
       SocketEvent.DRAW_FROM_DISCARD,
-      wrapHandler(
+      wrapActionHandler(
         SocketEvent.DRAW_FROM_DISCARD,
         deps.handlers.handleDrawFromDiscard,
       ),
     );
     socket.on(
       SocketEvent.TAKE_FINISHING_CARD,
-      wrapHandler(
+      wrapActionHandler(
         SocketEvent.TAKE_FINISHING_CARD,
         deps.handlers.handleTakeFinishingCard,
       ),
     );
     socket.on(
       SocketEvent.DISCARD_CARD,
-      wrapHandler(SocketEvent.DISCARD_CARD, deps.handlers.handleDiscardCard),
+      wrapActionHandler(
+        SocketEvent.DISCARD_CARD,
+        deps.handlers.handleDiscardCard,
+      ),
     );
     socket.on(
       SocketEvent.LAY_MELDS,
-      wrapHandler(SocketEvent.LAY_MELDS, deps.handlers.handleLayMelds),
+      wrapActionHandler(SocketEvent.LAY_MELDS, deps.handlers.handleLayMelds),
     );
     socket.on(
       SocketEvent.SKIP_MELD,
-      wrapHandler(SocketEvent.SKIP_MELD, deps.handlers.handleSkipMeld),
+      wrapActionHandler(SocketEvent.SKIP_MELD, deps.handlers.handleSkipMeld),
     );
     socket.on(
       SocketEvent.ADD_TO_MELD,
-      wrapHandler(SocketEvent.ADD_TO_MELD, deps.handlers.handleAddToMeld),
+      wrapActionHandler(SocketEvent.ADD_TO_MELD, deps.handlers.handleAddToMeld),
     );
     socket.on(
       SocketEvent.REORDER_HAND,
-      wrapHandler(SocketEvent.REORDER_HAND, deps.handlers.handleReorderHand),
+      wrapActionHandler(
+        SocketEvent.REORDER_HAND,
+        deps.handlers.handleReorderHand,
+      ),
     );
     socket.on(
       SocketEvent.UNDO_SPECIAL_DRAW,
-      wrapHandler(
+      wrapActionHandler(
         SocketEvent.UNDO_SPECIAL_DRAW,
         deps.handlers.handleUndoSpecialDraw,
       ),

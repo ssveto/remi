@@ -48,6 +48,7 @@ const baseTask: AITaskData = {
   taskId: "t-1",
   type: "draw",
   hands: [[{ id: "h1", suit: "HEART", value: 2, isFaceUp: true }]],
+  handSizes: [1, 14],
   melds: [[]],
   opened: [false],
   discardPile: [],

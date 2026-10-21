@@ -83,6 +83,7 @@ function makeHarness() {
       updateHandDisplay: jest.fn(),
       updateHandDropZones: jest.fn(),
       destroyCardSafely: jest.fn(),
+      reconcile: jest.fn(() => []),
     },
     meldManager: {
       updateFromServerState: jest.fn(),
@@ -93,6 +94,10 @@ function makeHarness() {
     playerIconManager: {
       updateAll: jest.fn(),
       flashMeldIndicator: jest.fn(),
+      setCurrentPlayer: jest.fn(),
+      pulseIcon: jest.fn(),
+      highlightCardCountChange: jest.fn(),
+      updatePredictions: jest.fn(),
     },
     discardPileSprite,
     showMessage: jest.fn(),
@@ -100,11 +105,42 @@ function makeHarness() {
     updateScores: jest.fn(),
     setCurrentPhase: jest.fn(),
     setIsMyTurn: jest.fn(),
+    setTurnNumber: jest.fn(),
+    setNumPlayers: jest.fn(),
+    setTurnDeadline: jest.fn(),
     updatePhaseUI: jest.fn(),
   };
 
+  // Gameplay actions are acknowledged. The mock records the pending ack so a
+  // test can resolve it explicitly; nothing auto-succeeds.
+  const pendingAcks = new Map<string, (ack: any) => void>();
+  const actionMock =
+    (result: Record<string, unknown> = {}) =>
+    (_requestId: string, maybeAck?: (ack: any) => void) => {
+      if (typeof maybeAck === "function") {
+        pendingAcks.set(_requestId, maybeAck);
+      }
+      return true;
+    };
+
   const networkManager: any = {
-    discardCard: jest.fn(),
+    discardCard: jest.fn(
+      (requestId: string, cardId: string, ack?: (a: any) => void) => {
+        if (ack) pendingAcks.set(requestId, ack);
+        return true;
+      },
+    ),
+    drawCard: jest.fn((requestId: string, ack?: (a: any) => void) => {
+      if (ack) pendingAcks.set(requestId, ack);
+      return true;
+    }),
+    drawFromDiscard: jest.fn(actionMock()),
+    takeFinishingCard: jest.fn(actionMock()),
+    skipMeld: jest.fn(actionMock()),
+    layMelds: jest.fn(actionMock()),
+    addCardToMeld: jest.fn(actionMock()),
+    undoSpecialDraw: jest.fn(actionMock()),
+    reorderHand: jest.fn(),
     removeAllListeners: jest.fn(),
     disconnect: jest.fn(),
     retryConnection: jest.fn(),
@@ -160,6 +196,7 @@ function makeHarness() {
     handler,
     gameScene,
     networkManager,
+    pendingAcks,
     card,
     cardGO,
     tweens,
@@ -224,12 +261,318 @@ describe("MultiplayerHandler", () => {
 
       tween.onComplete();
 
-      expect(h.networkManager.discardCard).toHaveBeenCalledWith("c1");
+      expect(h.networkManager.discardCard).toHaveBeenCalledWith(
+        expect.any(String),
+        "c1",
+        expect.any(Function),
+      );
       expect(h.gameScene.handManager.destroyCardSafely).toHaveBeenCalledWith(
         h.cardGO,
       );
       expect(h.discardPileSprite.setFrame).toHaveBeenCalled();
       expect(h.discardPileSprite.setVisible).toHaveBeenCalledWith(true);
+    });
+  });
+
+  describe("sealed server snapshot", () => {
+    it("freezes the snapshot it stores", () => {
+      const state = h.handler.getServerState()!;
+      expect(Object.isFrozen(state)).toBe(true);
+      expect(Object.isFrozen(state.players)).toBe(true);
+      expect(Object.isFrozen(state.myHand)).toBe(true);
+    });
+
+    it("replaces the hand without mutating the previous snapshot", () => {
+      const before = h.handler.getServerState()!;
+
+      (h.handler as any).handleMyHandUpdate({
+        version: 2,
+        drewFinishingCard: true,
+        myHand: [{ id: "c9", suit: "DIAMOND", value: 3, isFaceUp: true }],
+      });
+
+      const after = h.handler.getServerState()!;
+
+      // A new snapshot object, not a patched one.
+      expect(after).not.toBe(before);
+      // The old snapshot is intact evidence of what the server said before.
+      expect(before.myHand!.map((c) => c.id)).toEqual(["c1", "c2"]);
+      expect(after.myHand!.map((c) => c.id)).toEqual(["c9"]);
+      expect(after.drewFinishingCard).toBe(true);
+      expect(Object.isFrozen(after)).toBe(true);
+
+      // The hand renders through the single reconciliation path.
+      expect(h.gameScene.handManager.reconcile).toHaveBeenCalledTimes(1);
+      const [cards] = h.gameScene.handManager.reconcile.mock.calls[0];
+      expect(cards.map((c: any) => c.id)).toEqual(["c9"]);
+    });
+
+    it("ignores an older hand payload", () => {
+      (h.handler as any).lastProcessedVersion = 10;
+      (h.handler as any).handleMyHandUpdate({
+        version: 9,
+        drewFinishingCard: false,
+        myHand: [],
+      });
+
+      expect(h.handler.getServerState()!.myHand).toHaveLength(2);
+      expect(h.gameScene.handManager.reconcile).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("action lock", () => {
+    /** Resolve the most recently sent action's ack. */
+    function ackLast(ok: boolean, code?: string): void {
+      const requestId = (h.handler as any).actions.pendingRequestId as string;
+      const ack = h.pendingAcks.get(requestId);
+      expect(ack).toBeDefined();
+      ack!({ requestId, ok, code, message: code });
+      h.pendingAcks.delete(requestId);
+    }
+
+    it("latches on an action and releases when the ack arrives", () => {
+      (h.handler as any).handleDrawPileClick();
+
+      expect((h.handler as any).actions.isPending).toBe(true);
+      expect(h.networkManager.drawCard).toHaveBeenCalledTimes(1);
+
+      ackLast(true);
+
+      expect((h.handler as any).actions.canAct).toBe(true);
+    });
+
+    it("releases immediately when the server rejects the action", () => {
+      (h.handler as any).handleDrawPileClick();
+      ackLast(false, ErrorCode.NOT_YOUR_TURN);
+
+      expect((h.handler as any).actions.canAct).toBe(true);
+      // The rejection is shown to the player from the ack itself.
+      expect(h.gameScene.showMessage).toHaveBeenCalled();
+    });
+
+    it("refuses a second action while one is pending", () => {
+      (h.handler as any).handleDrawPileClick();
+      (h.handler as any).handleDrawPileClick();
+
+      expect(h.networkManager.drawCard).toHaveBeenCalledTimes(1);
+    });
+
+    it("ignores a late ack that belongs to an older action", () => {
+      (h.handler as any).handleDrawPileClick();
+      const staleRequestId = (h.handler as any).actions.pendingRequestId;
+      ackLast(true);
+
+      (h.handler as any).handleDrawPileClick();
+      const staleAck = h.pendingAcks.get(staleRequestId);
+      // A duplicate/late delivery of the first action's ack must not unlock the
+      // second action.
+      staleAck?.({ requestId: staleRequestId, ok: true });
+
+      expect((h.handler as any).actions.isPending).toBe(true);
+    });
+
+    it("a state broadcast alone does not release the lock", () => {
+      (h.handler as any).handleDrawPileClick();
+      (h.handler as any).boardCreated = true;
+
+      const base = h.handler.getServerState()!;
+      (h.handler as any).handleGameStateUpdate({ ...base, version: 99 });
+
+      // Only the acknowledgement for this request may unlock input.
+      expect((h.handler as any).actions.isPending).toBe(true);
+      ackLast(true);
+      expect((h.handler as any).actions.canAct).toBe(true);
+    });
+  });
+
+  describe("ack version gate", () => {
+    function ackLast(ok: boolean, version?: number): void {
+      const requestId = (h.handler as any).actions.pendingRequestId as string;
+      const ack = h.pendingAcks.get(requestId);
+      ack!({ requestId, ok, version });
+      h.pendingAcks.delete(requestId);
+    }
+
+    it("never rewinds past a version an ack confirmed", () => {
+      (h.handler as any).handleDrawPileClick();
+      ackLast(true, 9);
+
+      // A duplicate/late snapshot from before the action must be dropped.
+      (h.handler as any).handleGameStateUpdate({
+        ...h.handler.getServerState()!,
+        version: 4,
+      });
+
+      expect(h.handler.getServerState()!.version).toBe(1);
+      expect((h.handler as any).confirmedVersion).toBe(9);
+    });
+
+    it("accepts a snapshot at the confirmed version", () => {
+      (h.handler as any).boardCreated = true;
+      (h.handler as any).handleDrawPileClick();
+      ackLast(true, 5);
+
+      (h.handler as any).handleGameStateUpdate({
+        ...h.handler.getServerState()!,
+        version: 5,
+      });
+
+      expect(h.handler.getServerState()!.version).toBe(5);
+    });
+
+    it("resyncs when the snapshot an ack promised never arrives", () => {
+      jest.useFakeTimers();
+      try {
+        (h.handler as any).handleDrawPileClick();
+        ackLast(true, 12);
+
+        // No state broadcast follows.
+        jest.advanceTimersByTime(2000);
+
+        expect(h.networkManager.getGameState).toHaveBeenCalled();
+        expect((h.handler as any).actions.isResyncing).toBe(true);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it("does not resync when the promised snapshot arrives in time", () => {
+      jest.useFakeTimers();
+      try {
+        (h.handler as any).boardCreated = true;
+        (h.handler as any).handleDrawPileClick();
+        ackLast(true, 7);
+
+        (h.handler as any).handleGameStateUpdate({
+          ...h.handler.getServerState()!,
+          version: 7,
+        });
+        jest.advanceTimersByTime(2000);
+
+        expect(h.networkManager.getGameState).not.toHaveBeenCalled();
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it("shows the ACK_TIMEOUT message when the watchdog fires", () => {
+      jest.useFakeTimers();
+      try {
+        // Restore the real watchdog (the harness stubs it out).
+        (h.handler as any).startActionTimeout = MultiplayerHandler.prototype[
+          "startActionTimeout"
+        ].bind(h.handler);
+        (h.handler as any).handleDrawPileClick();
+
+        jest.advanceTimersByTime(5000);
+
+        expect(h.gameScene.showMessage).toHaveBeenCalledWith(
+          expect.stringMatching(/nije potvrdio|confirm/i),
+          expect.any(Number),
+        );
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+  });
+
+  describe("opponent meld view", () => {
+    function deltaOpening(
+      id: string,
+      melds: Array<Array<Record<string, unknown>>>,
+    ) {
+      return {
+        version: 2,
+        currentPlayerId: id,
+        phase: "MELD",
+        drawPileSize: 40,
+        discardPileTop: null,
+        discardCardDrawnId: null,
+        jokerDiscardPending: false,
+        changedPlayer: {
+          id,
+          name: id === "player-1" ? "Alice" : "Bob",
+          handSize: 10,
+          hasOpened: true,
+          melds,
+          isCurrentPlayer: true,
+          isConnected: true,
+          score: 0,
+          predictionStreak: 0,
+        },
+      };
+    }
+
+    it("does not switch the view when the local player opens", () => {
+      // The reported bug: laying your own melds hid the opponent you were
+      // inspecting, so it looked like the view had been turned off.
+      (h.handler as any).handleGameStateDelta(
+        deltaOpening("player-1", [
+          [
+            { id: "m1", suit: "HEART", value: 5, isFaceUp: true },
+            { id: "m2", suit: "HEART", value: 6, isFaceUp: true },
+            { id: "m3", suit: "HEART", value: 7, isFaceUp: true },
+          ],
+        ]),
+      );
+
+      expect(h.gameScene.meldManager.showOpponentMelds).not.toHaveBeenCalled();
+      expect(
+        h.gameScene.playerIconManager.flashMeldIndicator,
+      ).not.toHaveBeenCalled();
+    });
+
+    it("still announces an opponent opening", () => {
+      (h.handler as any).handleGameStateDelta(
+        deltaOpening("player-2", [
+          [
+            { id: "n1", suit: "SPADE", value: 5, isFaceUp: true },
+            { id: "n2", suit: "SPADE", value: 6, isFaceUp: true },
+            { id: "n3", suit: "SPADE", value: 7, isFaceUp: true },
+          ],
+        ]),
+      );
+
+      expect(h.gameScene.meldManager.showOpponentMelds).toHaveBeenCalledWith(
+        1,
+        expect.any(Array),
+      );
+      expect(
+        h.gameScene.playerIconManager.flashMeldIndicator,
+      ).toHaveBeenCalledWith(1);
+    });
+  });
+
+  describe("resync lock", () => {
+    it("is released by a delta, not only by a full snapshot", () => {
+      // A chain of bot turns emits deltas only. Holding the lock until a full
+      // snapshot meant the human's board stayed locked (every action rejected)
+      // for the whole chain, while their turn clock was already running.
+      (h.handler as any).actions.beginResync();
+      expect((h.handler as any).actions.isResyncing).toBe(true);
+
+      (h.handler as any).handleGameStateDelta({
+        version: 2,
+        currentPlayerId: "player-2",
+        phase: "MELD",
+        drawPileSize: 40,
+        discardPileTop: null,
+        discardCardDrawnId: null,
+        jokerDiscardPending: false,
+        changedPlayer: {
+          id: "player-2",
+          name: "Bob",
+          handSize: 4,
+          hasOpened: true,
+          melds: [],
+          isCurrentPlayer: true,
+          isConnected: true,
+          score: 0,
+          predictionStreak: 0,
+        },
+      });
+
+      expect((h.handler as any).actions.canAct).toBe(true);
     });
   });
 

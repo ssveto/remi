@@ -164,6 +164,65 @@
   outline-offset: 4px;
 }
 
+/* --- difficulty segmented control ---------------------------------------- */
+
+.setup-difficulty {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  max-width: min(92vw, 560px);
+}
+
+.setup-difficulty__option {
+  --btn: var(--setup-secondary);
+
+  box-sizing: border-box;
+  min-height: var(--ui-btn-h-sm);
+  padding: 0.35em 1em;
+
+  border: 2px solid color-mix(in srgb, var(--btn) 45%, transparent);
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.7);
+  color: var(--setup-text);
+  font-family: "DM Sans", "Arial", sans-serif;
+  font-size: clamp(13px, 1vw, 17px);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease;
+}
+
+.setup-difficulty__option:hover {
+  background: color-mix(in srgb, var(--btn) 22%, rgba(0, 0, 0, 0.7));
+}
+
+/* The selected tier is the only one that carries the accent fill. */
+.setup-difficulty__option[aria-checked="true"] {
+  border-color: var(--setup-accent);
+  background: color-mix(in srgb, var(--setup-accent) 24%, rgba(0, 0, 0, 0.7));
+  color: #ffffff;
+}
+
+.setup-difficulty__option:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--btn) 70%, transparent);
+  outline-offset: 3px;
+}
+
+.setup-difficulty__hint {
+  flex-basis: 100%;
+  margin: 2px 0 0;
+  font-family: "DM Sans", "Arial", sans-serif;
+  font-size: clamp(12px, 0.85vw, 15px);
+  color: var(--setup-faint);
+  text-align: center;
+}
+
 /* --- prediction checkbox ------------------------------------------------- */
 
 .setup-check {

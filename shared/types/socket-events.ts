@@ -28,7 +28,6 @@ export const SocketEvent = {
   REJOIN_ROOM: "rejoinRoom",
   LEAVE_ROOM: "leaveRoom",
   START_GAME: "startGame",
-  RECONNECT: "reconnect",
 
   // Round management
   ROUND_STARTED: "roundStarted",
@@ -43,7 +42,6 @@ export const SocketEvent = {
   PLAYER_LEFT: "playerLeft",
   PLAYER_RECONNECTED: "playerReconnected",
   GAME_STARTED: "gameStarted",
-  PUBLIC_ROOMS: "publicRooms",
   ROOM_LIST: "roomList",
   GET_ROOMS: "getRooms",
   JOIN_LOBBY: "joinLobby",
@@ -70,9 +68,12 @@ export const SocketEvent = {
   // GAME_STATE_UPDATE. Carries only the acting player's public state plus the
   // shared scalars that can change mid-turn.
   GAME_STATE_DELTA: "gameStateDelta",
+  // One atomic snapshot: public state plus the caller's private hand. Used on
+  // join/reconnect/resync instead of a state broadcast followed by a hand
+  // broadcast (and the extra client-side request that used to follow).
+  GAME_SYNC: "gameSync",
   GET_GAME_STATE: "getGameState",
   MELD_PHASE_SKIPPED: "meldPhaseSkipped",
-  CARD_ADDED_TO_MELD: "cardAddedToMeld",
   GAME_OVER: "gameOver",
 
   PREDICT_WIN: "predictWin",
@@ -80,14 +81,12 @@ export const SocketEvent = {
 
   // Chat & Social
   CHAT_MESSAGE: "chatMessage",
-  EMOTE: "emote",
 
   // Voice clips
   VOICE_CLIP: "voiceClip",
 
-  // Errors & Info
+  // Errors
   ERROR: "error",
-  INFO: "info",
 } as const;
 
 export type SocketEvent = (typeof SocketEvent)[keyof typeof SocketEvent];
@@ -149,55 +148,78 @@ export interface RoundEndedData {
   }>;
 }
 
-export interface StartNewRoundRequest {
-  roomId: string;
+/**
+ * Common fields for every client -> server gameplay request.
+ *
+ * The room and the player are derived from the authenticated socket: trusting a
+ * client-declared `roomId`/`playerId` only created a way for stale localStorage
+ * to point an action at the wrong table. `requestId` correlates the request with
+ * its {@link ActionAck}.
+ */
+export interface ActionRequest {
+  requestId?: string;
 }
 
-export interface DrawCardRequest {
-  roomId: string;
-}
+/** A request that carries no arguments beyond its correlation id. */
+export type EmptyRequest = ActionRequest;
 
-export interface DrawFromDiscardRequest {
-  roomId: string;
-}
+export type DrawCardRequest = ActionRequest;
+export type DrawFromDiscardRequest = ActionRequest;
+export type TakeFinishingCardRequest = ActionRequest;
+export type SkipMeldRequest = ActionRequest;
+export type StartNewRoundRequest = ActionRequest;
+export type PredictWinRequest = ActionRequest;
 
-export interface TakeFinishingCardRequest {
-  roomId: string;
-  playerId: string;
-}
-
-export interface DiscardCardRequest {
-  roomId: string;
+export interface DiscardCardRequest extends ActionRequest {
   cardId: string;
 }
 
-export interface LayMeldsRequest {
-  roomId: string;
+export interface LayMeldsRequest extends ActionRequest {
   melds: string[][]; // Array of arrays of card IDs
 }
 
-export interface SkipMeldRequest {
-  roomId: string;
-  playerId: string;
-}
-
-export interface AddToMeldRequest {
-  roomId: string;
-  playerId: string;
+export interface AddToMeldRequest extends ActionRequest {
   cardId: string;
   meldOwner: string; // Player ID who owns the meld (multiplayer uses IDs)
   meldIndex: number; // Which meld of that player (0-indexed)
 }
 
-export interface ReorderHandRequest {
-  roomId: string;
+export interface ReorderHandRequest extends ActionRequest {
   fromIndex: number;
   toIndex: number;
 }
 
-export interface ChatMessageRequest {
-  roomId: string;
+export interface ChatMessageRequest extends ActionRequest {
   message: string;
+}
+
+/**
+ * A request for a full snapshot.
+ *
+ * `reason` is diagnostic only — it never changes behaviour, but it lets
+ * `/metrics` separate a routine post-reconnect sync from a client whose card
+ * dictionary drifted (`decode-drift`), which is the canary for a wire-encoding
+ * bug.
+ */
+export interface ResyncRequest {
+  reason?: "reconnect" | "decode-drift" | "timeout" | "unknown";
+}
+
+/**
+ * Acknowledgement for a gameplay action.
+ *
+ * Every gameplay emit carries a `requestId` and expects exactly one of these
+ * back. The client no longer infers success from a state-version comparison, so
+ * a rejection can roll back the optimistic UI precisely.
+ */
+export interface ActionAck {
+  requestId: string;
+  ok: boolean;
+  /** State version produced by the action, when it succeeded. */
+  version?: number;
+  /** Present when `ok` is false. */
+  code?: string;
+  message?: string;
 }
 
 // =============================================================================
@@ -229,7 +251,8 @@ export interface GameStateUpdate {
   currentPlayerName: string;
   phase: GamePhase;
   cumulativeScores: PlayerScoreEntry[];
-  version?: number;
+  /** Monotonic state version. Every mutation increments it. */
+  version: number;
 
   currentRound: number;
   totalRounds: number;
@@ -255,12 +278,31 @@ export interface GameStateUpdate {
   // Game metadata
   turnNumber: number;
   gameStartTime: number;
+  /**
+   * Epoch ms at which the server will force this turn to end, or absent when the
+   * current player is AI-controlled (no countdown applies).
+   */
+  turnDeadline?: number;
+  /** Server clock at send time, so the client can correct its own skew. */
+  serverTime?: number;
 }
 
 export interface MyHandUpdatePayload {
   myHand: CardData[];
   drewFinishingCard: boolean;
   version: number;
+}
+
+/**
+ * Atomic snapshot for a player: the public state and their own private hand,
+ * built from the same server tick so they can never disagree.
+ *
+ * Replaces the previous "broadcast full state, then broadcast the hand, then
+ * have the client ask again on rejoin" sequence.
+ */
+export interface GameSyncPayload {
+  state: GameStateUpdate;
+  hand: MyHandUpdatePayload;
 }
 
 /**
@@ -278,6 +320,10 @@ export interface GameStateDelta {
   jokerDiscardPending: boolean;
   /** Public state of the player whose action produced this delta. */
   changedPlayer: PlayerState;
+  /** See {@link GameStateUpdate.turnDeadline}. */
+  turnDeadline?: number;
+  /** See {@link GameStateUpdate.serverTime}. */
+  serverTime?: number;
 }
 
 /**
@@ -349,15 +395,6 @@ export interface RoomListEntry {
 /** Payload of MELD_PHASE_SKIPPED: the player who skipped the meld phase. */
 export interface MeldPhaseSkippedData {
   playerId: string;
-}
-
-/** Payload of CARD_ADDED_TO_MELD: a single card added to an existing meld. */
-export interface CardAddedToMeldData {
-  playerId: string;
-  cardId: string;
-  meldOwner: string;
-  meldIndex: number;
-  replacedJoker?: CardData;
 }
 
 /** Payload of UNDO_CONFIRMED: which special draw was rolled back. */
@@ -435,32 +472,11 @@ export interface ChatMessage {
   timestamp: number;
 }
 
-export const EmoteType = {
-  NICE: "nice",
-  OOPS: "oops",
-  THINKING: "thinking",
-  GG: "gg",
-} as const;
-
-export type EmoteType = (typeof EmoteType)[keyof typeof EmoteType];
-
-export interface Emote {
-  playerId: string;
-  playerName: string;
-  emoteType: EmoteType;
-  timestamp: number;
-}
-
-export interface PredictWinRequest {
-  roomId: string;
-}
-
 export interface PredictionRevealData {
   predictors: Array<{ playerId: string; playerName: string }>;
 }
 
 export interface VoiceClipRequest {
-  roomId: string;
   clipId: string;
   durationMs: number;
 }
@@ -493,14 +509,13 @@ export interface ServerToClientEvents {
   [SocketEvent.GAME_STATE_UPDATE]: [state: GameStateUpdate];
   [SocketEvent.MY_HAND_UPDATE]: [payload: MyHandUpdatePayload];
   [SocketEvent.GAME_STATE_DELTA]: [delta: GameStateDelta];
+  [SocketEvent.GAME_SYNC]: [payload: GameSyncPayload];
   [SocketEvent.ROUND_STARTED]: [data: RoundStartedData];
   [SocketEvent.ROUND_ENDED]: [data: RoundEndedData];
   [SocketEvent.MELD_PHASE_SKIPPED]: [data: MeldPhaseSkippedData];
-  [SocketEvent.CARD_ADDED_TO_MELD]: [data: CardAddedToMeldData];
   [SocketEvent.UNDO_CONFIRMED]: [data: UndoConfirmedData];
   [SocketEvent.GAME_OVER]: [data: GameOverData];
   [SocketEvent.CHAT_MESSAGE]: [message: ChatMessage];
   [SocketEvent.VOICE_CLIP]: [data: VoiceClipBroadcastData, buffer: ArrayBuffer];
   [SocketEvent.ERROR]: [error: ErrorResponse];
-  [SocketEvent.INFO]: [info: InfoMessage];
 }

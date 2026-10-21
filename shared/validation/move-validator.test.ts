@@ -237,7 +237,8 @@ describe("MoveValidator.canAddToMeld – multiplayer rules", () => {
           handSize: 5,
           hasOpened: true,
           melds: [],
-          hand: [card("HEART", 8)],
+          // A spare card keeps the "must keep one to discard" rule satisfied.
+          hand: [card("HEART", 8), card("CLUB", 2)],
         },
         {
           id: "p2",
@@ -252,6 +253,75 @@ describe("MoveValidator.canAddToMeld – multiplayer rules", () => {
     const result = MoveValidator.canAddToMeld("p1", "HEART-8", "p2", 0, state, [
       card("HEART", 8),
     ]);
+    expect(result.valid).toBe(true);
+  });
+
+  test("cannot add the last card in hand to a meld", () => {
+    // Going out is always via a discard; attaching the final card would leave
+    // an empty hand in MELD phase, where no discard (and no turn end) exists.
+    const state: ValidatableGameState = {
+      currentPlayerId: "p1",
+      phase: "MELD",
+      players: [
+        {
+          id: "p1",
+          name: "Alice",
+          handSize: 1,
+          hasOpened: true,
+          melds: [],
+          hand: [card("SPADE", 10)],
+        },
+        {
+          id: "p2",
+          name: "Bob",
+          handSize: 3,
+          hasOpened: true,
+          melds: [[card("HEART", 10), card("DIAMOND", 10), card("CLUB", 10)]],
+        },
+      ],
+      drawPileSize: 20,
+      discardPileTop: null,
+      finishingCard: null,
+      finishingCardDrawn: false,
+      turnNumber: 5,
+    };
+
+    const result = MoveValidator.canAddToMeld("p1", "SPADE-10", "p2", 0, state);
+
+    expect(result.valid).toBe(false);
+    expect(result.errorCode).toBe("CARDS_REMAINING");
+  });
+
+  test("can add a card while another remains for the discard", () => {
+    const state: ValidatableGameState = {
+      currentPlayerId: "p1",
+      phase: "MELD",
+      players: [
+        {
+          id: "p1",
+          name: "Alice",
+          handSize: 2,
+          hasOpened: true,
+          melds: [],
+          hand: [card("SPADE", 10), card("HEART", 3)],
+        },
+        {
+          id: "p2",
+          name: "Bob",
+          handSize: 3,
+          hasOpened: true,
+          melds: [[card("HEART", 10), card("DIAMOND", 10), card("CLUB", 10)]],
+        },
+      ],
+      drawPileSize: 20,
+      discardPileTop: null,
+      finishingCard: null,
+      finishingCardDrawn: false,
+      turnNumber: 5,
+    };
+
+    const result = MoveValidator.canAddToMeld("p1", "SPADE-10", "p2", 0, state);
+
     expect(result.valid).toBe(true);
   });
 });
