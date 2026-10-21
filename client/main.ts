@@ -18,6 +18,7 @@ import {
   type MenuShell,
 } from "./menu-shell";
 import { ensureTheme } from "./lib/palette";
+import { preloadCardAtlas } from "./lib/resource-hints";
 import { refreshColors, SCENE_KEYS } from "./scenes/common";
 import { signInWithGoogle, consumeAccessTokenFromHash } from "./lib/auth";
 import { createBackdrop2D, type Backdrop2D } from "./lib/backdrop-2d";
@@ -487,6 +488,11 @@ setTimeout(() => {
 
 // ── Phaser, loaded after the menu is already usable ──────────────────────────
 async function bootPhaser(): Promise<void> {
+  // Start the card atlas (211 KB) alongside the engine chunk instead of after
+  // it: `CardPreloadScene` cannot run until Phaser has parsed and booted, which
+  // used to put the two downloads end to end.
+  preloadCardAtlas();
+
   const [phaserModule, preloadModule, cardPreloadModule] = await Promise.all([
     import("phaser"),
     import("./scenes/preload-scene"),
