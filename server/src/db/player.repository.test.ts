@@ -4,8 +4,10 @@ import {
   findByAccountId,
   findById,
   getChatWheel,
+  getPreferences,
   getStatsByPlayerId,
   setChatWheel,
+  setPreferences,
   updateDisplayName,
 } from "./player.repository";
 import { recordMatch } from "./match.repository";
@@ -89,6 +91,42 @@ describeDb("player.repository", () => {
     expect(await getChatWheel(row.id)).toEqual([]);
     await setChatWheel(row.id, ["a", "b", "c"]);
     expect(await getChatWheel(row.id)).toEqual(["a", "b", "c"]);
+  });
+
+  it("preferences — null until chosen, then round-trips", async () => {
+    const [row] = await db
+      .insert(players)
+      .values({ metaAccountId: "meta-prefs", displayName: "P" })
+      .returning({ id: players.id });
+
+    // A player who has never opened the Tema popup stores nothing, which is
+    // how the client tells "no preference" from "chose the default".
+    expect(await getPreferences(row.id)).toEqual({
+      themeId: null,
+      cardDeckId: null,
+      cardBackId: null,
+    });
+
+    await setPreferences(row.id, {
+      themeId: "meadow",
+      cardDeckId: "pixel",
+      cardBackId: "purple-stars",
+    });
+    expect(await getPreferences(row.id)).toEqual({
+      themeId: "meadow",
+      cardDeckId: "pixel",
+      cardBackId: "purple-stars",
+    });
+
+    // Writing one side does not clear the others.
+    await setPreferences(row.id, {
+      themeId: "ember",
+      cardDeckId: "pixel",
+      cardBackId: "teal-hex",
+    });
+    const after = await getPreferences(row.id);
+    expect(after.themeId).toBe("ember");
+    expect(after.cardBackId).toBe("teal-hex");
   });
 
   it("getStatsByPlayerId — counts wins, games, and computes winRate", async () => {

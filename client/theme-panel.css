@@ -28,22 +28,6 @@
   -webkit-tap-highlight-color: transparent;
 }
 
-/* --- title --------------------------------------------------------------- */
-
-.theme-title {
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: 32px;
-  margin: 0;
-  transform: translateY(-50%);
-  text-align: center;
-  font-size: 24px;
-  font-weight: 700;
-  line-height: 1;
-  color: var(--panel-text);
-}
-
 /* --- section labels ------------------------------------------------------ */
 
 .theme-section {
@@ -58,11 +42,337 @@
   color: var(--panel-primary);
 }
 
+/* --- tabs ---------------------------------------------------------------- */
+
+/*
+ * Tema | Karte, in the slot the "Tema" heading used to occupy — the tabs are the
+ * header now, so the panel is still 400x512 and everything below keeps its
+ * original coordinates.
+ *
+ * A second screen of deck options would not fit otherwise; tabs are how it does
+ * without growing the popup.
+ */
+.theme-tabs {
+  position: absolute;
+  left: 26px;
+  top: 32px;
+  /*
+   * Ends 8px short of the close button, which starts at x=352: the tabs now
+   * share that row with it, so they must not run underneath it.
+   */
+  width: 318px;
+  height: 34px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  transform: translateY(-50%);
+  padding: 3px;
+  box-sizing: border-box;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--panel-primary) 12%, transparent);
+}
+
+.theme-tab {
+  padding: 0;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--panel-text-secondary);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease;
+}
+
+.theme-tab[aria-selected="true"] {
+  background: color-mix(in srgb, var(--panel-primary) 32%, transparent);
+  color: var(--panel-text);
+}
+
+.theme-tab:focus-visible {
+  outline: 2px solid var(--panel-gold);
+  outline-offset: 2px;
+}
+
+/* --- panes --------------------------------------------------------------- */
+
+/*
+ * Both panes are laid out absolutely inside the panel, so hiding one must also
+ * take it out of hit testing: a full-size overlay would otherwise sit over the
+ * tab bar. Only the content inside a pane is a hit target.
+ */
+.theme-pane {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.theme-pane[hidden] {
+  display: none;
+}
+
+.theme-pane > * {
+  pointer-events: auto;
+}
+
+/* --- back picker --------------------------------------------------------- */
+
+/*
+ * Every back in one horizontal line, below the tabs and above the decks.
+ *
+ * One line rather than a grid because backs are a single-row choice and a wrap
+ * would put the second row right where the deck section starts. Eight at 44px
+ * overflow the 348px strip, so it scrolls sideways; the scrollbar is hidden
+ * because the row is short and the edge fade already signals there is more.
+ */
+/* The strip and its slider, stacked. */
+.theme-backs-wrap {
+  position: absolute;
+  left: 26px;
+  right: 26px;
+  top: 74px;
+}
+
+.theme-backs {
+  height: 70px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  /* The slider below is the scroll affordance; a native bar would eat a third
+     of this short row. */
+  scrollbar-width: none;
+  padding: 2px;
+}
+
+.theme-backs::-webkit-scrollbar {
+  display: none;
+}
+
+.theme-backs:focus-visible {
+  outline: 2px solid var(--panel-gold);
+  outline-offset: 2px;
+  border-radius: 8px;
+}
+
+/*
+ * Horizontal scroll slider for the back strip.
+ *
+ * A range input rather than a scrollbar: it is a bigger drag target on touch and
+ * it reads as "drag to see more" instead of a clip.
+ */
+.theme-backs__slider {
+  display: block;
+  width: 100%;
+  height: 14px;
+  margin: 2px 0 0;
+  background: transparent;
+  cursor: pointer;
+  appearance: none;
+  -webkit-appearance: none;
+}
+
+.theme-backs__slider::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--panel-primary) 45%, transparent);
+}
+
+.theme-backs__slider::-moz-range-track {
+  height: 4px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--panel-primary) 45%, transparent);
+}
+
+.theme-backs__slider::-webkit-slider-thumb {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 14px;
+  height: 14px;
+  margin-top: -5px;
+  border-radius: 50%;
+  background: var(--panel-text);
+  border: 2px solid var(--panel-gold);
+}
+
+.theme-backs__slider::-moz-range-thumb {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--panel-text);
+  border: 2px solid var(--panel-gold);
+}
+
+.theme-backs__slider:focus-visible {
+  outline: 2px solid var(--panel-gold);
+  outline-offset: 2px;
+  border-radius: 7px;
+}
+
+.theme-back {
+  position: relative;
+  flex: 0 0 auto;
+  padding: 2px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease;
+}
+
+.theme-back__thumb {
+  display: block;
+  border-radius: 4px;
+  background-size: 100% 100%;
+  background-repeat: no-repeat;
+  box-shadow: 0 1px 5px rgba(0, 0, 0, 0.45);
+}
+
+.theme-back:hover {
+  background: color-mix(in srgb, var(--panel-primary) 14%, transparent);
+}
+
+/* Selection reads as the classic gold ring the palette swatches use. */
+.theme-back[aria-pressed="true"] {
+  border-color: var(--panel-gold);
+  background: color-mix(in srgb, var(--panel-gold) 16%, transparent);
+}
+
+.theme-back:focus-visible {
+  outline: 2px solid var(--panel-gold);
+  outline-offset: -1px;
+}
+
+/* --- deck picker --------------------------------------------------------- */
+
+.theme-decks {
+  position: absolute;
+  left: 26px;
+  right: 26px;
+  top: 196px;
+  /* Room for the "applies next game" note below. */
+  max-height: 266px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 2px;
+}
+
+/*
+ * One deck per row: the name, then its card back and an ace of each suit.
+ *
+ * Stacked rather than wrapped because five preview cards per deck need the full
+ * width to stay legible, and a row per deck makes the list scannable.
+ */
+.theme-deck {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 0 0 auto;
+  padding: 4px 8px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease;
+}
+
+.theme-deck__name {
+  flex: 0 0 auto;
+  width: 84px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: "DM Sans", "Arial", sans-serif;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--panel-text-secondary);
+}
+
+/* The five preview cards, side by side. */
+.theme-deck__cards {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/*
+ * A thumbnail is a window onto the deck's own atlas, positioned over one frame
+ * in JS. No separate thumbnail art, so adding a deck stays one registry entry.
+ */
+.theme-deck__thumb {
+  display: block;
+  /* Width/height are set in JS from DECK_THUMB_W, so the background window and
+     the box cannot disagree. */
+  border-radius: 3px;
+  background-repeat: no-repeat;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+}
+
+/* The back reads as the deck's identity, so it sits slightly apart. */
+.theme-deck__thumb:first-child {
+  margin-right: 2px;
+}
+
+.theme-deck:hover {
+  background: color-mix(in srgb, var(--panel-primary) 14%, transparent);
+}
+
+.theme-deck[aria-pressed="true"] {
+  border-color: var(--panel-gold);
+  background: color-mix(in srgb, var(--panel-gold) 16%, transparent);
+}
+
+.theme-deck[aria-pressed="true"] .theme-deck__name {
+  color: var(--panel-text);
+}
+
+.theme-deck:focus-visible {
+  outline: 2px solid var(--panel-gold);
+  outline-offset: -1px;
+}
+
+.theme-deck-note {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 476px;
+  margin: 0;
+  transform: translateY(-50%);
+  text-align: center;
+  font-family: "DM Sans", "Arial", sans-serif;
+  font-size: 11px;
+  line-height: 1;
+  color: var(--panel-text-faint);
+}
+
 .theme-section--color {
   top: 66px;
 }
 .theme-section--modules {
   top: 172px;
+}
+.theme-section--backs {
+  top: 66px;
+}
+.theme-section--cards {
+  top: 178px;
 }
 .theme-section--light {
   top: 392px;

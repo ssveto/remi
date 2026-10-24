@@ -237,10 +237,14 @@ export class GameScene extends Phaser.Scene {
     this.input.dragDistanceThreshold = 10;
     this.createUI();
 
-    // The card atlas loads in the background (CardPreloadScene) so it never
+    // The card art loads in the background (CardPreloadScene) so it never
     // blocks the menu. If it is still in flight, wait for the completion event
-    // instead of building cards against the missing texture.
-    if (!this.textures.exists(ASSET_KEYS.CARDS)) {
+    // instead of building cards against the missing texture. The back is a
+    // separate texture loaded in the same pass, so both must be present.
+    if (
+      !this.textures.exists(ASSET_KEYS.CARDS) ||
+      !this.textures.exists(ASSET_KEYS.CARD_BACK)
+    ) {
       this.showMessage("Loading cards...", 500);
       this.game.events.once(ASSET_EVENTS.CARD_ATLAS_READY, () => {
         if (this.scene.isActive()) this.setupGameMode();
@@ -1200,8 +1204,7 @@ export class GameScene extends Phaser.Scene {
         .image(
           snapPx(layout.drawPile.x + i * 3),
           snapPx(layout.drawPile.y),
-          ASSET_KEYS.CARDS,
-          CARD_FRAMES.BACK,
+          ASSET_KEYS.CARD_BACK,
         )
         .setDisplaySize(cardWidth, cardHeight)
         .setDepth(DEPTHS.CARDS + i)

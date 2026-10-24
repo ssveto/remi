@@ -71,6 +71,20 @@
       "when": 1792613420783,
       "tag": "0009_chief_crystal",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1792872777020,
+      "tag": "0010_preferences",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1792874014100,
+      "tag": "0011_card_back",
+      "breakpoints": true
     }
   ]
 }

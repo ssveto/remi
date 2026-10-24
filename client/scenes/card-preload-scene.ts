@@ -6,15 +6,16 @@ import {
   getCardAtlasLayout,
   getCardRenderProfile,
 } from "../lib/card-decks";
+import { cardBackUrl } from "../lib/card-backs";
 
 /**
- * Loads the card atlas alongside the menu instead of blocking the first paint.
- * GameScene waits for `ASSET_EVENTS.CARD_ATLAS_READY` when the texture is not
- * present yet.
+ * Loads the card atlas and the chosen card back alongside the menu instead of
+ * blocking the first paint. GameScene waits for `ASSET_EVENTS.CARD_ATLAS_READY`
+ * when either texture is missing.
  *
- * Everything about the sheet — URL, frame pitch, gutter and sampler — comes from
- * the active deck (`lib/card-decks.ts`), so a new art style is a registry entry
- * rather than an edit here.
+ * Everything about the art — URLs, frame pitch, gutter, sampler — comes from the
+ * deck and back registries, so a new style is an entry there rather than an edit
+ * here.
  */
 export class CardPreloadScene extends Phaser.Scene {
   constructor() {
@@ -33,6 +34,11 @@ export class CardPreloadScene extends Phaser.Scene {
       spacing: layout.spacing,
       margin: layout.margin,
     });
+
+    // The back is chosen independently of the deck, so it is its own image. It
+    // is tiny (a few KB) and loaded in the same pass, which keeps the readiness
+    // signal meaningful: once CARD_ATLAS_READY fires, both are usable.
+    this.load.image(ASSET_KEYS.CARD_BACK, cardBackUrl());
   }
 
   public create(): void {
@@ -41,13 +47,14 @@ export class CardPreloadScene extends Phaser.Scene {
     // frame; pixel art is drawn at a whole-number scale and needs NEAREST to
     // stay crisp.
     const { filter } = getCardRenderProfile();
-    this.textures
-      .get(ASSET_KEYS.CARDS)
-      .setFilter(
-        filter === "NEAREST"
-          ? Phaser.Textures.FilterMode.NEAREST
-          : Phaser.Textures.FilterMode.LINEAR,
-      );
+    const mode =
+      filter === "NEAREST"
+        ? Phaser.Textures.FilterMode.NEAREST
+        : Phaser.Textures.FilterMode.LINEAR;
+    this.textures.get(ASSET_KEYS.CARDS).setFilter(mode);
+    // Backs come from the kit's vector art, so they follow the same sampler as
+    // the deck rather than hardcoding one.
+    this.textures.get(ASSET_KEYS.CARD_BACK).setFilter(mode);
 
     this.game.events.emit(ASSET_EVENTS.CARD_ATLAS_READY);
     this.scene.stop();

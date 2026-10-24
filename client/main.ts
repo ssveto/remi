@@ -19,7 +19,11 @@ import {
 } from "./menu-shell";
 import { ensureTheme } from "./lib/palette";
 import { preloadCardAtlas } from "./lib/resource-hints";
-import { refreshColors, SCENE_KEYS } from "./scenes/common";
+import {
+  queuePreferencesSave,
+  syncPreferencesFromServer,
+} from "./lib/preferences-sync";
+import { refreshColors, ASSET_KEYS, SCENE_KEYS } from "./scenes/common";
 import { signInWithGoogle, consumeAccessTokenFromHash } from "./lib/auth";
 import { createBackdrop2D, type Backdrop2D } from "./lib/backdrop-2d";
 import { getMenuCreatures } from "./lib/menu-creatures-2d";
@@ -179,7 +183,7 @@ function showMenu(): void {
   shell.show();
   // The shell is visible again, so the face has a measured anchor to sit on.
   anchorCreatures();
-  void hydrateMenuSession(shell);
+  refreshSession();
 }
 
 installGameBridge({
@@ -231,9 +235,67 @@ shell.applyTheme();
 // canvas backdrop, its creature overlay and the HTML shell.
 const themePanel = getThemePanel({
   onPreview: applyThemeChange,
-  onChange: applyThemeChange,
+  onChange: () => {
+    applyThemeChange();
+    // The choice is already local; this only links it to the account.
+    queuePreferencesSave();
+  },
+  onDeckChange: () => {
+    reloadCardAtlas();
+    queuePreferencesSave();
+  },
+  onBackChange: () => {
+    reloadCardAtlas();
+    queuePreferencesSave();
+  },
   onClose: () => creatures.setThemeOpen(false),
 });
+
+/**
+ * Refresh the session, then pull the account's saved theme and deck.
+ *
+ * Preferences belong to an account, so they can only be resolved once we know
+ * who is signed in — every place that re-checks the session has to re-check
+ * these too, or the look would not follow a login.
+ */
+function refreshSession(): void {
+  void hydrateMenuSession(shell).then(() => void syncPreferences());
+}
+
+async function syncPreferences(): Promise<void> {
+  const applied = await syncPreferencesFromServer();
+  if (!applied) return; // guest, offline, or nothing saved
+  if (applied.themeChanged) applyThemeChange();
+  // Both the deck and the back are textures, so either one triggers a reload.
+  if (applied.deckChanged || applied.backChanged) reloadCardAtlas();
+}
+
+/**
+ * Swap the card atlas after the player picks a different deck.
+ *
+ * Phaser cannot repoint a texture in place (there is no `setSource`), so the
+ * old one is dropped and `CardPreloadScene` re-runs against the new URL.
+ * `GameScene` already waits for `CARD_ATLAS_READY` when the texture is missing,
+ * so a match started mid-reload blocks on the art rather than drawing blanks.
+ *
+ * Safe here because Tema is only reachable from the menu, where no card sprites
+ * exist; the panel also tells the player the choice applies from the next game,
+ * so this never has to swap art under a live board.
+ */
+function reloadCardAtlas(): void {
+  const instance = game;
+  // Engine never booted: the next boot loads the newly selected art anyway.
+  if (!instance) return;
+  // Defensive: never pull textures out from under a running match.
+  if (instance.scene.isActive(SCENE_KEYS.GAME)) return;
+
+  // The back is its own texture and changes independently of the deck, so both
+  // are dropped and reloaded together.
+  for (const key of [ASSET_KEYS.CARDS, ASSET_KEYS.CARD_BACK]) {
+    if (instance.textures.exists(key)) instance.textures.remove(key);
+  }
+  instance.scene.start(SCENE_KEYS.CARD_PRELOAD);
+}
 
 function applyThemeChange(): void {
   refreshColors();
@@ -345,7 +407,7 @@ function closeSettings(): void {
   shell.show();
   backdrop?.setOverlay(creatures);
   // The session may have changed (logout), so refresh what the menu shows.
-  void hydrateMenuSession(shell);
+  refreshSession();
 }
 
 // ── Online lobby (pure DOM, lazy) ───────────────────────────────────────────
@@ -416,7 +478,7 @@ function closeLobby(): void {
   lobbyScreen?.close();
   shell.show();
   backdrop?.setOverlay(creatures);
-  void hydrateMenuSession(shell);
+  refreshSession();
 }
 
 // "Igraj opet" in a multiplayer match returns here with its live socket.
@@ -447,7 +509,7 @@ window.addEventListener("orientationchange", anchorCreatures, {
 window.addEventListener("menu-shell-layout", anchorCreatures);
 
 // Session + dev-auth availability: network only, never blocks first paint.
-void hydrateMenuSession(shell);
+refreshSession();
 
 // ── Loading overlay ──────────────────────────────────────────────────────────
 // Dismissed as soon as the shell is painted and its fonts are in, NOT when

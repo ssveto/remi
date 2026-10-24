@@ -17,6 +17,8 @@ export const ASSET_KEYS = {
   TITLE: "TITLE",
   CLICK_TO_START: "CLICK_TO_START",
   CARDS: "CARDS",
+  /** The chosen card back, a standalone image rather than an atlas frame. */
+  CARD_BACK: "CARD_BACK",
   TURN_NOTIFICATION: "turn-notification",
   MIC: "mic-icon",
 } as const;

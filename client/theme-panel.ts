@@ -27,6 +27,18 @@ import {
   getEnabledModules,
   setModuleEnabled,
 } from "./lib/theme-modules";
+import {
+  CARD_DECKS,
+  getActiveCardDeck,
+  setActiveCardDeck,
+} from "./lib/card-decks";
+import { atlasSize, SUIT_FRAMES } from "./lib/card-frames";
+import {
+  CARD_BACKS,
+  CARD_BACK_LAYOUT,
+  getActiveCardBack,
+  setActiveCardBack,
+} from "./lib/card-backs";
 
 export interface ThemePanelCallbacks {
   /** Live re-tint of the backdrop + UI after a colour / brightness change. */
@@ -37,6 +49,16 @@ export interface ThemePanelCallbacks {
    * without closing it.
    */
   onChange: () => void;
+  /**
+   * A different card deck was selected. The caller reloads the atlas; the panel
+   * only records the choice.
+   */
+  onDeckChange?: (deckId: string) => void;
+  /**
+   * A different card back was selected. Independently chosen from the deck, so
+   * any back combines with any deck.
+   */
+  onBackChange?: (backId: string) => void;
   /** Fired on close; `changed` is true when a palette or module changed. */
   onClose: (changed: boolean) => void;
 }
@@ -59,6 +81,30 @@ const SWATCH_R = 18;
 const MARGIN = 12;
 /** Gap between the panel's bottom edge and the Tema button. */
 const GAP = 16;
+/**
+ * Module rows start here and step by this much.
+ *
+ * The tab bar sits in the slot the old "Tema" heading occupied, so every
+ * control below it keeps the coordinates it had before tabs existed.
+ */
+const MODULE_ROW_TOP = 200;
+const MODULE_ROW_STEP = 50;
+/**
+ * Width of a deck row's thumbnail; height follows the card's 110:156 ratio.
+ *
+ * Comfortably readable rather than sized to fit every deck at once: the list
+ * scrolls, so eight decks can each keep a preview big enough to tell the art
+ * apart at a glance.
+ */
+const DECK_THUMB_W = 44;
+/**
+ * Back thumbnails.
+ *
+ * Eight backs at 44px plus 6px gaps is 394px of the 348px strip, so the last one
+ * is reached by scrolling horizontally — the strip is deliberately one line
+ * rather than wrapping to a second row.
+ */
+const BACK_THUMB_W = 44;
 
 function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -81,6 +127,14 @@ export function createThemePanel(callbacks: ThemePanelCallbacks): ThemePanel {
   let paletteName: HTMLElement | null = null;
   /** Last anchor, so the panel can be repositioned without reopening. */
   let lastAnchor: DOMRect | null = null;
+
+  /** Which tab is showing. Not persisted: the panel opens on "Tema" every time. */
+  let tab: "theme" | "cards" = "theme";
+  let tabButtons: { id: "theme" | "cards"; node: HTMLButtonElement }[] = [];
+  let themePane: HTMLElement | null = null;
+  let cardsPane: HTMLElement | null = null;
+  let deckButtons: { id: string; node: HTMLButtonElement }[] = [];
+  let backButtons: { id: string; node: HTMLButtonElement }[] = [];
 
   const isOpen = (): boolean => root !== null;
 
@@ -170,6 +224,226 @@ export function createThemePanel(callbacks: ThemePanelCallbacks): ThemePanel {
     callbacks.onChange();
   }
 
+  /** Show one tab and hide the other. */
+  function selectTab(next: "theme" | "cards"): void {
+    tab = next;
+    for (const t of tabButtons) {
+      const on = t.id === tab;
+      t.node.setAttribute("aria-selected", String(on));
+      t.node.tabIndex = on ? 0 : -1;
+    }
+    if (themePane) themePane.hidden = tab !== "theme";
+    if (cardsPane) cardsPane.hidden = tab !== "cards";
+  }
+
+  /** Record a deck choice. The caller reloads the atlas. */
+  function selectDeck(id: string): void {
+    if (id === getActiveCardDeck().id) return;
+    setActiveCardDeck(id);
+    refreshDeckSelection();
+    callbacks.onDeckChange?.(id);
+  }
+
+  function refreshDeckSelection(): void {
+    const active = getActiveCardDeck();
+    for (const d of deckButtons) {
+      d.node.setAttribute("aria-pressed", String(d.id === active.id));
+    }
+  }
+
+  /** Record a back choice. The caller reloads the back texture. */
+  function selectBack(id: string): void {
+    if (id === getActiveCardBack().id) return;
+    setActiveCardBack(id);
+    refreshBackSelection();
+    callbacks.onBackChange?.(id);
+  }
+
+  function refreshBackSelection(): void {
+    const active = getActiveCardBack();
+    for (const b of backButtons) {
+      b.node.setAttribute("aria-pressed", String(b.id === active.id));
+    }
+  }
+
+  /** The tab bar: Tema | Karte. */
+  function buildTabs(): HTMLElement {
+    const bar = el("div", "theme-tabs");
+    bar.setAttribute("role", "tablist");
+    bar.setAttribute("aria-label", "Tema");
+
+    tabButtons = [];
+    for (const [id, label] of [
+      ["theme", "Tema"],
+      ["cards", "Karte"],
+    ] as const) {
+      const btn = el("button", "theme-tab", label);
+      btn.type = "button";
+      btn.setAttribute("role", "tab");
+      btn.addEventListener("click", () => selectTab(id));
+      // Arrow keys move within the tablist, as a native tablist does.
+      btn.addEventListener("keydown", (event) => {
+        if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+        event.preventDefault();
+        const next = id === "theme" ? "cards" : "theme";
+        selectTab(next);
+        tabButtons.find((t) => t.id === next)?.node.focus();
+      });
+      bar.append(btn);
+      tabButtons.push({ id, node: btn });
+    }
+    return bar;
+  }
+
+  /**
+   * Position a thumbnail element over one frame of a deck's atlas.
+   *
+   * No separate thumbnail art: every atlas carries every suit, so a preview is a
+   * scaled window onto the sheet the game downloads anyway.
+   */
+  function positionThumb(
+    node: HTMLElement,
+    deck: (typeof CARD_DECKS)[number],
+    frame: number,
+    width: number,
+  ): void {
+    const sheet = atlasSize(deck.layout);
+    const col = frame % deck.layout.columns;
+    const row = Math.floor(frame / deck.layout.columns);
+    // The element's box comes from the same constants as the background scale,
+    // so the window always lands exactly on the frame it was aimed at. Setting
+    // them separately (CSS width vs. a JS constant) cropped the thumbnails.
+    const scale = width / deck.layout.frameWidth;
+    const height = Math.round(
+      width * (deck.layout.frameHeight / deck.layout.frameWidth),
+    );
+
+    node.style.width = `${width}px`;
+    node.style.height = `${height}px`;
+    node.style.backgroundImage = `url(${deck.atlasUrl})`;
+    node.style.backgroundSize = `${sheet.width * scale}px ${sheet.height * scale}px`;
+    node.style.backgroundPosition =
+      `${-col * (deck.layout.frameWidth + deck.layout.spacing) * scale}px ` +
+      `${-row * (deck.layout.frameHeight + deck.layout.spacing) * scale}px`;
+  }
+
+  /**
+   * One deck row: the name and an ace of each suit.
+   *
+   * The back is deliberately not shown here: it is chosen separately and
+   * combines with any deck, so previewing a deck's baked back would advertise a
+   * pairing the player may not have.
+   */
+  function buildDeckRow(deck: (typeof CARD_DECKS)[number]): HTMLButtonElement {
+    const btn = el("button", "theme-deck");
+    btn.type = "button";
+    btn.title = deck.name;
+    btn.setAttribute("aria-label", deck.name);
+    btn.setAttribute("aria-pressed", "false");
+
+    btn.append(el("span", "theme-deck__name", deck.name));
+
+    const strip = el("span", "theme-deck__cards");
+    const frames = [
+      SUIT_FRAMES.SPADE,
+      SUIT_FRAMES.HEART,
+      SUIT_FRAMES.DIAMOND,
+      SUIT_FRAMES.CLUB,
+    ];
+    for (const frame of frames) {
+      const thumb = el("span", "theme-deck__thumb");
+      positionThumb(thumb, deck, frame, DECK_THUMB_W);
+      strip.append(thumb);
+    }
+
+    btn.append(strip);
+    btn.addEventListener("click", () => selectDeck(deck.id));
+    return btn;
+  }
+
+  /** The "POLEĐINA" strip: every back in one horizontally scrollable line. */
+  function buildBackStrip(): HTMLElement {
+    const strip = el("div", "theme-backs");
+    // A horizontal scroller needs its own tab stop to be reachable by keyboard:
+    // the chips inside it are focusable, but scrolling with arrows otherwise
+    // requires a pointer.
+    strip.tabIndex = 0;
+    strip.setAttribute("role", "listbox");
+    strip.setAttribute("aria-label", "Poledina");
+
+    backButtons = CARD_BACKS.map((back) => {
+      const btn = el("button", "theme-back");
+      btn.type = "button";
+      btn.title = back.name;
+      btn.setAttribute("aria-label", back.name);
+      btn.setAttribute("aria-pressed", "false");
+
+      const thumb = el("span", "theme-back__thumb");
+      // A back is a single 110x156 image already, so it needs no frame window —
+      // just the right box, scaled from the same constants as the deck thumbs.
+      const height = Math.round(
+        BACK_THUMB_W *
+          (CARD_BACK_LAYOUT.frameHeight / CARD_BACK_LAYOUT.frameWidth),
+      );
+      thumb.style.width = `${BACK_THUMB_W}px`;
+      thumb.style.height = `${height}px`;
+      thumb.style.backgroundImage = `url(${back.url})`;
+
+      btn.append(thumb);
+      btn.addEventListener("click", () => selectBack(back.id));
+      strip.append(btn);
+      return { id: back.id, node: btn };
+    });
+
+    // A range input drives the same scrollLeft, because the strip has no visible
+    // scrollbar (it would eat 8px of a 70px row) and a trackbar is a much
+    // clearer "there is more this way" signal than a clipped card edge.
+    const slider = el("input", "theme-backs__slider");
+    slider.type = "range";
+    slider.min = "0";
+    slider.max = "1000";
+    slider.value = "0";
+    slider.setAttribute("aria-label", "Pomak poledina");
+    slider.addEventListener("input", () => {
+      const max = strip.scrollWidth - strip.clientWidth;
+      strip.scrollLeft = (Number(slider.value) / 1000) * Math.max(0, max);
+    });
+    // Keep the thumb in step when the strip is scrolled by wheel, drag or keys.
+    strip.addEventListener("scroll", () => {
+      const max = strip.scrollWidth - strip.clientWidth;
+      slider.value =
+        max > 0 ? String(Math.round((strip.scrollLeft / max) * 1000)) : "0";
+    });
+
+    const wrap = el("div", "theme-backs-wrap");
+    wrap.append(strip, slider);
+    return wrap;
+  }
+
+  function buildCardsPane(): HTMLElement {
+    const pane = el("div", "theme-pane theme-pane--cards");
+
+    pane.append(
+      el("p", "theme-section theme-section--backs", "POLEĐINA"),
+      buildBackStrip(),
+      el("p", "theme-section theme-section--cards", "ŠPIL KARATA"),
+    );
+
+    // Stacked, not wrapped: each deck gets a full row so its preview cards can
+    // be read at a glance. The list scrolls if decks outgrow it.
+    const list = el("div", "theme-decks");
+    deckButtons = CARD_DECKS.map((deck) => {
+      const row = buildDeckRow(deck);
+      list.append(row);
+      return { id: deck.id, node: row };
+    });
+
+    const note = el("p", "theme-deck-note", "Primjenjuje se od sljedeće igre.");
+
+    pane.append(list, note);
+    return pane;
+  }
+
   function build(): HTMLElement {
     const panel = el("div", "theme-panel");
     panel.setAttribute("role", "dialog");
@@ -177,8 +451,11 @@ export function createThemePanel(callbacks: ThemePanelCallbacks): ThemePanel {
     panel.style.width = `${PANEL_W}px`;
     panel.style.height = `${PANEL_H}px`;
 
-    // --- title ---
-    const title = el("h2", "theme-title", "Tema");
+    // --- tabs (they are the header: no separate title) ---
+    const tabs = buildTabs();
+
+    // --- theme pane (colour + modules) ---
+    themePane = el("div", "theme-pane theme-pane--theme");
 
     // --- colour ---
     const colorLabel = el("p", "theme-section theme-section--color", "BOJA");
@@ -219,7 +496,9 @@ export function createThemePanel(callbacks: ThemePanelCallbacks): ThemePanel {
     const enabled = new Set(getEnabledModules());
     THEME_MODULES.forEach((mod, i) => {
       const row = el("div", "theme-module");
-      row.style.top = `${200 + i * 50}px`;
+      // The tab bar takes the first row, so the module rows start one step
+      // lower than the original 200px.
+      row.style.top = `${MODULE_ROW_TOP + i * MODULE_ROW_STEP}px`;
 
       const labels = el("div", "theme-module__labels");
       labels.append(
@@ -250,6 +529,7 @@ export function createThemePanel(callbacks: ThemePanelCallbacks): ThemePanel {
     });
 
     // --- brightness ---
+    // Lives inside the theme pane, so it disappears with it on the Karte tab.
     const lightLabel = el(
       "p",
       "theme-section theme-section--light",
@@ -275,8 +555,7 @@ export function createThemePanel(callbacks: ThemePanelCallbacks): ThemePanel {
     close.append(el("span", "theme-close__x"));
     close.addEventListener("click", () => closePanel());
 
-    panel.append(
-      title,
+    themePane.append(
       colorLabel,
       swatchRow,
       paletteName,
@@ -284,8 +563,15 @@ export function createThemePanel(callbacks: ThemePanelCallbacks): ThemePanel {
       rows,
       lightLabel,
       slider,
-      close,
     );
+    cardsPane = buildCardsPane();
+
+    panel.append(tabs, themePane, cardsPane, close);
+
+    // Both panes are built; show the one the panel is currently on.
+    selectTab(tab);
+    refreshBackSelection();
+    refreshDeckSelection();
 
     return panel;
   }
@@ -295,6 +581,9 @@ export function createThemePanel(callbacks: ThemePanelCallbacks): ThemePanel {
     changed = false;
     selected = getActivePalette().id;
     lastAnchor = anchor ?? null;
+    // Always reopen on the theme tab; the deck choice is a rarer errand and
+    // the colour controls are what this popup is for.
+    tab = "theme";
 
     const panel = build();
     document.body.append(panel);
@@ -325,6 +614,11 @@ export function createThemePanel(callbacks: ThemePanelCallbacks): ThemePanel {
     root = null;
     swatches = [];
     paletteName = null;
+    tabButtons = [];
+    themePane = null;
+    cardsPane = null;
+    deckButtons = [];
+    backButtons = [];
   }
 
   function onResize(): void {

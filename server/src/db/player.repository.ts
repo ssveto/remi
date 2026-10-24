@@ -71,6 +71,46 @@ export async function setChatWheel(playerId: string, messages: string[]) {
     .where(eq(players.id, playerId));
 }
 
+/** Visual preferences, as stored. Null means the player never chose one. */
+export interface StoredPreferences {
+  themeId: string | null;
+  cardDeckId: string | null;
+  cardBackId: string | null;
+}
+
+export async function getPreferences(
+  playerId: string,
+): Promise<StoredPreferences> {
+  const rows = await db
+    .select({
+      themeId: players.themeId,
+      cardDeckId: players.cardDeckId,
+      cardBackId: players.cardBackId,
+    })
+    .from(players)
+    .where(eq(players.id, playerId))
+    .limit(1);
+  return {
+    themeId: rows[0]?.themeId ?? null,
+    cardDeckId: rows[0]?.cardDeckId ?? null,
+    cardBackId: rows[0]?.cardBackId ?? null,
+  };
+}
+
+export async function setPreferences(
+  playerId: string,
+  prefs: StoredPreferences,
+) {
+  await db
+    .update(players)
+    .set({
+      themeId: prefs.themeId,
+      cardDeckId: prefs.cardDeckId,
+      cardBackId: prefs.cardBackId,
+    })
+    .where(eq(players.id, playerId));
+}
+
 export async function getStatsByPlayerId(playerId: string): Promise<{
   displayName: string;
   wins: number;

@@ -422,6 +422,51 @@ export async function saveChatWheel(messages: string[]): Promise<string[]> {
   return data.messages ?? [];
 }
 
+/** A player's saved visual preferences. `null` means "never chosen". */
+export interface RemotePreferences {
+  themeId: string | null;
+  cardDeckId: string | null;
+  cardBackId: string | null;
+}
+
+/** Saved theme and card deck, or null when not signed in / unreachable. */
+export async function fetchPreferences(): Promise<RemotePreferences | null> {
+  try {
+    const res = await authFetch("/api/players/me/preferences");
+    if (!res.ok) return null;
+    const data = await res.json();
+    return {
+      themeId: typeof data.themeId === "string" ? data.themeId : null,
+      cardDeckId: typeof data.cardDeckId === "string" ? data.cardDeckId : null,
+      cardBackId: typeof data.cardBackId === "string" ? data.cardBackId : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Save preferences. Omit a field to leave it untouched.
+ *
+ * Returns the stored values, or null on failure — callers treat this as
+ * best-effort: the local choice already applied and stays in localStorage.
+ */
+export async function savePreferences(
+  prefs: Partial<RemotePreferences>,
+): Promise<RemotePreferences | null> {
+  try {
+    const res = await authFetch("/api/players/me/preferences", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(prefs),
+    });
+    if (!res.ok) return null;
+    return (await res.json()) as RemotePreferences;
+  } catch {
+    return null;
+  }
+}
+
 export async function fetchLeaderboard(
   metric: "wins" | "elo" = "wins",
 ): Promise<LeaderboardEntry[]> {

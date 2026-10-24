@@ -20,8 +20,10 @@ import {
 import {
   findByAccountId,
   getChatWheel,
+  getPreferences,
   getStatsByPlayerId,
   setChatWheel,
+  setPreferences,
   updateDisplayName,
 } from "./db/player.repository";
 import cookieParser from "cookie-parser";
@@ -473,6 +475,60 @@ export function createGameApp() {
       res.json({ messages: sanitized });
     } catch (err) {
       logger.error({ err }, "chat-wheel save failed");
+      res.status(500).json(createError(ErrorCode.INTERNAL_SERVER_ERROR));
+    }
+  });
+
+  app.get("/api/players/me/preferences", requireAuth, async (req, res) => {
+    try {
+      res.json(await getPreferences(req.user!.playerId));
+    } catch (err) {
+      logger.error({ err }, "preferences fetch failed");
+      res.status(500).json(createError(ErrorCode.INTERNAL_SERVER_ERROR));
+    }
+  });
+
+  app.put("/api/players/me/preferences", requireAuth, async (req, res) => {
+    const { themeId, cardDeckId, cardBackId } = req.body as {
+      themeId?: unknown;
+      cardDeckId?: unknown;
+      cardBackId?: unknown;
+    };
+
+    // Ids are opaque slugs owned by the client's theme/deck registries. The
+    // server deliberately does not keep a copy of those lists — a theme added
+    // client-side would then need a server deploy. It validates the shape and
+    // stores the string; the client ignores an id it does not recognise and
+    // falls back, so a stale value can never break boot.
+    const slug = /^[a-z0-9][a-z0-9-]{0,39}$/;
+
+    const valid = (v: unknown): v is string | null | undefined =>
+      v === undefined || v === null || (typeof v === "string" && slug.test(v));
+
+    if (!valid(themeId) || !valid(cardDeckId) || !valid(cardBackId)) {
+      res
+        .status(400)
+        .json(
+          createError(
+            ErrorCode.INVALID_INPUT,
+            "themeId, cardDeckId and cardBackId must be slugs of 1–40 chars",
+          ),
+        );
+      return;
+    }
+
+    try {
+      // A partial update keeps the field the caller did not mention.
+      const current = await getPreferences(req.user!.playerId);
+      const next = {
+        themeId: themeId === undefined ? current.themeId : themeId,
+        cardDeckId: cardDeckId === undefined ? current.cardDeckId : cardDeckId,
+        cardBackId: cardBackId === undefined ? current.cardBackId : cardBackId,
+      };
+      await setPreferences(req.user!.playerId, next);
+      res.json(next);
+    } catch (err) {
+      logger.error({ err }, "preferences save failed");
       res.status(500).json(createError(ErrorCode.INTERNAL_SERVER_ERROR));
     }
   });

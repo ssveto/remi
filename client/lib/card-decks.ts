@@ -57,6 +57,90 @@ export const CLASSIC_ATLAS: CardAtlasLayout = {
   columns: 9,
 };
 
+/**
+ * The Cooked Card Deck atlases, built by `scripts/build-cooked-atlas.mjs`.
+ *
+ * Same 110x156 pitch as the classic atlas, including its 3px/4px body inset, so
+ * switching decks does not resize or re-space the board. The art is scaled to a
+ * 107x152 body rather than filling the frame precisely because that is what
+ * classic does: the frame's transparent margin is part of the apparent gap
+ * between hand cards.
+ */
+export const COOKED_ATLAS: CardAtlasLayout = {
+  frameWidth: 110,
+  frameHeight: 156,
+  spacing: 2,
+  margin: 0,
+  frameCount: 55,
+  columns: 9,
+};
+
+/** Render profile shared by the vector Cooked themes. */
+const COOKED_VECTOR_RENDER: CardRenderProfile = {
+  baseScale: 1,
+  // Enlarged on touch like classic; LINEAR because the scale is fractional.
+  touchScale: 1.05,
+  filter: "LINEAR",
+};
+
+/** Render profile for the pixel theme: whole-number scale, no resampling. */
+const COOKED_PIXEL_RENDER: CardRenderProfile = {
+  baseScale: 1,
+  // Never enlarged: a fractional scale would break the pixel grid.
+  touchScale: 1,
+  filter: "NEAREST",
+};
+
+function cookedDeck(
+  id: string,
+  name: string,
+  render: CardRenderProfile = COOKED_VECTOR_RENDER,
+): CardDeck {
+  return {
+    id,
+    name,
+    pack: "Cooked Card Deck",
+    atlasUrl: `assets/images/cooked-${id}@1x.png`,
+    layout: COOKED_ATLAS,
+    render,
+  };
+}
+
+/**
+ * The Playing Cards Kit decks, built by `scripts/build-kit-atlas.mjs`.
+ *
+ * Same 110x156 pitch as classic (the kit's art is full-bleed 250x350, so the
+ * builder adds the 3px/4px inset the other atlases carry). Each deck bakes in
+ * one of the kit's eight backs; the backs becoming their own picker is a
+ * separate change.
+ */
+export const KIT_ATLAS: CardAtlasLayout = {
+  frameWidth: 110,
+  frameHeight: 156,
+  spacing: 2,
+  margin: 0,
+  frameCount: 55,
+  columns: 9,
+};
+
+/** The kit's art is flat vector, so it takes the same profile as the Cooked set. */
+const KIT_RENDER: CardRenderProfile = {
+  baseScale: 1,
+  touchScale: 1.05,
+  filter: "LINEAR",
+};
+
+function kitDeck(id: string, name: string): CardDeck {
+  return {
+    id,
+    name,
+    pack: "Playing Cards Kit",
+    atlasUrl: `assets/images/${id}@1x.png`,
+    layout: KIT_ATLAS,
+    render: KIT_RENDER,
+  };
+}
+
 export const CARD_DECKS: readonly CardDeck[] = [
   {
     id: "classic",
@@ -68,6 +152,13 @@ export const CARD_DECKS: readonly CardDeck[] = [
     // texels unevenly along the card edge.
     render: { baseScale: 1, touchScale: 1.05, filter: "LINEAR" },
   },
+  cookedDeck("soft-glass", "Soft Glass"),
+  cookedDeck("cozy-chunky", "Cozy Chunky"),
+  cookedDeck("clean-paper", "Clean Paper"),
+  cookedDeck("flat-night", "Flat Night"),
+  cookedDeck("pixel", "Pixel", COOKED_PIXEL_RENDER),
+  kitDeck("kit-classic", "Tradicionalne"),
+  kitDeck("kit-modern", "Moderne"),
 ];
 
 const DEFAULT_DECK_ID = "classic";
@@ -100,16 +191,37 @@ export function getActiveCardDeck(): CardDeck {
   return deckById(activeId);
 }
 
-/** Switch decks and persist the choice. */
+/**
+ * Switch decks and persist the choice.
+ *
+ * An unknown id is ignored outright rather than resolved to the default: a
+ * stale id from an older build must not silently reset the player's deck.
+ */
 export function setActiveCardDeck(id: string): void {
   load();
-  const next = deckById(id);
-  if (next.id === activeId) return;
+  const next = CARD_DECKS.find((deck) => deck.id === id);
+  if (!next || next.id === activeId) return;
   activeId = next.id;
   try {
     localStorage.setItem(STORAGE_KEY, activeId);
   } catch {
     /* storage unavailable — in-memory value stands */
+  }
+}
+
+/**
+ * The deck the player explicitly chose, or null if they never did.
+ *
+ * Distinct from `getActiveCardDeck()`: that always returns a deck, defaulting to
+ * classic. This reports only a real choice, so a preference sync can tell the
+ * two apart and not upload a default as if it were picked.
+ */
+export function getStoredCardDeckId(): string | null {
+  try {
+    const stored = localStorage.getItem(STORAGE_KEY);
+    return stored && CARD_DECKS.some((d) => d.id === stored) ? stored : null;
+  } catch {
+    return null;
   }
 }
 

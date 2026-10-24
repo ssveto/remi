@@ -257,6 +257,25 @@ let backgroundLighten = BACKGROUND_LIGHTEN_DEFAULT;
 const clampLighten = (value: number): number =>
   Math.min(BACKGROUND_LIGHTEN_MAX, Math.max(0, value));
 
+/** Persisted theme choice, so a reload does not roll a new one. */
+const THEME_KEY = "remi.theme";
+
+function loadThemeId(): string | null {
+  try {
+    return localStorage.getItem(THEME_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function persistThemeId(id: string): void {
+  try {
+    localStorage.setItem(THEME_KEY, id);
+  } catch {
+    /* storage unavailable (private mode / tests) — in-memory value stands */
+  }
+}
+
 /** Current background brightness lift (0..BACKGROUND_LIGHTEN_MAX). */
 export function getBackgroundLighten(): number {
   return backgroundLighten;
@@ -327,11 +346,28 @@ function randomEyeIdFor(index: number): string {
   return ids[Math.floor(Math.random() * ids.length)];
 }
 
-/** Pick a random theme the first time; keep the current one afterwards. */
+/**
+ * Index to start on: the stored theme when it is still a known one, otherwise a
+ * random theme (the original behaviour for a first visit).
+ *
+ * Pure so the fallback can be tested without reloading the module — `ensureTheme`
+ * only ever runs its pick once per page load.
+ */
+export function resolveInitialThemeIndex(storedId: string | null): number {
+  const i = storedId ? PALETTES.findIndex((p) => p.id === storedId) : -1;
+  return i >= 0 ? i : Math.floor(Math.random() * PALETTES.length);
+}
+
+/**
+ * Pick the theme: the stored choice if there is one, otherwise a random theme.
+ *
+ * It used to be random on every load, which made a chosen theme impossible to
+ * keep — and left nothing for a signed-in player's saved preference to override.
+ */
 export function ensureTheme(): void {
   if (activeIndex < 0) {
     loadBackgroundLighten();
-    activeIndex = Math.floor(Math.random() * PALETTES.length);
+    activeIndex = resolveInitialThemeIndex(loadThemeId());
     activePaletteCache = null;
   }
   if (!activeEyeId || !PALETTES[activeIndex].eyeIds.includes(activeEyeId)) {
@@ -344,6 +380,7 @@ export function cyclePalette(): Palette {
   activeIndex = (activeIndex + 1) % PALETTES.length;
   activeEyeId = randomEyeIdFor(activeIndex);
   activePaletteCache = null;
+  persistThemeId(PALETTES[activeIndex].id);
   return getActivePalette();
 }
 
@@ -356,6 +393,23 @@ export function setActivePalette(id: string): void {
   if (!activeEyeId || !PALETTES[i].eyeIds.includes(activeEyeId)) {
     activeEyeId = randomEyeIdFor(i);
   }
+  persistThemeId(id);
+}
+
+/**
+ * The theme the player explicitly chose, or null if they never did.
+ *
+ * Distinct from `getActivePaletteId()`: a first visit picks a random theme and
+ * stores nothing, so null here is how a preference sync tells "never chose"
+ * from "chose one" (and avoids saving a random pick as a preference).
+ */
+export function getStoredThemeId(): string | null {
+  return loadThemeId();
+}
+
+/** The active theme's id, e.g. to save as a preference. */
+export function getActivePaletteId(): string {
+  return PALETTES[activeIndex < 0 ? 0 : activeIndex].id;
 }
 
 export function getActivePalette(): Palette {

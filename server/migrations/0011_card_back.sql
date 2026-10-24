@@ -1,0 +1,1 @@
+ALTER TABLE "players" ADD COLUMN "card_back_id" text;

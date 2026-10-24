@@ -21,6 +21,13 @@ export const players = pgTable(
       .defaultNow()
       .notNull(),
     chatWheelMessages: text("chat_wheel_messages").array().default([]),
+    // Visual preferences chosen in the Tema popup. Stored as the id the client
+    // uses, rather than an index, so adding or reordering themes cannot silently
+    // change what a player sees. Null means "never chosen"; the client then
+    // falls back to its local choice or a random theme.
+    themeId: text("theme_id"),
+    cardDeckId: text("card_deck_id"),
+    cardBackId: text("card_back_id"),
     avatarUrl: text("avatar_url"),
     elo: integer("elo").notNull().default(1000),
     // Daily-visit streak. The day is a calendar label in the app timezone
