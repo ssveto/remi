@@ -4,24 +4,12 @@ import { Card } from "../../lib/card";
 import { CardData } from "../../../shared/types/socket-events";
 import { DEPTHS, ASSET_KEYS, COLORS } from "../common";
 import type { LayoutMetrics } from "../../lib/layout-manager";
+import { cardFrameIndex } from "../../lib/card-frames";
 import { computeGameLayout, meldWidth } from "./game-layout";
 import type { GameLayout, MeldBand } from "./game-layout";
 import { planMeldSync } from "./meld-sync";
 import { snapPx, snapTweenPosition } from "./hand-layout";
 import type { MeldUpdate } from "./meld-sync";
-
-// =============================================================================
-// CONSTANTS
-// =============================================================================
-
-const SUIT_FRAMES: Record<string, number> = {
-  HEART: 26,
-  DIAMOND: 13,
-  SPADE: 39,
-  CLUB: 0,
-  JOKER_RED: 52,
-  JOKER_BLACK: 53,
-};
 
 // =============================================================================
 // TYPES
@@ -838,14 +826,8 @@ export class MeldManager {
    * Get the frame number for a card
    */
   getCardFrame(card: Card | CardData): number {
-    if (
-      card.value === 14 ||
-      card.suit === "JOKER_RED" ||
-      card.suit === "JOKER_BLACK"
-    ) {
-      return card.suit === "JOKER_RED" ? 52 : 53;
-    }
-    return (SUIT_FRAMES[card.suit] || 0) + card.value - 1;
+    // Same table the hand uses — see `lib/card-frames.ts`.
+    return cardFrameIndex(card);
   }
 
   // ===========================================================================

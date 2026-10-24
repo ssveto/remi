@@ -19,24 +19,36 @@
 // The second fetch (Phaser's own) is not wasted: `/assets/*` is served
 // `must-revalidate`, so it revalidates with a 304 and no body.
 
+import { cardAtlasUrl } from "./card-decks";
+
 /**
- * Path of the card atlas, relative like the loader URL it must match exactly —
- * a different string would be a different cache entry.
+ * Path of the active deck's atlas, relative like the loader URL it must match
+ * exactly — a different string would be a different cache entry.
+ *
+ * A function rather than a constant because the deck is a player choice; the
+ * hint and `CardPreloadScene` both read it from the same registry.
  */
-export const CARD_ATLAS_URL = "assets/images/spritesheet@1x.png";
+export function cardAtlasHref(): string {
+  return cardAtlasUrl();
+}
 
 /** Id of the injected element, so repeated boots cannot stack hints. */
 const LINK_ID = "card-atlas-preload";
 
 /** The slice of `Document` this module needs, so it can be tested without a DOM. */
 export interface HintDocumentLike {
-  querySelector(selectors: string): unknown;
+  querySelector(selectors: string): HintLinkLike | null;
   createElement(tagName: "link"): HintLinkLike;
   head: { appendChild(node: HintLinkLike): unknown };
 }
 
 export interface HintLinkLike {
   setAttribute(name: string, value: string): void;
+  /**
+   * Optional so a minimal stub still satisfies the interface, but present on a
+   * real element — and needed to detect a hint pointing at a previous deck.
+   */
+  getAttribute?(name: string): string | null;
 }
 
 /**
@@ -48,13 +60,25 @@ export interface HintLinkLike {
 export function preloadCardAtlas(
   doc: HintDocumentLike = document as unknown as HintDocumentLike,
 ): boolean {
-  if (doc.querySelector(`#${LINK_ID}`)) return false;
+  const href = cardAtlasHref();
+  const existing = doc.querySelector(`#${LINK_ID}`);
+  if (existing) {
+    // A hint for a different deck is stale: the player changed the art between
+    // boots, so point the existing element at the current atlas instead of
+    // leaving the browser fetching the old one.
+    const previous = existing.getAttribute?.("href");
+    if (previous && previous !== href) {
+      existing.setAttribute("href", href);
+      return true;
+    }
+    return false;
+  }
 
   const link = doc.createElement("link");
   link.setAttribute("id", LINK_ID);
   link.setAttribute("rel", "preload");
   link.setAttribute("as", "image");
-  link.setAttribute("href", CARD_ATLAS_URL);
+  link.setAttribute("href", href);
   doc.head.appendChild(link);
 
   return true;

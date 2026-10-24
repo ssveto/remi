@@ -1,28 +1,12 @@
 // client/lib/layout-manager.ts
+import { getCardAtlasLayout, getCardRenderProfile } from "./card-decks";
 
 /**
- * Card size in game pixels. The card atlas is authored at exactly this size.
- * Keep it integral: the frame is drawn at this exact pixel size on desktop, and
- * every sprite position is snapped so the atlas is sampled 1:1.
+ * Card metrics come from the active deck (`card-decks.ts`): the atlas defines
+ * the authored frame size, and the deck's render profile defines how far that
+ * frame is scaled up. They used to be a pair of constants here, which meant
+ * swapping the art required editing the layout code.
  */
-export const CARD_RASTER = {
-  width: 110,
-  height: 156,
-} as const;
-
-/**
- * Card size multiplier on touch devices (phones and tablets), where the canvas
- * is scaled down the most and the cards read smallest.
- *
- * Anything above 1 draws the frame at a non-1:1 scale, which is why the atlas
- * is sampled with LINEAR rather than NEAREST (see `CardPreloadScene`).
- *
- * The ceiling is the meld rows' width, not the hand: melds are laid out from
- * `safeZone.left + 0.27 * width` with a fixed 26.9px step between cards inside
- * a meld, so a full row of five 5-card melds runs past the safe-zone right edge
- * once the card is wider than ~125px. 110 * 1.05 = 115.5 leaves ~46px of it.
- */
-export const CARD_SCALE = 1.05;
 
 /**
  * Visible space between neighbouring cards in the player's hand, in **CSS
@@ -255,10 +239,16 @@ export class LayoutManager {
     // 4. UI scaling (unchanged)
     const isTouchLayout = isTablet || isMobile;
     const uiScale = isTouchLayout ? 1 : 0.9;
-    // Rounded so the sprite still lands on whole pixels.
-    const cardScale = isTouchLayout ? CARD_SCALE : 1;
-    const cardWidth = Math.round(CARD_RASTER.width * cardScale);
-    const cardHeight = Math.round(CARD_RASTER.height * cardScale);
+    // Card size comes from the active deck. Rounded so the sprite still lands
+    // on whole pixels; a pixel-art deck keeps `touchScale` at 1 so this stays a
+    // whole-number multiple of its frame.
+    const cardAtlas = getCardAtlasLayout();
+    const cardProfile = getCardRenderProfile();
+    const cardScale = isTouchLayout
+      ? cardProfile.touchScale
+      : cardProfile.baseScale;
+    const cardWidth = Math.round(cardAtlas.frameWidth * cardScale);
+    const cardHeight = Math.round(cardAtlas.frameHeight * cardScale);
     // Hand spacing is the step between card origins: the drawn card width plus
     // a small visible gap. `HAND_CARD_GAP_CSS` is a CSS-pixel target, so it is
     // divided by the scale the canvas is actually drawn at; without a display

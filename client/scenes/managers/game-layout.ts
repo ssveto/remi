@@ -40,7 +40,7 @@ export const MELD_LAYOUT = {
   /** Row band for the local player's melds. */
   MY_ROW_Y: 0.63,
   /** Row band for the melds being inspected/opponents'. */
-  OPPONENT_ROW_Y: 0.23,
+  OPPONENT_ROW_Y: 0.17,
   ROW_SPACING: 0.1,
   /** Step between two cards inside a meld, as a fraction of the safe width. */
   CARD_OVERLAP: 0.015,

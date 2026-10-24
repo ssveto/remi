@@ -13,6 +13,7 @@ import {
   type TweenDataLike,
 } from "./hand-reflow";
 import { planHandSync } from "./hand-reconcile";
+import { CARD_FRAMES, cardFrameIndex } from "../../lib/card-frames";
 import { planHandSlots, snapPx, snapTweenPosition } from "./hand-layout";
 import { computeGameLayout } from "./game-layout";
 
@@ -23,15 +24,6 @@ import { computeGameLayout } from "./game-layout";
 interface HandScene extends Phaser.Scene {
   dragDropManager: DragDropManager;
 }
-
-const SUIT_FRAMES: Record<string, number> = {
-  HEART: 26,
-  DIAMOND: 13,
-  SPADE: 39,
-  CLUB: 0,
-  JOKER_RED: 52,
-  JOKER_BLACK: 53,
-};
 
 export const HAND_LAYOUT = {
   MAX_HAND_WIDTH_RATIO: 1, // Use 90% of screen width
@@ -783,29 +775,25 @@ export class HandManager {
    */
 
   getCardFrame(card: Card | CardData): number {
-    let frameIndex = 0;
-    if (
-      card.value === 14 ||
-      card.suit === "JOKER_RED" ||
-      card.suit === "JOKER_BLACK"
-    ) {
-      frameIndex = card.suit === "JOKER_RED" ? 52 : 53;
-    } else {
-      frameIndex = (SUIT_FRAMES[card.suit] || 0) + card.value - 1;
-    }
+    // Mapping lives in `lib/card-frames.ts` so the meld table cannot drift from
+    // this one when the atlas changes.
+    const frame = cardFrameIndex(card);
     // Validate that this frame index exists in the texture
     const texture = this.scene.textures.get(ASSET_KEYS.CARDS);
-    if (texture && texture.source[0] && frameIndex < texture.frameTotal) {
-      return frameIndex;
+    if (texture && texture.source[0] && frame < texture.frameTotal) {
+      return frame;
     }
-    console.warn(`Frame index ${frameIndex} not ready, using back (index 0)`);
-    return 0; // fallback to card back (assuming frame 0 is back)
+    // Frame 0 is the ace of clubs, not the back — falling back to it drew a
+    // visible ace whenever the atlas was not ready.
+    console.warn(`Frame index ${frame} not ready, using the card back`);
+    return CARD_FRAMES.BACK;
   }
 
   // Optional: check texture readiness
   public isCardTextureReady(): boolean {
     const tex = this.scene.textures.get(ASSET_KEYS.CARDS);
-    return tex && tex.frameTotal > 54; // ensure all frames loaded
+    // Every frame, including the back, must be present.
+    return !!tex && tex.frameTotal > CARD_FRAMES.BACK;
   }
 
   /**

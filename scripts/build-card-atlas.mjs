@@ -35,6 +35,36 @@ const FRAME_SPACING = 2;
 const COLUMNS = 9;
 const FRAME_COUNT = 55;
 
+/**
+ * Slice geometry a deck expects, keyed by the atlas filename.
+ *
+ * Kept in step with `client/lib/card-decks.ts`, which is what the game actually
+ * reads. When you add an atlas, add its entry there *and* here; the final
+ * validation below refuses to write a sheet whose size disagrees with the
+ * declared frame pitch, which is the failure that otherwise shows up as
+ * silently misaligned cards.
+ */
+const KNOWN_ATLASES = {
+  "spritesheet@1x.png": {
+    frameWidth: FRAME_WIDTH,
+    frameHeight: FRAME_HEIGHT,
+    spacing: FRAME_SPACING,
+    columns: COLUMNS,
+    frameCount: FRAME_COUNT,
+  },
+};
+
+/** Expected sheet dimensions for a slice geometry. */
+function expectedSheetSize(geometry) {
+  const rows = Math.ceil(geometry.frameCount / geometry.columns);
+  return {
+    width:
+      geometry.columns * geometry.frameWidth +
+      (geometry.columns - 1) * geometry.spacing,
+    height: rows * geometry.frameHeight + (rows - 1) * geometry.spacing,
+  };
+}
+
 function parseArgs(argv) {
   const args = { src: DEFAULT_SRC, out: DEFAULT_OUT, dryRun: false };
 
@@ -99,6 +129,27 @@ async function main() {
   const rows = Math.ceil(FRAME_COUNT / columns);
   const sheetWidth = columns * FRAME_WIDTH + (columns - 1) * FRAME_SPACING;
   const sheetHeight = rows * FRAME_HEIGHT + (rows - 1) * FRAME_SPACING;
+
+  // Refuse to write a sheet the game cannot slice. The declared geometry comes
+  // from the deck registry; a mismatch here is what produces cards that look
+  // subtly cropped or offset inside their frames.
+  const declared = KNOWN_ATLASES[path.basename(out)];
+  if (declared) {
+    const expected = expectedSheetSize(declared);
+    if (expected.width !== sheetWidth || expected.height !== sheetHeight) {
+      throw new Error(
+        `Atlas geometry mismatch for ${path.basename(out)}: deck registry ` +
+          `expects ${expected.width}x${expected.height}, this build produces ` +
+          `${sheetWidth}x${sheetHeight}. Update client/lib/card-decks.ts (and ` +
+          `KNOWN_ATLASES here) to match the new art.`,
+      );
+    }
+  } else {
+    console.warn(
+      `⚠️  ${path.basename(out)} is not in KNOWN_ATLASES — the game will not ` +
+        `know how to slice it until it is added to client/lib/card-decks.ts.`,
+    );
+  }
 
   const composites = [];
 

@@ -3,9 +3,10 @@
 // Pixel-grid placement for card sprites, split out so it can be tested without
 // Phaser.
 //
-// Every card is drawn from a 110x156 atlas frame at a whole-pixel origin, so
-// each texel maps to exactly one canvas pixel (desktop draws it 1:1; touch
-// layouts enlarge it slightly, see `CARD_SCALE`). At a fractional x the GPU has
+// Every card is drawn from the active deck's atlas frame at a whole-pixel
+// origin, so each texel maps to exactly one canvas pixel (the shipped vector
+// deck draws it 1:1 on desktop and enlarges it slightly on touch layouts; see
+// `CardRenderProfile` in lib/card-decks.ts). At a fractional x the GPU has
 // to choose between neighbouring texels for each screen pixel, so it duplicates
 // some and drops others. While the sprite moves, that pattern changes every
 // frame and reads as a crawling, muddy edge — much more obvious on a large

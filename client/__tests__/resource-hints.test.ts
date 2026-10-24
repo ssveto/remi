@@ -6,14 +6,21 @@
 //
 // Two things must not regress: the hint must never stack up on repeat boots, and
 // its href must be exactly the string the loader uses (a different string is a
-// different cache entry, so the hint would be wasted).
-import { describe, expect, it, beforeEach } from "@jest/globals";
+// different cache entry, so the hint would be wasted). The href is now the
+// active deck's atlas, so it comes from `card-decks.ts` rather than a constant.
+import { describe, expect, it, beforeEach, afterEach } from "@jest/globals";
 import {
-  CARD_ATLAS_URL,
+  cardAtlasHref,
   preloadCardAtlas,
   type HintDocumentLike,
   type HintLinkLike,
 } from "../lib/resource-hints";
+import {
+  CARD_DECKS,
+  getActiveCardDeck,
+  resetActiveCardDeck,
+  setActiveCardDeck,
+} from "../lib/card-decks";
 
 interface FakeLink extends HintLinkLike {
   attributes: Record<string, string>;
@@ -25,6 +32,9 @@ function makeLink(): FakeLink {
     attributes,
     setAttribute(name: string, value: string) {
       attributes[name] = value;
+    },
+    getAttribute(name: string) {
+      return attributes[name] ?? null;
     },
   };
 }
@@ -69,6 +79,11 @@ describe("preloadCardAtlas", () => {
     ({ doc, appended, seed } = makeDoc());
   });
 
+  afterEach(() => {
+    resetActiveCardDeck();
+    delete (globalThis as { localStorage?: unknown }).localStorage;
+  });
+
   it("adds an image preload for the card atlas", () => {
     const added = preloadCardAtlas(doc);
 
@@ -77,14 +92,17 @@ describe("preloadCardAtlas", () => {
     expect(appended[0].attributes).toMatchObject({
       rel: "preload",
       as: "image",
-      href: CARD_ATLAS_URL,
+      href: cardAtlasHref(),
     });
   });
 
   it("uses the path the sprite loader uses", () => {
-    // Must match `load.spritesheet(..., CARD_ATLAS_URL, ...)` exactly.
-    expect(CARD_ATLAS_URL).toBe("assets/images/spritesheet@1x.png");
-    expect(CARD_ATLAS_URL).not.toMatch(/^\//);
+    // `CardPreloadScene` calls `load.spritesheet(..., cardAtlasUrl(), ...)`;
+    // both read the same registry entry, so they cannot diverge.
+    expect(cardAtlasHref()).toBe(getActiveCardDeck().atlasUrl);
+    expect(cardAtlasHref()).not.toMatch(/^\//);
+    // The shipped atlas, as a guard against an accidental path change.
+    expect(cardAtlasHref()).toBe("assets/images/spritesheet@1x.png");
   });
 
   it("does not stack hints when the engine boots twice", () => {
@@ -118,7 +136,69 @@ describe("preloadCardAtlas", () => {
     preloadCardAtlas(doc);
     const hinted = appended.map((link) => link.attributes.href);
 
-    expect(hinted).toEqual([CARD_ATLAS_URL]);
+    expect(hinted).toEqual([cardAtlasHref()]);
     expect(hinted.some((href) => href.includes("phaser"))).toBe(false);
+  });
+
+  it("repoints a hint left over from a previous deck", () => {
+    // The deck is a player choice, so a second engine boot can want different
+    // art. Leaving the old href would fetch the deck the player just replaced.
+    const existing = makeLink();
+    existing.attributes.id = "card-atlas-preload";
+    existing.attributes.href = "assets/images/spritesheet-old@1x.png";
+    seed(existing);
+
+    expect(preloadCardAtlas(doc)).toBe(true);
+    expect(existing.attributes.href).toBe(cardAtlasHref());
+    // Repointed in place — no second element.
+    expect(appended).toHaveLength(0);
+  });
+
+  it("leaves a matching hint untouched", () => {
+    const existing = makeLink();
+    existing.attributes.id = "card-atlas-preload";
+    existing.attributes.href = cardAtlasHref();
+    seed(existing);
+
+    expect(preloadCardAtlas(doc)).toBe(false);
+    expect(existing.attributes.href).toBe(cardAtlasHref());
+  });
+});
+
+describe("deck switching drives the hint", () => {
+  afterEach(() => {
+    resetActiveCardDeck();
+    delete (globalThis as { localStorage?: unknown }).localStorage;
+  });
+
+  it("falls back to the default deck for an unknown stored id", () => {
+    (globalThis as { localStorage?: unknown }).localStorage = {
+      getItem: () => "does-not-exist",
+      setItem: () => {},
+      removeItem: () => {},
+    };
+    expect(getActiveCardDeck()).toBe(CARD_DECKS[0]);
+  });
+
+  it("ignores an unknown id passed to the setter", () => {
+    setActiveCardDeck("nope");
+    expect(getActiveCardDeck()).toBe(CARD_DECKS[0]);
+  });
+
+  it("persists a real selection", () => {
+    let stored: string | null = null;
+    (globalThis as { localStorage?: unknown }).localStorage = {
+      getItem: () => stored,
+      setItem: (_k: string, v: string) => {
+        stored = v;
+      },
+      removeItem: () => {
+        stored = null;
+      },
+    };
+
+    // With one deck the selection is a no-op; assert it is still stable.
+    setActiveCardDeck(CARD_DECKS[0].id);
+    expect(getActiveCardDeck().id).toBe(CARD_DECKS[0].id);
   });
 });

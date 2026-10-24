@@ -38,7 +38,8 @@ import {
   CardGameObject,
   PlayerDisplayInfo,
 } from "./managers";
-import { computeGameLayout, MELD_LAYOUT } from "./managers/game-layout";
+import { computeGameLayout } from "./managers/game-layout";
+import { CARD_FRAMES } from "../lib/card-frames";
 
 // Import handlers
 import { SinglePlayerHandler, MultiplayerHandler } from "./handlers";
@@ -1200,7 +1201,7 @@ export class GameScene extends Phaser.Scene {
           snapPx(layout.drawPile.x + i * 3),
           snapPx(layout.drawPile.y),
           ASSET_KEYS.CARDS,
-          54,
+          CARD_FRAMES.BACK,
         )
         .setDisplaySize(cardWidth, cardHeight)
         .setDepth(DEPTHS.CARDS + i)
