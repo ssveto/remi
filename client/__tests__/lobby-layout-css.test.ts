@@ -28,22 +28,34 @@ function rule(selector: string, css: string = CSS): string | null {
   return match ? match[1] : null;
 }
 
-describe("waiting room does not re-centre", () => {
-  it("anchors the waiting body to the top", () => {
-    const waiting = rule('.lobby-body[data-state="waiting"]');
-    expect(waiting).not.toBeNull();
-    // Centring a growing block is what slid the controls under the pointer.
-    // `align-items` is the cross (vertical) axis; the row axis must stay
-    // centred, or the room would hug the left edge.
-    expect(waiting).toMatch(/align-items:\s*flex-start/);
-    expect(waiting).not.toMatch(/justify-content/);
+describe("lobby content is vertically centred", () => {
+  it("centres the body content on both axes", () => {
+    const body = rule(".lobby-body");
+    expect(body).not.toBeNull();
+    expect(body).toMatch(/align-items:\s*center/);
+    expect(body).toMatch(/justify-content:\s*center/);
   });
 
-  it("top-aligns the two columns so neither drifts as the other grows", () => {
+  it("does not offset the content toward the title", () => {
+    // A measured `--lobby-content-lift` used to translate every state upward by
+    // a third of the title gap, which put the menu ~86px above the viewport
+    // centre on a 1920x1080 screen and read as "everything is at the top".
+    expect(CSS).not.toMatch(/--lobby-content-lift/);
+    expect(CSS).not.toMatch(/translateY\(calc\(-1 \*/);
+  });
+
+  it("no longer pins the waiting room to the top", () => {
+    expect(CSS).not.toMatch(/\.lobby-body\[data-state="waiting"\]/);
+  });
+});
+
+describe("waiting room stays put while the roster changes", () => {
+  it("fills the body so its height does not follow the player count", () => {
     const grid = rule(".lobby-waiting");
     expect(grid).not.toBeNull();
-    expect(grid).toMatch(/align-items:\s*start/);
-    expect(grid).not.toMatch(/align-items:\s*center/);
+    expect(grid).toMatch(/align-self:\s*stretch/);
+    // `safe` keeps the top reachable if the content is ever taller than the box.
+    expect(grid).toMatch(/align-items:\s*safe center/);
   });
 });
 

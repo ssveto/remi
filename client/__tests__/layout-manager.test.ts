@@ -76,22 +76,25 @@ describe("LayoutManager", () => {
   });
 
   it("draws every card larger on touch devices only", () => {
-    const desktop = new LayoutManager(1920, 1080).getMetrics();
+    // The scene always passes Phaser's `displayScale`, which is what turns the
+    // design-pixel numbers into what the eye sees. 1.0 is a 1920x1080 display.
+    const desktop = new LayoutManager(1920, 1080, 1).getMetrics();
     expect(desktop.cardWidth).toBe(110);
     expect(desktop.cardHeight).toBe(156);
-    // Cards never sit edge-to-edge: the step is the card width plus a gap.
-    expect(desktop.handGap).toBe(120);
+    // The gap is a CSS-pixel target: at scale 1 it is 4 design px.
+    expect(desktop.handGap).toBe(114);
 
     installBrowserGlobals(
       "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) " +
         "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
     );
-    const mobile = new LayoutManager(1920, 1080).getMetrics();
+    // 844x390 under ENVELOP: max(844/1920, 390/1080) = 0.4396.
+    const mobile = new LayoutManager(1920, 1080, 0.4396).getMetrics();
 
     expect(mobile.isMobile).toBe(true);
     expect(mobile.cardWidth).toBe(116);
     expect(mobile.cardHeight).toBe(164);
-    // The hand uses the same card size as the melds, piles and finishing card.
+    // Same CSS gap on the phone as before: 4.4 / 0.4396 = 10 design px.
     expect(mobile.handGap).toBe(126);
 
     // Positions are snapped, so a fractional display size would break the
@@ -100,13 +103,47 @@ describe("LayoutManager", () => {
     expect(Number.isInteger(mobile.cardHeight)).toBe(true);
   });
 
+  it("renders the same visible gap on desktop and on a phone", () => {
+    installBrowserGlobals("Mozilla/5.0 (X11; Linux x86_64)");
+    const desktop = new LayoutManager(1920, 1080, 1).getMetrics();
+    const desktopGapCss = (desktop.handGap - desktop.cardWidth) * 1;
+
+    installBrowserGlobals("Mozilla/5.0 (Linux; Android 14)");
+    const phone = new LayoutManager(1920, 1080, 0.4396).getMetrics();
+    const phoneGapCss = (phone.handGap - phone.cardWidth) * 0.4396;
+
+    // Design pixels differ (4 vs 10) precisely so the rendered result matches.
+    expect(desktop.handGap - desktop.cardWidth).toBe(4);
+    expect(phone.handGap - phone.cardWidth).toBe(10);
+    // 4 x 1.0 vs 10 x 0.4396: both land on ~4.4 CSS px.
+    expect(desktopGapCss).toBeCloseTo(4, 5);
+    expect(phoneGapCss).toBeCloseTo(4.4, 1);
+  });
+
   it("keeps a visible gap between hand cards", () => {
     installBrowserGlobals("Mozilla/5.0 (Linux; Android 14)");
-    const { cardWidth, handGap } = new LayoutManager(1920, 1080).getMetrics();
+    const { cardWidth, handGap } = new LayoutManager(
+      1920,
+      1080,
+      0.4396,
+    ).getMetrics();
 
     // Step larger than the card: a real gap, not an overlap.
     expect(handGap).toBeGreaterThan(cardWidth);
     expect(handGap - cardWidth).toBe(10);
+  });
+
+  it("never lets rounding collapse the gap on a very large display", () => {
+    installBrowserGlobals("Mozilla/5.0 (X11; Linux x86_64)");
+    // 4K: ENVELOP scale 2, so 4.4 CSS px is only 2.2 design px.
+    const { cardWidth, handGap } = new LayoutManager(
+      1920,
+      1080,
+      2,
+    ).getMetrics();
+
+    expect(handGap - cardWidth).toBe(2);
+    expect(handGap).toBeGreaterThan(cardWidth);
   });
 
   it("keeps the enlarged hand inside the safe zone", () => {

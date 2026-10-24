@@ -76,3 +76,49 @@ describe("tableCss / panelHtml", () => {
     expect(html).toContain("<style>");
   });
 });
+
+describe("rank table column alignment", () => {
+  const css = tableCss(uiColors());
+
+  /**
+   * The declarations of every rule whose selector is exactly `selector`.
+   *
+   * The stylesheet is one template string with several rules sharing prefixes,
+   * so a plain `includes` would pass on a neighbour's declarations. Whitespace
+   * is normalised first: grouped selectors are written across two lines.
+   */
+  function declarations(selector: string): string {
+    const normalized = css.replace(/\s+/g, " ");
+    const target = selector.replace(/\s+/g, " ");
+    const escaped = target.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const matches = normalized.matchAll(
+      new RegExp(`(?:^|[\\s}])${escaped} ?\\{([^}]*)\\}`, "g"),
+    );
+    return [...matches].map((m) => m[1]).join(" ");
+  }
+
+  it("right-aligns the value column so its header sits above the numbers", () => {
+    // The bug: `th` was left-aligned while `td:last-child` was right-aligned,
+    // so "ELO"/"Pobjede" floated at the left edge of the numeric column and
+    // read as centred over the table.
+    expect(declarations(".rank-table td:last-child")).toMatch(
+      /text-align:\s*right/,
+    );
+    expect(declarations(".rank-table th:last-child")).toMatch(
+      /text-align:\s*right/,
+    );
+  });
+
+  it("keeps the position and name columns left-aligned on both axes", () => {
+    // Headers default to left; the cells must agree or the same misalignment
+    // reappears on the leading columns.
+    expect(declarations(".rank-table th")).toMatch(/text-align:\s*left/);
+    expect(declarations(".rank-table td")).not.toMatch(/text-align:\s*right/);
+  });
+
+  it("uses tabular figures in the numeric columns", () => {
+    expect(
+      declarations(".rank-table td:first-child, .rank-table td:last-child"),
+    ).toMatch(/font-variant-numeric:\s*tabular-nums/);
+  });
+});

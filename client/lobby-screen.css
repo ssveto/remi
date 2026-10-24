@@ -97,25 +97,15 @@
 }
 
 /*
- * The body is centred in the space under the title. `--lobby-content-lift` is
- * measured on render/resize and pulls the content one third of the way toward
- * the title, so the gap shrinks by a third at every viewport size.
+ * Content is centred in the space under the title (the header is a flex sibling
+ * above the body, so the body's own centre is what matters).
+ *
+ * This used to carry a measured content-lift offset that pulled the content a
+ * third of the way toward the title. Measured against the viewport it put the
+ * content ~86px above centre on a 1920x1080 screen, which read as "everything
+ * is stuck to the top", so the offset is gone and the content sits where the
+ * box centres it.
  */
-.lobby-body > * {
-  transform: translateY(calc(-1 * var(--lobby-content-lift, 0px)));
-}
-
-/*
- * The waiting room grows while it is on screen — the host adds bots, the roster
- * fills up. Centring it vertically would re-position everything below the
- * change, so the "Dodaj bota" button slid out from under the pointer and the
- * next click landed on the start button that had moved into its place. Pinned
- * to the top, any growth happens downward and nothing above it moves.
- * Horizontal centring is left alone: `justify-content` is the row axis here.
- */
-.lobby-body[data-state="waiting"] {
-  align-items: flex-start;
-}
 
 /* --- main menu ----------------------------------------------------------- */
 
@@ -439,9 +429,12 @@
  * player list on the right, with a gap between them. Narrow screens collapse to
  * one column (see the media query at the bottom), stacking the players below.
  *
- * `align-items: start` keeps both columns pinned to the top. It was `center`,
- * which re-centred the shorter column every time the taller one grew — the
- * left-hand controls drifted down as bots were added to the roster.
+ * `align-self: stretch` is what makes centring safe here. The block fills the
+ * body, so its height never depends on how many players are in the room; the
+ * columns are then centred inside it. The host controls sit in the left column,
+ * whose height is constant (every control is always rendered), so adding bots
+ * cannot move the button the host is clicking. `safe` keeps the top reachable
+ * if the content is ever taller than the box.
  * `justify-items: center` centres each column's contents in its own track.
  */
 .lobby-waiting {
@@ -449,10 +442,12 @@
 
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  align-items: start;
+  align-self: stretch;
+  align-items: safe center;
   justify-items: center;
   column-gap: clamp(28px, 5vw, 72px);
   width: min(960px, 100%);
+  min-height: 0;
   max-height: 100%;
   overflow-y: auto;
   padding-bottom: 8px;
@@ -718,6 +713,9 @@
 @media (max-width: 900px) and (orientation: portrait) {
   .lobby-waiting {
     grid-template-columns: minmax(0, 1fr);
+    /* Stacked rows must stay together at the top rather than being spread out
+       to fill the column; the block scrolls when it does not fit. */
+    align-content: start;
     row-gap: clamp(14px, 2.4vh, 26px);
     /*
      * The quick-chat button is pinned to the bottom-left here and the list is

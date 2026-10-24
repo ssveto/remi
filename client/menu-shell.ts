@@ -170,15 +170,28 @@ function el<K extends keyof HTMLElementTagNameMap>(
   return node;
 }
 
-function button(
+/**
+ * Build one menu button.
+ *
+ * `waits` marks the button as busy for the duration of the action. Only pass it
+ * for actions that actually have to wait on something (the auth round trips):
+ * a screen that opens synchronously needs no marker, and setting one left the
+ * button greyed with a progress cursor after the player came back to the menu.
+ * The flag was only ever cleared when Phaser finished booting — which happens
+ * once per page load, so from the second press onward nothing cleared it.
+ *
+ * Exported for tests; the menu builds all of its buttons through it.
+ */
+export function createShellButton(
   label: string,
   extra: string,
   onActivate: () => void,
+  options: { waits?: boolean } = {},
 ): HTMLButtonElement {
   const btn = el("button", `shell-btn ${extra}`.trim(), label);
   btn.type = "button";
   btn.addEventListener("click", () => {
-    btn.dataset.pending = "1";
+    if (options.waits) btn.dataset.pending = "1";
     onActivate();
   });
   return btn;
@@ -340,30 +353,37 @@ export function createMenuShell(): MenuShell {
       const rule = el("div", "shell-rule");
       const eyeGap = el("div", "shell-eye-gap");
 
-      const rulesBtn = button("🃏 Pravila", "shell-btn--rules", () =>
+      const rulesBtn = createShellButton("🃏 Pravila", "shell-btn--rules", () =>
         actions?.rules(),
       );
-      const settingsBtn = button("👤 Nalog", "shell-btn--settings", () =>
-        actions?.settings(),
+      const settingsBtn = createShellButton(
+        "👤 Nalog",
+        "shell-btn--settings",
+        () => actions?.settings(),
       );
-      // Appended after `button()` sets the label, so the text stays and the
-      // badge rides along on the right.
+      // Appended after `createShellButton` sets the label, so the text stays
+      // and the badge rides along on the right.
       const settingsBadge = el("span", "shell-btn__badge");
       settingsBadge.hidden = true;
       settingsBtn.append(settingsBadge);
-      const soloBtn = button("🎮 Solo", "shell-btn--solo", () =>
+      const soloBtn = createShellButton("🎮 Solo", "shell-btn--solo", () =>
         actions?.solo(),
       );
-      const onlineBtn = button("🌐 Online", "shell-btn--online", () =>
-        actions?.online(),
+      const onlineBtn = createShellButton(
+        "🌐 Online",
+        "shell-btn--online",
+        () => actions?.online(),
       );
-      const devBtn = button(
+      // The two auth actions are the only ones that wait on the network, so they
+      // are the only ones that get the busy marker.
+      const devBtn = createShellButton(
         "🧪 Dev",
         "shell-btn--dev shell-btn--compact",
         () => {
           if (session) actions?.logout();
           else actions?.devLogin();
         },
+        { waits: true },
       );
 
       // Two columns: [Pravila, Nalog] and [Solo, Online].
@@ -393,15 +413,20 @@ export function createMenuShell(): MenuShell {
       // The Google button keeps its old centered position under the grid, even
       // though the compact dev button now sits to its right: the outer 1fr
       // columns of the secondary row balance out.
-      const googleBtn = button("Google", "shell-btn--google", () =>
-        actions?.google(),
+      const googleBtn = createShellButton(
+        "Google",
+        "shell-btn--google",
+        () => actions?.google(),
+        { waits: true },
       );
       const slot = el("div", "shell-secondary__slot");
       slot.append(googleBtn, profile);
       const secondary = el("div", "shell-secondary");
       secondary.append(slot, devBtn);
 
-      const themeBtn = button("🎨 Tema", "shell-theme", () => actions?.theme());
+      const themeBtn = createShellButton("🎨 Tema", "shell-theme", () =>
+        actions?.theme(),
+      );
 
       host.append(title, subtitle, rule, eyeGap, grid, secondary, themeBtn);
       host.hidden = false;
@@ -453,6 +478,10 @@ export function createMenuShell(): MenuShell {
       if (!els) return;
       els.root.hidden = false;
       els.root.classList.remove("is-hidden");
+      // Whatever a button was waiting for is over by the time the menu is back:
+      // the action either finished or was abandoned. Dropping the markers here
+      // stops a leftover busy state from greying out a button on return.
+      this.clearPending();
       // Hidden elements have no layout: recompute once visible again.
       scheduleLift();
     },

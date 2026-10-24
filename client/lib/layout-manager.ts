@@ -25,15 +25,21 @@ export const CARD_RASTER = {
 export const CARD_SCALE = 1.05;
 
 /**
- * Visible space between neighbouring cards in the player's hand, in design
- * pixels. The hand step is `cardWidth + HAND_CARD_GAP`, so cards sit a little
- * apart instead of butting up against (or overlapping) each other.
+ * Visible space between neighbouring cards in the player's hand, in **CSS
+ * pixels** (not design pixels). The hand step is `cardWidth + gap`.
  *
- * A 14-card hand is the widest that has to fit without squeezing:
- * 116 + 13 * 126 = 1754px against a 1790px safe zone. At 15 cards the planner
- * squeezes the step to ~120px, which still leaves a 4px gap.
+ * It is a CSS-pixel target because that is what the eye compares: the canvas is
+ * scaled to fit the viewport, so a fixed design-pixel gap renders twice as wide
+ * on a desktop as on a phone. 4.4px is what the phone already showed
+ * (10 design px at the 0.44 ENVELOP scale of an 844x390 screen), so taking it
+ * as the target keeps phones exactly as they were and tightens desktop, where
+ * 10 design px is a full 10 CSS px.
+ *
+ * The gap is converted to design pixels with the canvas's real display scale in
+ * `calcMetrics`. Callers that only pass a viewport (the DOM overlays) fall back
+ * to the derived ENVELOP factor, which is what they are actually drawn at.
  */
-export const HAND_CARD_GAP = 10;
+export const HAND_CARD_GAP_CSS = 4.4;
 
 export interface LayoutMetrics {
   /** Visible area in game coordinates (design pixels) */
@@ -254,8 +260,16 @@ export class LayoutManager {
     const cardWidth = Math.round(CARD_RASTER.width * cardScale);
     const cardHeight = Math.round(CARD_RASTER.height * cardScale);
     // Hand spacing is the step between card origins: the drawn card width plus
-    // a small visible gap.
-    const handGap = cardWidth + HAND_CARD_GAP;
+    // a small visible gap. `HAND_CARD_GAP_CSS` is a CSS-pixel target, so it is
+    // divided by the scale the canvas is actually drawn at; without a display
+    // scale (DOM overlays that only know a viewport) the derived ENVELOP factor
+    // stands in for it.
+    const designScale = this.displayScale ?? scaleFactor;
+    const handGapDesign = Math.max(
+      1,
+      Math.round(HAND_CARD_GAP_CSS / designScale),
+    );
+    const handGap = cardWidth + handGapDesign;
     const gap = Math.round(50 * uiScale);
     const fontSize = {
       tiny: Math.round(22 * uiScale),

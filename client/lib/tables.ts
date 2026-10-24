@@ -220,6 +220,13 @@ export function tableCss(colors: UiColors): string {
         text-transform: uppercase;
         letter-spacing: 0.04em;
       }
+      /*
+       * The value column is right-aligned, so its header has to be too: a
+       * left-aligned label sat at the left edge of that column, which read as
+       * floating toward the middle of the table instead of above the numbers.
+       * The position column stays left-aligned with its own cells.
+       */
+      .rank-table th:last-child { text-align: right; }
       .rank-table td {
         padding: 9px 12px;
         border-bottom: 1px solid rgba(255, 255, 255, 0.06);

@@ -104,7 +104,6 @@ export function createLobbyScreen(callbacks: LobbyCallbacks): LobbyScreen {
   let body: HTMLElement | null = null;
   let toast: HTMLElement | null = null;
   let toastTimer: number | undefined;
-  let liftFrame = 0;
 
   let networkManager: NetworkManager | null = null;
   let state: LobbyState = "main";
@@ -170,52 +169,6 @@ export function createLobbyScreen(callbacks: LobbyCallbacks): LobbyScreen {
     else if (state === "join") body.append(buildJoin());
     else if (state === "waiting") body.append(buildWaiting());
     else body.append(buildPublic());
-
-    scheduleContentLift();
-  }
-
-  /**
-   * Pull the centred body content one third of the way toward the title.
-   *
-   * The gap is measured from the title's bottom to where the content would sit
-   * without the lift, so re-measuring never compounds: the offset is read from
-   * layout (`offsetHeight`/rects), all of which ignore the content transform.
-   */
-  function applyContentLift(): void {
-    if (!root || !body) return;
-    // The waiting room is anchored to the top on purpose: its content changes
-    // while the host is clicking (bots join, the list grows), and re-centring it
-    // would slide the controls under the pointer. Only the browse forms, which
-    // do not change height, get the lift.
-    if (state === "waiting") {
-      body.style.setProperty("--lobby-content-lift", "0px");
-      return;
-    }
-    const content = body.firstElementChild as HTMLElement | null;
-    const title = root.querySelector<HTMLElement>(".lobby-title");
-    if (!content || !title) {
-      body.style.setProperty("--lobby-content-lift", "0px");
-      return;
-    }
-
-    const style = getComputedStyle(body);
-    const paddingTop = parseFloat(style.paddingTop) || 0;
-    const paddingBottom = parseFloat(style.paddingBottom) || 0;
-    const available = body.clientHeight - paddingTop - paddingBottom;
-    const free = available - content.offsetHeight;
-
-    const gap =
-      body.getBoundingClientRect().top -
-      title.getBoundingClientRect().bottom +
-      paddingTop +
-      Math.max(0, free) / 2;
-    const lift = Math.max(0, Math.round(gap / 3));
-    body.style.setProperty("--lobby-content-lift", `${lift}px`);
-  }
-
-  function scheduleContentLift(): void {
-    cancelAnimationFrame(liftFrame);
-    liftFrame = requestAnimationFrame(applyContentLift);
   }
 
   function setState(next: LobbyState): void {
@@ -583,7 +536,6 @@ export function createLobbyScreen(callbacks: LobbyCallbacks): LobbyScreen {
     const next = buildWaiting();
     // Preserve the chat messages element, which lives outside the body.
     body.replaceChildren(next);
-    scheduleContentLift();
   }
 
   /**
@@ -684,7 +636,6 @@ export function createLobbyScreen(callbacks: LobbyCallbacks): LobbyScreen {
       });
       list.append(btn);
     }
-    scheduleContentLift();
   }
 
   // ── waiting-room chat ─────────────────────────────────────────────────────
@@ -986,12 +937,6 @@ export function createLobbyScreen(callbacks: LobbyCallbacks): LobbyScreen {
     }
   }
 
-  function onResize(): void {
-    // Re-measure only: re-rendering here would wipe a field mid-typing when a
-    // mobile keyboard resizes the viewport. DOM reflows itself otherwise.
-    scheduleContentLift();
-  }
-
   return {
     isOpen: (): boolean => root !== null,
 
@@ -1032,7 +977,6 @@ export function createLobbyScreen(callbacks: LobbyCallbacks): LobbyScreen {
       }
 
       window.addEventListener("keydown", onKeyDown);
-      window.addEventListener("resize", onResize);
 
       // Refine the name from the account when the request lands. The field is
       // already populated from the cache, so this only corrects it.
@@ -1076,8 +1020,6 @@ export function createLobbyScreen(callbacks: LobbyCallbacks): LobbyScreen {
       networkManager = null;
 
       window.removeEventListener("keydown", onKeyDown);
-      window.removeEventListener("resize", onResize);
-      cancelAnimationFrame(liftFrame);
       window.clearTimeout(toastTimer);
       root.remove();
       root = null;

@@ -361,7 +361,11 @@
   height: 1px;
 }
 
-/* Waiting for Phaser: the click was accepted and the action is queued. */
+/*
+ * The action is waiting on something (the auth round trips). Only asynchronous
+ * actions get this marker — a screen that opens synchronously must not, or it
+ * stays greyed out and shows a progress cursor after you come back to the menu.
+ */
 .shell-btn[data-pending="1"] {
   opacity: 0.55;
   cursor: progress;
