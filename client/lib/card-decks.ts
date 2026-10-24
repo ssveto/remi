@@ -7,18 +7,16 @@
 //
 // The registry exists so adding art is a data change, not a code change: a deck
 // is one entry carrying its atlas URL, how that atlas is sliced, and how it must
-// be sampled. The single entry today is the shipped atlas; the Cooked Card Deck
-// styles and a pixel theme slot in alongside it without touching sprite code,
-// because every sprite refers to a frame *index*, never an image.
+// be sampled. Adding a style needs no sprite changes, because every sprite refers
+// to a frame *index*, never to an image.
 import type { CardAtlasLayout } from "./card-frames";
 
 /**
  * How an atlas must be drawn.
  *
- * `baseScale`/`touchScale` are multipliers on the frame size, split because the
- * shipped vector art is resampled up on touch layouts while a pixel deck must
- * only ever be scaled by a whole number (any fraction duplicates or drops
- * texels unevenly).
+ * `baseScale`/`touchScale` are multipliers on the frame size. They are separate
+ * because touch layouts enlarge the art while a pixel deck must only ever be
+ * scaled by a whole number (any fraction duplicates or drops texels unevenly).
  */
 export interface CardRenderProfile {
   /** Multiplier on non-touch layouts. 1 draws the frame at its authored size. */
@@ -26,8 +24,12 @@ export interface CardRenderProfile {
   /** Multiplier on touch layouts. 1 means "same size on every device". */
   touchScale: number;
   /**
-   * Sampler for the atlas. LINEAR whenever the frame is drawn at a non-integer
-   * scale; NEAREST for pixel art, which must land on a whole-number scale.
+   * Sampler for the atlas.
+   *
+   * Every shipped deck is vector art enlarged by a fractional touch scale, so
+   * this is LINEAR throughout. It stays per-deck because a future pixel deck
+   * would need NEAREST and a whole-number scale, and that decision belongs to
+   * the art rather than to the loader.
    */
   filter: "LINEAR" | "NEAREST";
 }
@@ -81,14 +83,6 @@ const COOKED_VECTOR_RENDER: CardRenderProfile = {
   // Enlarged on touch like classic; LINEAR because the scale is fractional.
   touchScale: 1.05,
   filter: "LINEAR",
-};
-
-/** Render profile for the pixel theme: whole-number scale, no resampling. */
-const COOKED_PIXEL_RENDER: CardRenderProfile = {
-  baseScale: 1,
-  // Never enlarged: a fractional scale would break the pixel grid.
-  touchScale: 1,
-  filter: "NEAREST",
 };
 
 function cookedDeck(
@@ -156,7 +150,6 @@ export const CARD_DECKS: readonly CardDeck[] = [
   cookedDeck("cozy-chunky", "Cozy Chunky"),
   cookedDeck("clean-paper", "Clean Paper"),
   cookedDeck("flat-night", "Flat Night"),
-  cookedDeck("pixel", "Pixel", COOKED_PIXEL_RENDER),
   kitDeck("kit-classic", "Tradicionalne"),
   kitDeck("kit-modern", "Moderne"),
 ];

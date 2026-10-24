@@ -25,14 +25,13 @@ describe("the shipped deck", () => {
     expect(CARD_DECKS[0].id).toBe("classic");
     expect(getActiveCardDeck()).toBe(CARD_DECKS[0]);
   });
-  it("ships classic, the five Cooked themes and the two kit decks", () => {
+  it("ships classic, the four Cooked themes and the two kit decks", () => {
     expect(CARD_DECKS.map((d) => d.id)).toEqual([
       "classic",
       "soft-glass",
       "cozy-chunky",
       "clean-paper",
       "flat-night",
-      "pixel",
       "kit-classic",
       "kit-modern",
     ]);
@@ -65,16 +64,16 @@ describe("the shipped deck", () => {
 });
 describe("the Cooked decks", () => {
   const cooked = CARD_DECKS.filter((d) => d.pack === "Cooked Card Deck");
-  it("keeps the pixel deck on a whole-number scale with NEAREST", () => {
-    const pixel = cooked.find((d) => d.id === "pixel");
-    expect(pixel).toBeDefined();
-    expect(pixel!.render.filter).toBe("NEAREST");
-    // No fractional touch bump: that would break the pixel grid.
-    expect(pixel!.render.touchScale).toBe(1);
-    expect(pixel!.render.baseScale).toBe(1);
+  it("ships the four remaining themes", () => {
+    expect(cooked.map((d) => d.id)).toEqual([
+      "soft-glass",
+      "cozy-chunky",
+      "clean-paper",
+      "flat-night",
+    ]);
   });
-  it("uses touch-scaled vector art for the four vector themes", () => {
-    for (const deck of cooked.filter((d) => d.id !== "pixel")) {
+  it("uses touch-scaled vector art for every Cooked theme", () => {
+    for (const deck of cooked) {
       expect(deck.render.filter).toBe("LINEAR");
       expect(deck.render.touchScale).toBe(1.05);
     }

@@ -34,15 +34,17 @@ afterEach(() => {
 
 describe("the back registry", () => {
   it("ships every back from all three packs", () => {
-    // 8 from the Playing Cards Kit, 10 from Cooked (2 per theme), 2 hand drawn.
-    expect(CARD_BACKS).toHaveLength(20);
+    // 8 from the Playing Cards Kit, 8 from Cooked (2 per vector theme), 2 hand
+    // drawn. The Cooked pixel theme was dropped: its 40px art cannot scale to
+    // the card size by a whole number, so it never looked crisp.
+    expect(CARD_BACKS).toHaveLength(18);
     const byPack = new Map<string, number>();
     for (const back of CARD_BACKS) {
       byPack.set(back.pack, (byPack.get(back.pack) ?? 0) + 1);
     }
     expect(Object.fromEntries(byPack)).toEqual({
       "Playing Cards Kit": 8,
-      "Cooked Card Deck": 10,
+      "Cooked Card Deck": 8,
       "Hand Drawn Cards": 2,
     });
   });
@@ -105,7 +107,7 @@ describe("combining with decks", () => {
     expect(getActiveCardBack().id).toBe("green-rosette");
 
     // A deck switch touches only the deck key.
-    store.set("remi.cardDeck", "pixel");
+    store.set("remi.cardDeck", "flat-night");
     expect(store.get("remi.cardBack")).toBe("green-rosette");
     expect(getActiveCardBack().id).toBe("green-rosette");
   });

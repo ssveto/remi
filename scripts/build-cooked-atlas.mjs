@@ -7,7 +7,6 @@
 //
 //   <theme>/SVG/cards/*.svg          52 cards   (176x240, body 160x224 at 8,8)
 //   <theme>/SVG/backs/back_1.svg                 176x240
-//   <theme>/PNG_native/...           (pixel theme only, 44x60, body 40x56 at 2,2)
 //
 // Output is one spritesheet per theme in the same 55-frame order the game
 // already uses (see client/lib/card-frames.ts):
@@ -24,11 +23,8 @@
 // neither our suit order (clubs, diamonds, hearts, spades) nor our rank order,
 // so the mapping below is explicit rather than relying on a filename sort.
 //
-// Every deck is baked at 120x168, which is the only size that is exact for both
-// art styles: the vector body is exactly 120/160 = 0.75 of the source, and the
-// pixel body is exactly 3x its 40x56 native grid. Baking at the final size keeps
-// the pixel deck on a whole-number grid and means neither deck is resampled at
-// runtime.
+// Every deck is baked at 110x156 with a 107x152 body, matching the shipped
+// classic atlas so switching decks does not resize or re-space the board.
 
 import { existsSync, mkdirSync, readdirSync } from "node:fs";
 import path from "node:path";
@@ -68,33 +64,20 @@ const BODY = { left: 3, top: 4, width: 107, height: 152 };
 
 /** Card body inside a 176x240 source file. */
 const VECTOR_CROP = { left: 8, top: 8, width: 160, height: 224 };
-/**
- * Card body inside a 44x60 pixel source file.
- *
- * 40x56, i.e. the 5:7 ratio the vector art also uses (160x224). The file is
- * 44x60 with a 2px margin on the left and top; the extra rows below 56 are the
- * card's soft drop shadow (alpha 90, not 255). Including them smears the shadow
- * into the bottom edge of the frame, so they are excluded.
- */
-const PIXEL_CROP = { left: 2, top: 2, width: 40, height: 56 };
-
 /** Themes shipped by the pack, and how each one is rasterised. */
 const THEMES = [
-  { id: "soft-glass", name: "Soft Glass", dir: "Soft_Glass", kind: "vector" },
+  { id: "soft-glass", name: "Soft Glass", dir: "Soft_Glass" },
   {
     id: "cozy-chunky",
     name: "Cozy Chunky",
     dir: "Cozy_Chunky",
-    kind: "vector",
   },
   {
     id: "clean-paper",
     name: "Clean Paper",
     dir: "Clean_Paper",
-    kind: "vector",
   },
-  { id: "flat-night", name: "Flat Night", dir: "Flat_Night", kind: "vector" },
-  { id: "pixel", name: "Pixel", dir: "Pixel", kind: "pixel" },
+  { id: "flat-night", name: "Flat Night", dir: "Flat_Night" },
 ];
 
 /** Our suit order, which the atlas frame indices assume. */
@@ -144,16 +127,13 @@ function parseArgs(argv) {
 
 /** Directory holding one theme's art, including the cards/ and backs/ folders. */
 function themeRoot(src, theme) {
-  return theme.kind === "pixel"
-    ? path.join(src, theme.dir, "PNG_native")
-    : path.join(src, theme.dir, "SVG");
+  return path.join(src, theme.dir, "SVG");
 }
 
 /** The 55 source files in atlas frame order. */
 function sourceFiles(root) {
-  // Vector themes ship SVG, the pixel theme ships PNG. Pick from what is there
-  // rather than branching on the theme kind, so a pack that mixes the two still
-  // builds.
+  // Pick the extension from what is present rather than assuming, so a theme
+  // that ships PNG instead of SVG still builds.
   const cardsDir = path.join(root, "cards");
   const names = readdirSync(cardsDir);
   const sample =
@@ -179,30 +159,17 @@ function sourceFiles(root) {
 /**
  * Rasterise one source file to the final frame size.
  *
- * Vector art is rendered from SVG at the final 120x168 directly (cropping the
- * shadow margin first), so it is a clean reduction with no double resampling.
- * Pixel art is cropped to its native 40x56 grid and scaled with NEAREST, which
- * is the only interpolation that preserves the pixel grid.
- *
- * Both land on the same 107x152 body inside a 110x156 frame, which is the
- * geometry the shipped classic atlas uses.
+ * The SVG is rendered at its authored size, cropped to the card body, then
+ * reduced into a 107x152 body inside a 110x156 frame — the geometry the shipped
+ * classic atlas uses, so cards line up and space identically.
  */
-async function buildFrame(file, kind) {
-  // Scale the body to BODY.width x BODY.height, then place it in a transparent
-  // frame at BODY.left/BODY.top. The margin is preserved because it is part of
-  // how the card looks next to its neighbours.
-  const body =
-    kind === "pixel"
-      ? await sharp(file)
-          .extract(PIXEL_CROP)
-          .resize(BODY.width, BODY.height, { kernel: "nearest", fit: "fill" })
-          .toBuffer()
-      : await sharp(
-          await sharp(file).resize(176, 240, { fit: "fill" }).png().toBuffer(),
-        )
-          .extract(VECTOR_CROP)
-          .resize(BODY.width, BODY.height, { kernel: "lanczos3", fit: "fill" })
-          .toBuffer();
+async function buildFrame(file) {
+  const body = await sharp(
+    await sharp(file).resize(176, 240, { fit: "fill" }).png().toBuffer(),
+  )
+    .extract(VECTOR_CROP)
+    .resize(BODY.width, BODY.height, { kernel: "lanczos3", fit: "fill" })
+    .toBuffer();
 
   return sharp({
     create: {
@@ -245,7 +212,7 @@ async function buildTheme(src, out, theme, dryRun) {
   const composites = [];
   for (let frame = 0; frame < files.length; frame++) {
     composites.push({
-      input: await buildFrame(files[frame], theme.kind),
+      input: await buildFrame(files[frame]),
       left: (frame % COLUMNS) * (FRAME_WIDTH + FRAME_SPACING),
       top: Math.floor(frame / COLUMNS) * (FRAME_HEIGHT + FRAME_SPACING),
     });
@@ -253,13 +220,14 @@ async function buildTheme(src, out, theme, dryRun) {
 
   mkdirSync(out, { recursive: true });
 
-  // Pixel art must not be palette-quantised: quantisation would merge the few
-  // flat colours it uses and soften edges. Vector art is flat line work, where
-  // quantising is lossless-looking and saves a lot of bytes.
-  const pngOptions =
-    theme.kind === "pixel"
-      ? { compressionLevel: 9, palette: false }
-      : { palette: true, quality: 90, effort: 10, compressionLevel: 9 };
+  // Flat vector line work: quantising is lossless-looking and saves a lot of
+  // bytes.
+  const pngOptions = {
+    palette: true,
+    quality: 90,
+    effort: 10,
+    compressionLevel: 9,
+  };
 
   const info = await sharp({
     create: {

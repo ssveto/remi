@@ -10,7 +10,6 @@
 //
 //   playing-cards-kit/backs/png-250x350/*.png   8 backs, art fills the canvas
 //   Cooked_Card_Deck/<theme>/SVG/backs/*.svg    2 per vector theme (10)
-//   Cooked_Card_Deck/Pixel/PNG_native/backs/*   2 (native pixel grid)
 //   Hand Drawn Cards/*.png                      2
 //
 // All of them are normalised to the same frame: a 107x152 card body at (3,4)
@@ -80,18 +79,6 @@ const SOURCES = [
         kernel: "lanczos3",
       })),
   ),
-
-  // The pixel theme's backs are drawn on its own 40x56 grid.
-  ...["back_1", "back_2"].map((file) => ({
-    id: `cooked-pixel-${file.slice(-1)}`,
-    name: `Pixel ${file.slice(-1)}`,
-    pack: "Cooked Card Deck",
-    file: path.join(
-      HOME,
-      `Downloads/Cooked_Card_Deck/Pixel/PNG_native/backs/${file}.png`,
-    ),
-    kernel: "nearest",
-  })),
 
   // --- Hand Drawn Cards: two backs --------------------------------------
   ...[

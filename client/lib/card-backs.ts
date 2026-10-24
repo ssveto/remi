@@ -103,8 +103,6 @@ export const CARD_BACKS: readonly CardBack[] = [
     name: "Flat Night 2",
     pack: "Cooked Card Deck",
   },
-  { id: "cooked-pixel-1", name: "Pixel 1", pack: "Cooked Card Deck" },
-  { id: "cooked-pixel-2", name: "Pixel 2", pack: "Cooked Card Deck" },
 
   // Hand Drawn Cards — 2
   { id: "handdrawn-red", name: "Hand Drawn Red", pack: "Hand Drawn Cards" },

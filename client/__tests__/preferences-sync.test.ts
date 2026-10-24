@@ -91,12 +91,12 @@ describe("applyPreferences", () => {
   it("applies the saved theme and deck", () => {
     const result = applyPreferences({
       themeId: "meadow",
-      cardDeckId: "pixel",
+      cardDeckId: "flat-night",
       cardBackId: null,
     });
 
     expect(getActivePaletteId()).toBe("meadow");
-    expect(getActiveCardDeck().id).toBe("pixel");
+    expect(getActiveCardDeck().id).toBe("flat-night");
     expect(result).toMatchObject({ themeChanged: true, deckChanged: true });
   });
 
