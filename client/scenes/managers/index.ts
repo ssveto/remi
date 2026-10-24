@@ -8,7 +8,14 @@ export type {
   SelectionValidation,
 } from "./HandManager";
 
-export { MeldManager, MELD_CONFIG, OPPONENT_MELD_CONFIG } from "./MeldManager";
+export { MeldManager } from "./MeldManager";
+export {
+  computeGameLayout,
+  MELD_LAYOUT,
+  meldWidth,
+  meldRowWidth,
+} from "./game-layout";
+export type { GameLayout, MeldBand, HandBand, Rect } from "./game-layout";
 export type {
   PlayerMeld,
   MeldManagerConfig,
@@ -16,6 +23,12 @@ export type {
 } from "./MeldManager";
 
 export { PlayerIconManager, PLAYER_ICON_CONFIG } from "./PlayerIconManager";
+export {
+  computeIconColumn,
+  computeIconScale,
+  ICON_GEOMETRY,
+} from "./icon-layout";
+export type { IconColumnLayout } from "./icon-layout";
 export type {
   PlayerDisplayInfo,
   PlayerIcon,

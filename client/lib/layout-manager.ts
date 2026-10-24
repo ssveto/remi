@@ -1,15 +1,39 @@
 // client/lib/layout-manager.ts
 
 /**
- * Card size in game pixels. The card atlas is authored at exactly this size,
- * so every card is sampled 1:1 under FilterMode.NEAREST. Keep it integral:
- * fractional display sizes make NEAREST drop texels unevenly (shimmer on card
- * borders) and would require the atlas to be resampled.
+ * Card size in game pixels. The card atlas is authored at exactly this size.
+ * Keep it integral: the frame is drawn at this exact pixel size on desktop, and
+ * every sprite position is snapped so the atlas is sampled 1:1.
  */
 export const CARD_RASTER = {
   width: 110,
   height: 156,
 } as const;
+
+/**
+ * Card size multiplier on touch devices (phones and tablets), where the canvas
+ * is scaled down the most and the cards read smallest.
+ *
+ * Anything above 1 draws the frame at a non-1:1 scale, which is why the atlas
+ * is sampled with LINEAR rather than NEAREST (see `CardPreloadScene`).
+ *
+ * The ceiling is the meld rows' width, not the hand: melds are laid out from
+ * `safeZone.left + 0.27 * width` with a fixed 26.9px step between cards inside
+ * a meld, so a full row of five 5-card melds runs past the safe-zone right edge
+ * once the card is wider than ~125px. 110 * 1.05 = 115.5 leaves ~46px of it.
+ */
+export const CARD_SCALE = 1.05;
+
+/**
+ * Visible space between neighbouring cards in the player's hand, in design
+ * pixels. The hand step is `cardWidth + HAND_CARD_GAP`, so cards sit a little
+ * apart instead of butting up against (or overlapping) each other.
+ *
+ * A 14-card hand is the widest that has to fit without squeezing:
+ * 116 + 13 * 126 = 1754px against a 1790px safe zone. At 15 cards the planner
+ * squeezes the step to ~120px, which still leaves a 4px gap.
+ */
+export const HAND_CARD_GAP = 10;
 
 export interface LayoutMetrics {
   /** Visible area in game coordinates (design pixels) */
@@ -38,7 +62,6 @@ export interface LayoutMetrics {
   uiScale: number; // overall UI size multiplier (1.0 on desktop, 0.75 on mobile)
   cardWidth: number;
   cardHeight: number;
-  handVerticalFraction: number;
   gap: number;
   fontSize: {
     tiny: number;
@@ -54,6 +77,8 @@ export interface LayoutMetrics {
   padding: number; // safe zone inset amount
   handGap: number;
   isMobile: boolean;
+  /** Touch-first layout (phone or tablet): larger UI and cards. */
+  isTouchLayout: boolean;
 }
 
 export class LayoutManager {
@@ -68,6 +93,14 @@ export class LayoutManager {
   constructor(
     private gameWidth: number,
     private gameHeight: number,
+    /**
+     * CSS pixels per design pixel (Phaser's `scale.displayScale`). Under
+     * ENVELOP the canvas is scaled in CSS, but `scale.width/height` keep
+     * reporting the design size, so this is the only way to convert CSS-pixel
+     * safe-area insets into design space. Defaults to the derived envelope
+     * factor for callers that only pass a viewport (e.g. DOM overlays).
+     */
+    private displayScale?: number,
   ) {
     this.gameWidth = Math.max(1, gameWidth);
     this.gameHeight = Math.max(1, gameHeight);
@@ -75,9 +108,14 @@ export class LayoutManager {
   }
 
   /** Call every time the screen size changes */
-  public resize(screenWidth: number, screenHeight: number): LayoutMetrics {
+  public resize(
+    screenWidth: number,
+    screenHeight: number,
+    displayScale?: number,
+  ): LayoutMetrics {
     this.gameWidth = screenWidth;
     this.gameHeight = screenHeight;
+    if (displayScale !== undefined) this.displayScale = displayScale;
     // Insets are read once and cached; a rotation swaps the top/bottom values,
     // so drop the cache on every resize before recomputing.
     LayoutManager.safeAreaInsets = null;
@@ -166,10 +204,18 @@ export class LayoutManager {
     // 3. Determine safe area insets (convert from CSS px to design coordinates)
     const cssInsets = LayoutManager.getSafeAreaInsets();
 
-    const safeTop = cssInsets.top / scaleFactor;
-    const safeRight = cssInsets.right / scaleFactor;
-    const safeBottom = cssInsets.bottom / scaleFactor;
-    const safeLeft = cssInsets.left / scaleFactor;
+    // The browser reports insets in CSS pixels. Under ENVELOP the design space
+    // is drawn at `displayScale` CSS px per design px, so dividing by that is
+    // what puts an inset into design coordinates. Without it (scale 1) a notch
+    // would reserve ~2.3x too little room on a phone.
+    const cssToDesign = this.displayScale
+      ? 1 / this.displayScale
+      : 1 / scaleFactor;
+
+    const safeTop = cssInsets.top * cssToDesign;
+    const safeRight = cssInsets.right * cssToDesign;
+    const safeBottom = cssInsets.bottom * cssToDesign;
+    const safeLeft = cssInsets.left * cssToDesign;
 
     // For mobile we add a larger fallback padding if the browser didn't report insets
     const isTouchDevice =
@@ -201,16 +247,15 @@ export class LayoutManager {
     };
 
     // 4. UI scaling (unchanged)
-    const uiScale = isTablet || isMobile ? 1 : 0.9;
-    const handVerticalFraction = isMobile ? 0.8 : 0.8;
-    const cardWidth = CARD_RASTER.width;
-    const cardHeight = CARD_RASTER.height;
-    // Hand spacing is the step between card origins, so it must match the
-    // drawn card width for the cards to sit edge-to-edge (as they always have).
-    // It used to be `cardWidth * 1.1` because the sprites were drawn 10% wider;
-    // now that they draw at exactly `cardWidth`, multiplying here would leave
-    // an 11px gap.
-    const handGap = cardWidth;
+    const isTouchLayout = isTablet || isMobile;
+    const uiScale = isTouchLayout ? 1 : 0.9;
+    // Rounded so the sprite still lands on whole pixels.
+    const cardScale = isTouchLayout ? CARD_SCALE : 1;
+    const cardWidth = Math.round(CARD_RASTER.width * cardScale);
+    const cardHeight = Math.round(CARD_RASTER.height * cardScale);
+    // Hand spacing is the step between card origins: the drawn card width plus
+    // a small visible gap.
+    const handGap = cardWidth + HAND_CARD_GAP;
     const gap = Math.round(50 * uiScale);
     const fontSize = {
       tiny: Math.round(22 * uiScale),
@@ -240,8 +285,8 @@ export class LayoutManager {
         padding.left,
       ),
       handGap,
-      handVerticalFraction,
       isMobile,
+      isTouchLayout,
     };
   }
 }

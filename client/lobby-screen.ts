@@ -35,6 +35,7 @@ import {
   mergeRoster,
   type LobbyPlayerRow,
 } from "./lib/lobby-roster";
+import { canAddBot, canStartGame } from "./lib/lobby-controls";
 import { createChatMessages, type ChatMessages } from "./lib/chat-messages-dom";
 import { createChatWheel, type ChatWheel } from "./lib/chat-wheel-dom";
 import { enterImmersive } from "./lib/display-mode";
@@ -182,6 +183,14 @@ export function createLobbyScreen(callbacks: LobbyCallbacks): LobbyScreen {
    */
   function applyContentLift(): void {
     if (!root || !body) return;
+    // The waiting room is anchored to the top on purpose: its content changes
+    // while the host is clicking (bots join, the list grows), and re-centring it
+    // would slide the controls under the pointer. Only the browse forms, which
+    // do not change height, get the lift.
+    if (state === "waiting") {
+      body.style.setProperty("--lobby-content-lift", "0px");
+      return;
+    }
     const content = body.firstElementChild as HTMLElement | null;
     const title = root.querySelector<HTMLElement>(".lobby-title");
     if (!content || !title) {
@@ -474,7 +483,7 @@ export function createLobbyScreen(callbacks: LobbyCallbacks): LobbyScreen {
         "🤖 Dodaj bota",
       );
       addBot.type = "button";
-      addBot.disabled = lastPlayers.length > GAME_CONFIG.MAX_PLAYERS;
+      addBot.disabled = !canAddBot(lastPlayers.length);
       addBot.addEventListener("click", () => handleAddBot());
 
       const difficultySelect = el("select", "lobby-bot-difficulty");
@@ -495,23 +504,28 @@ export function createLobbyScreen(callbacks: LobbyCallbacks): LobbyScreen {
       botRow.append(addBot, difficultySelect);
       controls.append(botRow);
 
-      if (lastPlayers.length >= 2) {
-        const start = el(
-          "button",
-          "lobby-btn lobby-btn--start",
-          "▶️ Pokreni igru",
-        );
-        start.type = "button";
-        start.addEventListener("click", () => {
-          // Inside the gesture, so the browser accepts the fullscreen request.
-          // The match itself starts later (the server broadcasts GAME_STARTED),
-          // at which point it is far too late to ask.
-          enterImmersive();
-          start.disabled = true;
-          networkManager?.startGame(selectedRounds);
-        });
-        controls.append(start);
+      // Always present, only ever enabled or disabled. Rendering it conditionally
+      // made the column grow the moment the first bot arrived, which re-centred
+      // the whole block and moved "Dodaj bota" out from under the pointer.
+      const start = el(
+        "button",
+        "lobby-btn lobby-btn--start",
+        "▶️ Pokreni igru",
+      );
+      start.type = "button";
+      start.disabled = !canStartGame(lastPlayers.length);
+      if (start.disabled) {
+        start.title = `Potrebna su barem ${GAME_CONFIG.MIN_PLAYERS} igrača`;
       }
+      start.addEventListener("click", () => {
+        // Inside the gesture, so the browser accepts the fullscreen request.
+        // The match itself starts later (the server broadcasts GAME_STARTED),
+        // at which point it is far too late to ask.
+        enterImmersive();
+        start.disabled = true;
+        networkManager?.startGame(selectedRounds);
+      });
+      controls.append(start);
 
       side.append(controls);
     }

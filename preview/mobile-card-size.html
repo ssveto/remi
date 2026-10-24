@@ -1,0 +1,373 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Remi — mobile card size budget</title>
+<style>
+  :root {
+    --bg: #0d1220;
+    --panel: #151d31;
+    --panel-2: #1b2540;
+    --line: #2a3552;
+    --ink: #e8edf7;
+    --muted: #9aa6bf;
+    --accent: #5ee0a0;
+    --warn: #f4c04f;
+    --bad: #f16b6b;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--ink); }
+  body {
+    font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+    padding: 24px;
+    max-width: 1500px;
+    margin: 0 auto;
+  }
+  h1 { font-size: 20px; margin: 0 0 4px; letter-spacing: .2px; }
+  .sub { color: var(--muted); font-size: 13px; margin-bottom: 20px; line-height: 1.5; }
+  .controls {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 16px;
+    display: grid;
+    grid-template-columns: 1.4fr 1fr 1fr;
+    gap: 18px;
+    margin-bottom: 16px;
+  }
+  label { display: block; font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin-bottom: 7px; }
+  input[type=range] { width: 100%; accent-color: var(--accent); }
+  select {
+    width: 100%; background: var(--panel-2); color: var(--ink);
+    border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font-size: 13px;
+  }
+  .scale-row { display: flex; align-items: baseline; gap: 10px; }
+  .scale-val { font-size: 26px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .stat-grid {
+    display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 16px;
+  }
+  .stat {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 11px 13px;
+  }
+  .stat .k { font-size: 10px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin-bottom: 5px; }
+  .stat .v { font-size: 19px; font-weight: 650; font-variant-numeric: tabular-nums; }
+  .stat .v small { font-size: 11px; color: var(--muted); font-weight: 400; }
+  .flag { font-size: 12px; padding: 8px 12px; border-radius: 8px; margin-bottom: 8px; line-height: 1.4; }
+  .flag.ok { background: rgba(94,224,160,.1); border: 1px solid rgba(94,224,160,.35); color: #b7f3d4; }
+  .flag.warn { background: rgba(244,192,79,.1); border: 1px solid rgba(244,192,79,.4); color: #ffe6ab; }
+  .flag.bad { background: rgba(241,107,107,.1); border: 1px solid rgba(241,107,107,.4); color: #ffc4c4; }
+  .views { display: grid; grid-template-columns: 1.55fr 1fr; gap: 16px; align-items: start; }
+  .view { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px; }
+  .view h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 0 0 10px; font-weight: 600; }
+  svg { display: block; width: 100%; height: auto; border-radius: 8px; }
+  .notes { margin-top: 18px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; }
+  .notes h2 { font-size: 13px; margin: 0 0 10px; }
+  .notes ul { margin: 0; padding-left: 18px; color: var(--muted); font-size: 13px; line-height: 1.65; }
+  .notes b { color: var(--ink); font-weight: 600; }
+  @media (max-width: 1050px) {
+    .controls { grid-template-columns: 1fr; }
+    .stat-grid { grid-template-columns: repeat(2, 1fr); }
+    .views { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+
+<h1>Team Remi — how big can the cards get on mobile?</h1>
+<div class="sub">
+  The scene always lays out in a fixed <b>1920 × 1080</b> design space; the browser only scales that canvas.
+  These two views show the same scene: the full design space, and the slice a landscape phone actually shows.
+  Everything except the card size is held at its current position.
+</div>
+
+<div class="controls">
+  <div>
+    <label>Card scale <span id="pct" style="color:var(--accent)">100%</span></label>
+    <input id="scale" type="range" min="1" max="1.45" step="0.005" value="1.05" />
+  </div>
+  <div>
+    <label>Hand anchoring</label>
+    <select id="anchor">
+      <option value="fixed">Keep hand top fixed (0.8 · safe height)</option>
+      <option value="margin" selected>Grow upward from current bottom margin</option>
+      <option value="safe">Grow upward to safe-zone bottom</option>
+    </select>
+  </div>
+  <div>
+    <label>Phone viewport (landscape)</label>
+    <select id="phone">
+      <option value="844x390" selected>844 × 390 (iPhone 12–15)</option>
+      <option value="932x430">932 × 430 (iPhone Pro Max)</option>
+      <option value="915x412">915 × 412 (Android)</option>
+      <option value="1280x720">1280 × 720 (small tablet)</option>
+    </select>
+  </div>
+</div>
+
+<div class="stat-grid">
+  <div class="stat"><div class="k">Card in design px</div><div class="v" id="s-design">110 × 156</div></div>
+  <div class="stat"><div class="k">Card on the phone (CSS px)</div><div class="v" id="s-css">48 × 69</div></div>
+  <div class="stat"><div class="k">Hand bottom vs safe bottom</div><div class="v" id="s-bottom">–8.4 px</div></div>
+  <div class="stat"><div class="k">Gap: hand top → meld button</div><div class="v" id="s-gap">17.2 px</div></div>
+</div>
+
+<div id="flags"></div>
+
+<div class="views">
+  <div class="view">
+    <h2>Design space 1920 × 1080 (what the layout math sees)</h2>
+    <svg id="full" viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMid meet"></svg>
+  </div>
+  <div class="view">
+    <h2>Phone view — visible crop only</h2>
+    <svg id="phoneView" preserveAspectRatio="xMidYMid meet"></svg>
+  </div>
+</div>
+
+<div class="notes">
+  <h2>What the numbers say</h2>
+  <ul>
+    <li><b>Shipped:</b> every card — hand, melds, piles, finishing card — is <b>105%</b> (116 × 164) on touch; the slider shows it.</li>
+    <li><b>Why the piles looked bigger:</b> there was never a pile multiplier. The hand called <code>setDisplaySize(116, 164)</code> and then <code>setScale(1)</code> (plus a scale tween on the draw animation), which resets a Phaser sprite to its texture size — so hand cards actually rendered at the 110 × 156 atlas raster while the piles and finishing card rendered at 116 × 164. Separately, melds read a stale placeholder metric (also 110 × 156) because <code>updateLayoutMetrics</code> was never called. Both are fixed: display size is now the only owner of card scale, and every manager reads the same layout.</li>
+    <li><b>Hand spacing:</b> the step is the drawn card width plus a <b>10 px</b> gap, so hand cards sit slightly apart. A 14-card hand fits at that full step; 15 cards squeeze to ~120 px, which still leaves a 4 px gap.</li>
+    <li><b>Bigger than that needs a structural change:</b> consume the 12% bottom safe padding (<b>+25%</b>, cards land on the gesture bar), shrink/raise the “Izbaci karte” button (<b>+30…35%</b>, it starts overlapping the second meld row), or drop the fixed 1920 × 1080 space.</li>
+    <li><b>Why it feels small:</b> on a 844 × 390 phone the canvas is scaled by 0.44, so a design card of 110 × 156 renders at 48 × 69 CSS px. Only the design size changes that — design-space percentages do not.</li>
+    <li><b>Player icons</b> are 12% larger on touch at every table size. At most five sit in a column and the sixth starts a second column — five icons occupy 425 px of the 526 px available above the hand, which is exactly why the full 12% fits everywhere. Desktop is unchanged.</li>
+    <li><b>Meld rows are the width limit, not the hand.</b> Meld overlap is a fixed 26.9 px regardless of card width, so bigger cards make melds more overlapped and wider; five 5-card melds run out of room at ~125 px wide.</li>
+  </ul>
+</div>
+
+<script>
+const SAFE = { left: 64.8, top: 129.6, right: 1855.2, bottom: 950.4,
+               width: 1790.4, height: 820.8, cx: 960, cy: 540 };
+const RASTER = { w: 110, h: 156 };
+const HAND_TOP = 786;          // round(safe.top + safe.height * 0.8)
+const HAND_BOTTOM = 942;       // HAND_TOP + 156 — current resting bottom
+const MELD = {
+  step: SAFE.width * 0.015,        // 26.856 px between cards inside a meld
+  gap: SAFE.width * 0.02,          // 35.808 px between melds
+  baseX: SAFE.left + SAFE.width * 0.27,
+  baseY: SAFE.top + SAFE.height * 0.63,
+  rowStep: SAFE.height * 0.1,
+  oppY: SAFE.top + SAFE.height * 0.23,
+};
+const BUTTON = { cx: SAFE.cx, cy: SAFE.bottom - SAFE.height * 0.27, w: 400, h: 80 };
+BUTTON.bottom = BUTTON.cy + BUTTON.h / 2;
+const PILES = {
+  y: SAFE.cy - SAFE.height * 0.05,
+  drawX: SAFE.cx - SAFE.width * 0.2,
+  discardX: SAFE.cx + SAFE.width * 0.2,
+};
+const FINISH_Y = SAFE.cy - SAFE.height * 0.06;
+const ICONS = { x: SAFE.right - SAFE.width * 0.01, y: SAFE.top + SAFE.height * 0.15, spacing: 95, r: 45 };
+
+const el = (id) => document.getElementById(id);
+const controls = { scale: el('scale'), anchor: el('anchor'), phone: el('phone') };
+
+function viewport() {
+  const [w, h] = controls.phone.value.split('x').map(Number);
+  const envScale = Math.max(w / 1920, h / 1080);
+  const visibleH = h / envScale;
+  const cropY = (1080 - visibleH) / 2;
+  return { w, h, envScale, visibleH, cropY };
+}
+
+function handGeometry(scale, mode) {
+  const W = Math.round(RASTER.w * scale);
+  const H = Math.round(RASTER.h * scale);
+  let top;
+  if (mode === 'fixed') top = HAND_TOP;
+  else if (mode === 'margin') top = HAND_BOTTOM - H;
+  else top = SAFE.bottom - H;
+
+  const count = 15;
+  // The hand step is the drawn card width plus a small visible gap (10px), so
+  // cards sit apart rather than touching or overlapping.
+  let spacing = W + 10;
+  if (W + (count - 1) * spacing > SAFE.width) {
+    spacing = Math.max((SAFE.width - W) / (count - 1), W * 0.2);
+  }
+  spacing = Math.max(1, Math.round(spacing));
+  const total = W + (count - 1) * spacing;
+  const startX = Math.round(SAFE.cx - total / 2);
+  return { W, H, top, spacing, total, startX, count };
+}
+
+function meldRowWidth(W, cardsPerMeld, meldCount) {
+  const meldW = (cardsPerMeld - 1) * MELD.step + W;
+  return meldCount * meldW + (meldCount - 1) * MELD.gap;
+}
+
+function card(x, y, w, h, label, suit, opts = {}) {
+  const red = suit === '♥' || suit === '♦';
+  const fill = opts.dim ? '#cfd6e4' : '#f7f3e8';
+  const fontSize = Math.max(10, Math.round(w * 0.22));
+  const rankSize = Math.max(9, Math.round(w * 0.19));
+  return `
+    <g>
+      <rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${Math.max(3, w * 0.06)}"
+            fill="${fill}" stroke="${opts.stroke || '#0a0e19'}" stroke-width="${opts.sw || 1.5}"/>
+      <text x="${x + w * 0.5}" y="${y + h * 0.55}" text-anchor="middle" dominant-baseline="middle"
+            font-family="ui-sans-serif, system-ui" font-size="${fontSize}" font-weight="700"
+            fill="${red ? '#c0392b' : '#1a2436'}">${label}</text>
+      <text x="${x + w * 0.5}" y="${y + h * 0.78}" text-anchor="middle" dominant-baseline="middle"
+            font-family="ui-sans-serif, system-ui" font-size="${rankSize}"
+            fill="${red ? '#c0392b' : '#1a2436'}">${suit}</text>
+    </g>`;
+}
+
+function handSvg(g, stroke) {
+  let out = '';
+  const ranks = ['A','2','3','4','5','6','7','8','9','10','J','Q','K','A','2'];
+  const suits = ['♥','♠','♦','♣','♥','♠','♦','♣','♥','♠','♦','♣','♥','♠','♦'];
+  for (let i = 0; i < g.count; i++) {
+    out += card(g.startX + i * g.spacing, g.top, g.W, g.H, ranks[i], suits[i],
+      { stroke, sw: 2 });
+  }
+  return out;
+}
+
+function bandsSvg(W, H, showHand) {
+  let out = '';
+  // opponent melds: two melds of 3
+  for (let i = 0; i < 5; i++) {
+    const mx = MELD.baseX + i * ((2 * MELD.step + W) + MELD.gap);
+    for (let c = 0; c < 3; c++) {
+      out += card(mx + c * MELD.step, MELD.oppY - H / 2, W, H, '8', '♠',
+        { dim: true, stroke: '#33405f' });
+    }
+  }
+  // piles
+  out += card(PILES.drawX - W / 2, PILES.y - H / 2, W, H, '?', '');
+  out += card(PILES.discardX - W / 2, PILES.y - H / 2, W, H, '9', '♦');
+  out += card(SAFE.cx - W / 2, FINISH_Y - H / 2, W, H, 'K', '♥');
+  // my melds: two rows of five 3-card melds
+  for (let i = 0; i < 10; i++) {
+    const row = i < 5 ? 0 : 1;
+    const col = i % 5;
+    const mx = MELD.baseX + col * ((2 * MELD.step + W) + MELD.gap);
+    const my = MELD.baseY + row * MELD.rowStep;
+    for (let c = 0; c < 3; c++) {
+      out += card(mx + c * MELD.step, my - H / 2, W, H, '7', '♣', { stroke: '#33405f' });
+    }
+  }
+  // button
+  out += `<rect x="${BUTTON.cx - BUTTON.w / 2}" y="${BUTTON.cy - BUTTON.h / 2}"
+            width="${BUTTON.w}" height="${BUTTON.h}" rx="14" fill="#1f8f63" stroke="#2fd08c" stroke-width="2"/>
+          <text x="${BUTTON.cx}" y="${BUTTON.cy}" text-anchor="middle" dominant-baseline="middle"
+            font-family="ui-sans-serif, system-ui" font-size="26" font-weight="600" fill="#eafff5">📋 Izbaci karte</text>`;
+  return out;
+}
+
+function hudSvg(W) {
+  let out = '';
+  // menu button 140x70, centred at the top-left axis
+  out += `<rect x="55" y="185" width="140" height="70" rx="10" fill="#22304e" stroke="#3c4d74" stroke-width="2"/>
+          <text x="125" y="220" text-anchor="middle" dominant-baseline="middle"
+            font-family="ui-sans-serif, system-ui" font-size="20" fill="#cfd9ec">← Meni</text>`;
+  // round/score block
+  out += `<rect x="55" y="275" width="150" height="110" rx="10" fill="#1a2540" stroke="#33405f" stroke-width="1.5"/>
+          <text x="130" y="298" text-anchor="middle" font-family="ui-sans-serif, system-ui"
+            font-size="17" fill="#93a4c4">Runda 1 / 3</text>
+          <text x="130" y="330" text-anchor="middle" font-family="ui-sans-serif, system-ui"
+            font-size="20" font-weight="700" fill="#e8edf7">0 : 0</text>`;
+  // player icons column
+  for (let i = 0; i < 4; i++) {
+    out += `<circle cx="${ICONS.x - ICONS.r}" cy="${ICONS.y + i * ICONS.spacing - ICONS.r}"
+              r="${ICONS.r}" fill="${i === 0 ? '#2fd08c' : '#25314d'}" stroke="#3c4d74" stroke-width="2"/>
+            <text x="${ICONS.x - ICONS.r}" y="${ICONS.y + i * ICONS.spacing - ICONS.r}"
+              text-anchor="middle" dominant-baseline="middle" font-family="ui-sans-serif, system-ui"
+              font-size="18" font-weight="600" fill="${i === 0 ? '#06251a' : '#cfd9ec'}">${i === 0 ? 'TI' : 'AI'}</text>`;
+  }
+  return out;
+}
+
+function sceneSvg(scale, mode, opts) {
+  const g = handGeometry(scale, mode);
+  const W = g.W, H = g.H;
+  const badBottom = g.top + H > SAFE.bottom + 0.5;
+  const tightTop = g.top < BUTTON.bottom + 4;
+  const handStroke = badBottom || tightTop ? '#f16b6b' : '#2fd08c';
+  const meldRight = MELD.baseX + meldRowWidth(W, 3, 5);
+
+  let out = '';
+  out += `<rect x="0" y="0" width="1920" height="1080" fill="#0b1020"/>`;
+  // safe zone
+  out += `<rect x="${SAFE.left}" y="${SAFE.top}" width="${SAFE.width}" height="${SAFE.height}"
+            fill="none" stroke="#2a3552" stroke-width="2" stroke-dasharray="10 8"/>`;
+  // button band
+  out += `<rect x="0" y="${BUTTON.cy - BUTTON.h / 2}" width="1920" height="${BUTTON.h}"
+            fill="rgba(47,208,140,.05)"/>`;
+  out += hudSvg(W);
+  out += bandsSvg(W, H, true);
+  if (opts.showHand) out += handSvg(g, handStroke);
+
+  // annotations
+  out += `<line x1="${SAFE.left}" y1="${SAFE.bottom}" x2="${SAFE.right}" y2="${SAFE.bottom}"
+            stroke="#3a4a6e" stroke-width="1.5" stroke-dasharray="6 6"/>`;
+  if (opts.labels) {
+    out += `<text x="${SAFE.right - 8}" y="${SAFE.bottom - 8}" text-anchor="end"
+              font-family="ui-monospace, monospace" font-size="15" fill="#7d8bab">safe bottom ${SAFE.bottom}</text>`;
+    out += `<text x="${SAFE.right - 8}" y="${BUTTON.bottom - 8}" text-anchor="end"
+              font-family="ui-monospace, monospace" font-size="15" fill="#7d8bab">button bottom ${BUTTON.bottom.toFixed(1)}</text>`;
+    out += `<text x="${g.startX}" y="${g.top - 8}" font-family="ui-monospace, monospace"
+              font-size="15" fill="${handStroke}">hand top ${g.top.toFixed(0)} · height ${H}</text>`;
+  }
+  return { svg: out, g, meldRight, badBottom, tightTop };
+}
+
+function render() {
+  const scale = Number(controls.scale.value);
+  const mode = controls.anchor.value;
+  const vp = viewport();
+  el('pct').textContent = Math.round(scale * 100) + '%';
+
+  const full = sceneSvg(scale, mode, { showHand: true, labels: true });
+  el('full').innerHTML = full.svg;
+
+  // phone: crop vertically, same width
+  const phone = sceneSvg(scale, mode, { showHand: true, labels: false });
+  el('phoneView').setAttribute('viewBox', `0 ${vp.cropY} 1920 ${vp.visibleH}`);
+  el('phoneView').innerHTML =
+    `<rect x="0" y="${vp.cropY}" width="1920" height="${vp.visibleH}" fill="#0b1020"/>` +
+    phone.svg;
+
+  const g = full.g;
+  const H = g.H, W = g.W;
+  const cssW = Math.round(W * vp.envScale);
+  const cssH = Math.round(H * vp.envScale);
+
+  el('s-design').innerHTML = `${W} × ${H} <small>+${Math.round((scale - 1) * 100)}%</small>`;
+  el('s-css').innerHTML = `${cssW} × ${cssH} <small>CSS px</small>`;
+  const bottomDelta = SAFE.bottom - (g.top + H);
+  el('s-bottom').innerHTML = `${bottomDelta >= 0 ? '–' : '+'}${Math.abs(bottomDelta).toFixed(1)} <small>px</small>`;
+  const gap = g.top - BUTTON.bottom;
+  el('s-gap').innerHTML = `${gap.toFixed(1)} <small>px</small>`;
+
+  const flags = [];
+  if (full.badBottom) {
+    flags.push(`<div class="flag bad">The hand now leaves the safe zone by ${(g.top + H - SAFE.bottom).toFixed(1)} px — it will be clipped / sit in the gesture area on phones.</div>`);
+  }
+  if (gap < 4) {
+    flags.push(`<div class="flag ${gap < 0 ? 'bad' : 'warn'}">The hand ${gap < 0 ? 'overlaps' : 'nearly touches'} the “Izbaci karte” button (gap ${gap.toFixed(1)} px). At rest or while selecting cards this will collide.</div>`);
+  }
+  if (full.meldRight > SAFE.right) {
+    flags.push(`<div class="flag bad">A full row of five 3-card melds is ${(full.meldRight - SAFE.right).toFixed(0)} px past the safe-zone edge (it ends at ${full.meldRight.toFixed(0)}, safe right is ${SAFE.right.toFixed(0)}).</div>`);
+  }
+  if (W + 14 * W > SAFE.width) {
+    flags.push(`<div class="flag warn">The 15-card hand no longer fits edge-to-edge and starts overlapping (${Math.round((1 - g.spacing / W) * 100)}% of each card hidden behind the next).</div>`);
+  }
+  if (!flags.length) {
+    flags.push(`<div class="flag ok">Fits: hand inside the safe zone, clear of the button, meld rows inside the edge.</div>`);
+  }
+  el('flags').innerHTML = flags.join('');
+}
+
+controls.scale.addEventListener('input', render);
+controls.anchor.addEventListener('change', render);
+controls.phone.addEventListener('change', render);
+render();
+</script>
+</body>
+</html>

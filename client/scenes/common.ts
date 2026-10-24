@@ -28,9 +28,6 @@ export const ASSET_EVENTS = {
   CARD_ATLAS_READY: "card-atlas-ready",
 } as const;
 
-export const CARD_WIDTH = 50;
-export const CARD_HEIGHT = 70;
-
 /**
  * Color palette
  *

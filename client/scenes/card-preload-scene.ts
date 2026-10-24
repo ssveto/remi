@@ -27,9 +27,13 @@ export class CardPreloadScene extends Phaser.Scene {
   }
 
   public create(): void {
+    // Desktop draws each frame at its authored size (110x156, a 1:1 texel
+    // fetch), but touch layouts enlarge it by `CARD_SCALE`, which a NEAREST
+    // sampler would do by duplicating texels unevenly along the frame. LINEAR
+    // resamples that smoothly and is still an exact texel fetch at 1:1.
     this.textures
       .get(ASSET_KEYS.CARDS)
-      .setFilter(Phaser.Textures.FilterMode.NEAREST);
+      .setFilter(Phaser.Textures.FilterMode.LINEAR);
 
     this.game.events.emit(ASSET_EVENTS.CARD_ATLAS_READY);
     this.scene.stop();

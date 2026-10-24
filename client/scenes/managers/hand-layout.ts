@@ -3,13 +3,13 @@
 // Pixel-grid placement for card sprites, split out so it can be tested without
 // Phaser.
 //
-// Every card is drawn 1:1 from a `FilterMode.NEAREST` atlas: frame 110x156,
-// sprite scale 1, so one texel covers exactly one canvas pixel *when the sprite
-// sits on a whole pixel*. At a fractional x the GPU has to choose between
-// neighbouring texels for each screen pixel, so it duplicates some and drops
-// others. While the sprite moves, that pattern changes every frame and reads as
-// a crawling, muddy edge — much more obvious on a large screen, where the canvas
-// is upscaled further by the browser.
+// Every card is drawn from a 110x156 atlas frame at a whole-pixel origin, so
+// each texel maps to exactly one canvas pixel (desktop draws it 1:1; touch
+// layouts enlarge it slightly, see `CARD_SCALE`). At a fractional x the GPU has
+// to choose between neighbouring texels for each screen pixel, so it duplicates
+// some and drops others. While the sprite moves, that pattern changes every
+// frame and reads as a crawling, muddy edge — much more obvious on a large
+// screen, where the canvas is upscaled further by the browser.
 //
 // Every position that ends up on a card has to be snapped, and there are three
 // kinds: resting slots (`planHandSlots`, the pile and meld positions), the

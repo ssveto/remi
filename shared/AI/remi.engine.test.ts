@@ -567,17 +567,22 @@ describe("Remi.discardCard & win condition", () => {
     expect(remi.getCurrentPlayer()).toBe(0);
   });
 
-  it("treats a joker discard as ordinary with only two cards", () => {
+  it("forces a bonus discard with only two cards and can go out", () => {
     const remi = remiInTurn(
       [card("HEART", 5, "h5"), card("JOKER_RED", 14, "joker")],
       { opened: [true, false] },
     );
 
     expect(remi.discardCard(0, find(remi, 0, "JOKER_RED", 14))).toBe(true);
-    expect(remi.jokerDiscardPending).toBe(false);
-    // Turn over; the regular card is kept.
-    expect(remi.getCurrentPlayer()).toBe(1);
+    expect(remi.jokerDiscardPending).toBe(true);
+    expect(remi.getCurrentPlayer()).toBe(0);
     expect(remi.getPlayerHand(0)).toHaveLength(1);
+
+    // The bonus discard sheds the last card and wins the round.
+    expect(remi.discardCard(0, find(remi, 0, "HEART", 5))).toBe(true);
+    expect(remi.jokerDiscardPending).toBe(false);
+    expect(remi.getPhase()).toBe(GamePhase.GAME_OVER);
+    expect(remi.getPlayerHand(0)).toHaveLength(0);
   });
 
   it("allows discarding a regular when the hand keeps two cards", () => {

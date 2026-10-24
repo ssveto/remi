@@ -2,8 +2,10 @@
 import * as Phaser from "phaser";
 import { Card } from "../../lib/card";
 import { CardData, GamePhase } from "../../../shared/types/socket-events";
-import { DEPTHS, CARD_WIDTH, CARD_HEIGHT } from "../common";
+import { DEPTHS } from "../common";
 import { snapPx, snapTweenPosition } from "./hand-layout";
+import { computeGameLayout } from "./game-layout";
+import type { LayoutMetrics } from "../../lib/layout-manager";
 
 // =============================================================================
 // CONSTANTS
@@ -55,6 +57,9 @@ export interface DragDropCallbacks {
   // UI feedback
   showMessage: (text: string) => void;
   updateHandDisplay: () => void;
+
+  /** Current layout, so drop targets derive from the card size. */
+  getLayoutMetrics: () => LayoutMetrics;
 }
 
 export interface DiscardZoneConfig {
@@ -159,14 +164,23 @@ export class DragDropManager {
       this.discardDropZone.setRectangleDropZone(expandedW, expandedH);
     }
   }
-  createDiscardDropZone(config: DiscardZoneConfig): void {
-    const width = config.width ?? CARD_WIDTH + DROP_ZONE_CONFIG.EXPANSION * 3;
+  createDiscardDropZone(config?: Partial<DiscardZoneConfig>): void {
+    // Defaults come from the layout, so the target tracks the drawn card size
+    // instead of the stale `common.ts` raster constants it used to read.
+    const layout = computeGameLayout(this.callbacks.getLayoutMetrics());
+    const width =
+      config?.width ?? layout.card.width + DROP_ZONE_CONFIG.EXPANSION * 3;
     const height =
-      config.height ?? CARD_HEIGHT + DROP_ZONE_CONFIG.EXPANSION * 2.5;
+      config?.height ?? layout.card.height + DROP_ZONE_CONFIG.EXPANSION * 2.5;
 
     // Create drop zone
     this.discardDropZone = this.scene.add
-      .zone(config.x, config.y, width, height)
+      .zone(
+        config?.x ?? layout.discardPile.x,
+        config?.y ?? layout.discardPile.y,
+        width,
+        height,
+      )
       .setRectangleDropZone(width, height)
       .setData("zoneType", "DISCARD" as ZoneType);
   }

@@ -4,6 +4,10 @@
 // globals, so we install minimal stubs rather than pull in jsdom.
 import { afterEach, beforeEach, describe, expect, it } from "@jest/globals";
 import { LayoutManager } from "../lib/layout-manager";
+import { planHandSlots } from "../scenes/managers/hand-layout";
+
+/** Mirrors `HAND_LAYOUT.MIN_SPACING_RATIO` (importing it pulls in Phaser). */
+const MIN_SPACING_RATIO = 0.2;
 
 const g = globalThis as unknown as {
   window?: unknown;
@@ -69,5 +73,111 @@ describe("LayoutManager", () => {
     // Touch + width >= 1024 -> tablet -> scale 1 even though the width is not
     // narrow enough to be flagged as a phone.
     expect(metrics.uiScale).toBe(1);
+  });
+
+  it("draws every card larger on touch devices only", () => {
+    const desktop = new LayoutManager(1920, 1080).getMetrics();
+    expect(desktop.cardWidth).toBe(110);
+    expect(desktop.cardHeight).toBe(156);
+    // Cards never sit edge-to-edge: the step is the card width plus a gap.
+    expect(desktop.handGap).toBe(120);
+
+    installBrowserGlobals(
+      "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) " +
+        "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
+    );
+    const mobile = new LayoutManager(1920, 1080).getMetrics();
+
+    expect(mobile.isMobile).toBe(true);
+    expect(mobile.cardWidth).toBe(116);
+    expect(mobile.cardHeight).toBe(164);
+    // The hand uses the same card size as the melds, piles and finishing card.
+    expect(mobile.handGap).toBe(126);
+
+    // Positions are snapped, so a fractional display size would break the
+    // whole-pixel rule the atlas depends on.
+    expect(Number.isInteger(mobile.cardWidth)).toBe(true);
+    expect(Number.isInteger(mobile.cardHeight)).toBe(true);
+  });
+
+  it("keeps a visible gap between hand cards", () => {
+    installBrowserGlobals("Mozilla/5.0 (Linux; Android 14)");
+    const { cardWidth, handGap } = new LayoutManager(1920, 1080).getMetrics();
+
+    // Step larger than the card: a real gap, not an overlap.
+    expect(handGap).toBeGreaterThan(cardWidth);
+    expect(handGap - cardWidth).toBe(10);
+  });
+
+  it("keeps the enlarged hand inside the safe zone", () => {
+    installBrowserGlobals("Mozilla/5.0 (Linux; Android 14)");
+    const { safeZone, cardHeight } = new LayoutManager(1920, 1080).getMetrics();
+
+    // `getHandY` bottom-anchors the hand, so it grows upward and never leaves
+    // the safe zone, however large the card gets.
+    const handTop = Math.round(safeZone.bottom - cardHeight);
+    expect(handTop).toBeGreaterThan(safeZone.top);
+    expect(handTop + cardHeight).toBeLessThanOrEqual(safeZone.bottom);
+  });
+
+  it("keeps the hand clear of the meld button", () => {
+    installBrowserGlobals("Mozilla/5.0 (Linux; Android 14)");
+    const { safeZone, cardHeight, button } = new LayoutManager(
+      1920,
+      1080,
+    ).getMetrics();
+
+    const handTop = Math.round(safeZone.bottom - cardHeight);
+    // Mirrors `game-scene.ts`: the button is centred at 0.27 of the safe height
+    // above the safe-zone bottom.
+    const buttonBottom =
+      safeZone.bottom - safeZone.height * 0.27 + button.height / 2;
+
+    expect(handTop).toBeGreaterThan(buttonBottom);
+    // A selected card lifts 10px (`HandManager.updateHandDisplay`).
+    expect(handTop - 10).toBeGreaterThan(buttonBottom);
+  });
+
+  it("keeps a full 15-card hand on screen at 15 cards", () => {
+    installBrowserGlobals("Mozilla/5.0 (Linux; Android 14)");
+    const { safeZone, cardWidth, handGap } = new LayoutManager(
+      1920,
+      1080,
+    ).getMetrics();
+
+    const slots = planHandSlots({
+      centerX: safeZone.centerX,
+      count: 15,
+      cardWidth,
+      handGap,
+      maxWidth: safeZone.width,
+      minSpacingRatio: MIN_SPACING_RATIO,
+    });
+
+    // 15 cards no longer fit at the full step, so the planner squeezes it — but
+    // never below the card width, so the gap survives the squeeze.
+    expect(slots.totalWidth).toBeLessThanOrEqual(safeZone.width + 6);
+    expect(slots.spacing).toBeGreaterThanOrEqual(cardWidth);
+  });
+
+  it("fits a 14-card hand at the full step without squeezing", () => {
+    installBrowserGlobals("Mozilla/5.0 (Linux; Android 14)");
+    const { safeZone, cardWidth, handGap } = new LayoutManager(
+      1920,
+      1080,
+    ).getMetrics();
+
+    const slots = planHandSlots({
+      centerX: safeZone.centerX,
+      count: 14,
+      cardWidth,
+      handGap,
+      maxWidth: safeZone.width,
+      minSpacingRatio: MIN_SPACING_RATIO,
+    });
+
+    expect(slots.spacing).toBe(handGap);
+    expect(slots.totalWidth).toBe(cardWidth + 13 * handGap);
+    expect(slots.totalWidth).toBeLessThanOrEqual(safeZone.width);
   });
 });

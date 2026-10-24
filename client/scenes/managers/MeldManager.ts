@@ -3,11 +3,9 @@ import * as Phaser from "phaser";
 import { Card } from "../../lib/card";
 import { CardData } from "../../../shared/types/socket-events";
 import { DEPTHS, ASSET_KEYS, COLORS } from "../common";
-import {
-  CARD_RASTER,
-  LayoutManager,
-  LayoutMetrics,
-} from "../../lib/layout-manager";
+import type { LayoutMetrics } from "../../lib/layout-manager";
+import { computeGameLayout, meldWidth } from "./game-layout";
+import type { GameLayout, MeldBand } from "./game-layout";
 import { planMeldSync } from "./meld-sync";
 import { snapPx, snapTweenPosition } from "./hand-layout";
 import type { MeldUpdate } from "./meld-sync";
@@ -25,30 +23,6 @@ const SUIT_FRAMES: Record<string, number> = {
   JOKER_BLACK: 53,
 };
 
-export const MELD_CONFIG = {
-  START_X: 0.27,
-  START_Y: 0.63,
-  CARD_OVERLAP: 0.015,
-  MELD_SPACING: 0.15,
-  ROW_SPACING: 0.1,
-  MAX_MELDS_PER_ROW: 5,
-  CARD_SCALE: 1,
-  SCALE_FACTOR: 1, // Global scale multiplier for all meld cards
-  DROP_ZONE_PADDING: 25,
-  ANIMATION_DURATION: 400,
-  STAGGER_DELAY: 50,
-  DYNAMIC_GAP: 0.02,
-  EXTRA_GAP_FACTOR: 0.015,
-} as const;
-
-/** Where opponents' melds are drawn. Exported so other HUD elements can align. */
-export const OPPONENT_MELD_CONFIG = {
-  START_X: 0.27,
-  START_Y: 0.23,
-  MELD_SPACING: 0.15,
-  ROW_SPACING: 0.1,
-} as const;
-const CARD_SCALE = 1;
 // =============================================================================
 // TYPES
 // =============================================================================
@@ -69,6 +43,8 @@ export interface MeldManagerConfig {
   getOpponentIndex: (playerIndex: number) => number;
   showMessage: (text: string) => void;
   onDisplayOpponentMelds?: (playerIndex: number | null) => void;
+  /** Current layout, read on demand so melds never keep a stale copy. */
+  getLayoutMetrics: () => LayoutMetrics;
 }
 
 export interface JokerReplacementResult {
@@ -102,53 +78,25 @@ export class MeldManager {
 
   // Configuration callbacks
   private config: MeldManagerConfig;
-  private layoutMetrics!: LayoutMetrics;
 
   constructor(scene: Phaser.Scene, config: MeldManagerConfig) {
     this.scene = scene;
     this.config = config;
-
-    // Initialize with safe defaults based on scene scale
-    const { width, height } = scene.scale;
-    this.layoutMetrics = {
-      safeZone: {
-        left: 0,
-        top: 0,
-        right: width,
-        bottom: height,
-        width: width,
-        height: height,
-        centerX: width / 2,
-        centerY: height / 2,
-      },
-      visibleArea: {
-        left: 0,
-        top: 0,
-        right: width,
-        bottom: height,
-        width: width,
-        height: height,
-        centerX: width / 2,
-        centerY: height / 2,
-      },
-      // ... include all other required LayoutMetrics fields
-      uiScale: 1,
-      cardWidth: CARD_RASTER.width,
-      cardHeight: CARD_RASTER.height,
-      handVerticalFraction: 0.8,
-      gap: 50,
-      fontSize: { tiny: 22, small: 28, normal: 36, large: 52, score: 32 },
-      button: { width: 400, height: 80 },
-      padding: 50,
-      handGap: 200,
-      isMobile: false,
-    };
   }
 
-  public updateLayoutMetrics(metrics: LayoutMetrics): void {
-    this.layoutMetrics = metrics;
-    // Trigger a layout refresh if melds already exist
-    this.updateLayout();
+  /** Current metrics, straight from the scene — never a cached copy. */
+  private metrics(): LayoutMetrics {
+    return this.config.getLayoutMetrics();
+  }
+
+  private layout(): GameLayout {
+    return computeGameLayout(this.metrics());
+  }
+
+  /** Row band for a player's melds. */
+  private bandFor(playerIndex: number): MeldBand {
+    const layout = this.layout();
+    return this.isMyMeld(playerIndex) ? layout.myMelds : layout.opponentMelds;
   }
 
   // ===========================================================================
@@ -211,9 +159,9 @@ export class MeldManager {
     deferLayout = false,
     spriteOverrides?: Map<string, Phaser.GameObjects.Image>,
   ): void {
-    const { width, height } = this.scene.scale;
     const isMe = this.isMyMeld(playerIndex);
     const isViewed = this.displayedOpponentMelds === playerIndex;
+    const band = this.bandFor(playerIndex);
     const position = { x: 0, y: 0 };
 
     const meld: PlayerMeld = {
@@ -228,11 +176,7 @@ export class MeldManager {
 
     // Create card visuals FOR EVERYONE (not just me)
     cards.forEach((card, cardIndex) => {
-      const x =
-        position.x +
-        cardIndex *
-          this.layoutMetrics.safeZone.width *
-          MELD_CONFIG.CARD_OVERLAP;
+      const x = position.x + cardIndex * band.cardStep;
       const y = position.y;
 
       const override = spriteOverrides?.get(card.id);
@@ -284,10 +228,7 @@ export class MeldManager {
   ): Phaser.GameObjects.Image {
     return this.scene.add
       .image(x, y, ASSET_KEYS.CARDS, this.getCardFrame(card))
-      .setDisplaySize(
-        this.layoutMetrics.cardWidth,
-        this.layoutMetrics.cardHeight,
-      )
+      .setDisplaySize(this.metrics().cardWidth, this.metrics().cardHeight)
       .setDepth(DEPTHS.CARDS + cardIndex)
       .setData("cardId", card.id)
       .setInteractive({ draggable: false });
@@ -309,10 +250,7 @@ export class MeldManager {
     cardGO
       .setPosition(snapPx(x), snapPx(y))
       .setOrigin(0.5, 0.5)
-      .setDisplaySize(
-        this.layoutMetrics.cardWidth,
-        this.layoutMetrics.cardHeight,
-      )
+      .setDisplaySize(this.metrics().cardWidth, this.metrics().cardHeight)
       .setAlpha(1)
       .setDepth(DEPTHS.CARDS + cardIndex)
       .setData("cardId", card.id)
@@ -338,17 +276,14 @@ export class MeldManager {
     dropZone: Phaser.GameObjects.Zone;
     highlight: Phaser.GameObjects.Rectangle;
   } {
-    const { width } = this.scene.scale;
-    const cardScale = CARD_SCALE;
+    const { cardWidth, cardHeight } = this.metrics();
+    const band = this.bandFor(playerIndex);
     const owidth =
-      cardCount * width * MELD_CONFIG.CARD_OVERLAP +
-      this.layoutMetrics.cardWidth +
-      MELD_CONFIG.DROP_ZONE_PADDING * 2;
-    const oheight =
-      this.layoutMetrics.cardHeight + MELD_CONFIG.DROP_ZONE_PADDING * 2;
+      meldWidth(band, cardCount, cardWidth) + band.dropZonePadding * 2;
+    const oheight = cardHeight + band.dropZonePadding * 2;
 
-    const centerX =
-      position.x + ((cardCount - 1) * width * MELD_CONFIG.CARD_OVERLAP) / 2;
+    // Centre of the meld: the cards spread right from `position.x`.
+    const centerX = position.x + ((cardCount - 1) * band.cardStep) / 2;
 
     const highlight = this.scene.add
       .rectangle(centerX, position.y, owidth, oheight)
@@ -404,8 +339,8 @@ export class MeldManager {
   ): void {
     // 1. Stop any active tweens (like the drag cursor follow) to prevent fighting
     this.scene.tweens.killTweensOf(cardGO);
-    const { width } = this.scene.scale;
-    const cardScale = CARD_SCALE;
+    const band = this.bandFor(meld.meldOwner);
+    const { cardWidth, cardHeight } = this.metrics();
 
     // 2. Set the cardId on the new sprite so we can match it
     cardGO.setData("cardId", card.id);
@@ -418,10 +353,7 @@ export class MeldManager {
 
     // 5. Ensure consistent properties (Scale, Origin, Alpha)
     // This fixes the "displayed correctly" issue if hand cards were smaller/larger
-    cardGO.setDisplaySize(
-      this.layoutMetrics.cardWidth,
-      this.layoutMetrics.cardHeight,
-    );
+    cardGO.setDisplaySize(cardWidth, cardHeight);
     cardGO.setOrigin(0.5, 0.5); // Ensure center origin for consistent alignment
     cardGO.setAlpha(1); // Ensure it's fully visible
 
@@ -429,11 +361,9 @@ export class MeldManager {
 
     // 6. Reposition ALL cards based on sorted order
     sortedMeldData.forEach((cardData, index) => {
-      // Snapped to whole pixels so the NEAREST-sampled card stays crisp; the
-      // overlap step is a fraction of the card width, so it never lands on one.
-      const finalX = snapPx(
-        meld.position.x + index * width * MELD_CONFIG.CARD_OVERLAP,
-      );
+      // Snapped to whole pixels so the card stays crisp; the overlap step is a
+      // fraction of the safe width, so it never lands on one.
+      const finalX = snapPx(meld.position.x + index * band.cardStep);
       const finalY = snapPx(meld.position.y);
 
       // Find the sprite for this card
@@ -475,8 +405,8 @@ export class MeldManager {
     const jokerGO = meld.cards.find(
       (go) => go.getData("cardId") === replacedJoker.id,
     );
-    const { width } = this.scene.scale;
-    const cardScale = CARD_SCALE;
+    const band = this.bandFor(meld.meldOwner);
+    const { cardWidth, cardHeight } = this.metrics();
 
     const jokerPosition = jokerGO
       ? { x: jokerGO.x, y: jokerGO.y }
@@ -484,10 +414,7 @@ export class MeldManager {
 
     // Set cardId on new sprite
     cardGO.setData("cardId", card.id);
-    cardGO.setDisplaySize(
-      this.layoutMetrics.cardWidth,
-      this.layoutMetrics.cardHeight,
-    );
+    cardGO.setDisplaySize(cardWidth, cardHeight);
     cardGO.setOrigin(0.5, 0.5);
 
     // Remove joker sprite from array
@@ -507,11 +434,9 @@ export class MeldManager {
     this.repositionMeldsForPlayer(meld.meldOwner, meld.meldIndex);
     // Reposition ALL cards based on sorted order
     sortedMeldData.forEach((cardData, index) => {
-      // Snapped to whole pixels so the NEAREST-sampled card stays crisp; the
-      // overlap step is a fraction of the card width, so it never lands on one.
-      const finalX = snapPx(
-        meld.position.x + index * width * MELD_CONFIG.CARD_OVERLAP,
-      );
+      // Snapped to whole pixels so the card stays crisp; the overlap step is a
+      // fraction of the safe width, so it never lands on one.
+      const finalX = snapPx(meld.position.x + index * band.cardStep);
       const finalY = snapPx(meld.position.y);
 
       const sprite = meld.cards.find(
@@ -845,14 +770,10 @@ export class MeldManager {
     const melds = this.allPlayerMelds.get(playerIndex);
     if (!melds || melds.length === 0) return;
 
-    const isMe = this.isMyMeld(playerIndex);
-    const cfg = isMe ? MELD_CONFIG : OPPONENT_MELD_CONFIG;
-    const baseX =
-      this.layoutMetrics.safeZone.left +
-      this.layoutMetrics.safeZone.width * cfg.START_X;
-    const baseY =
-      this.layoutMetrics.safeZone.top +
-      this.layoutMetrics.safeZone.height * cfg.START_Y;
+    const { cardWidth } = this.metrics();
+    const band = this.bandFor(playerIndex);
+    const baseX = band.baseX;
+    const baseY = band.baseY;
 
     let currentX = baseX;
     let currentRow = 0;
@@ -860,30 +781,22 @@ export class MeldManager {
     for (let i = 0; i < melds.length; i++) {
       const meld = melds[i];
       const cardCount = meld.cards.length;
-      // total width of this meld
-      const meldWidth =
-        (cardCount - 1) *
-          this.layoutMetrics.safeZone.width *
-          MELD_CONFIG.CARD_OVERLAP +
-        this.layoutMetrics.cardWidth;
+      const eachMeldWidth = meldWidth(band, cardCount, cardWidth);
 
       // wrap to next row if needed
-      if (i % MELD_CONFIG.MAX_MELDS_PER_ROW === 0 && i !== 0) {
+      if (i % band.maxMeldsPerRow === 0 && i !== 0) {
         currentRow++;
         currentX = baseX;
       }
 
-      const yOffset =
-        currentRow * this.layoutMetrics.safeZone.height * cfg.ROW_SPACING;
       const newX = currentX;
-      const newY = baseY + yOffset;
+      const newY = baseY + currentRow * band.rowStep;
 
       // update meld's stored position and visual elements
       meld.position = { x: newX, y: newY };
       // calculate next X: meld width + base gap + extra if >5 cards
-      let gap = this.layoutMetrics.safeZone.width * MELD_CONFIG.DYNAMIC_GAP;
-      if (cardCount > 5)
-        gap += this.layoutMetrics.safeZone.width * MELD_CONFIG.EXTRA_GAP_FACTOR;
+      let gap = band.meldGap;
+      if (cardCount > 5) gap += band.extraGap;
       // NEW: skip visual update for the meld being animated by the caller
       if (meld.meldIndex !== skipCardUpdateForMeldIndex) {
         this.updateMeldCardsPositions(meld, cardCount, newX, newY);
@@ -891,7 +804,7 @@ export class MeldManager {
         // Still update the drop zone at the new position
         this.updateMeldDropZone(meld);
       }
-      currentX += meldWidth + gap;
+      currentX += eachMeldWidth + gap;
     }
   }
 
@@ -904,15 +817,11 @@ export class MeldManager {
     baseX: number,
     baseY: number,
   ): void {
-    const cfg = this.isMyMeld(meld.meldOwner)
-      ? MELD_CONFIG
-      : OPPONENT_MELD_CONFIG;
-    const overlap =
-      this.layoutMetrics.safeZone.width * MELD_CONFIG.CARD_OVERLAP;
+    const band = this.bandFor(meld.meldOwner);
 
     // reposition each card
     meld.cards.forEach((cardGO, idx) => {
-      const cardX = snapPx(baseX + idx * overlap);
+      const cardX = snapPx(baseX + idx * band.cardStep);
       const cardY = snapPx(baseY);
       // A sync can land mid-animation; the rebuild path used to destroy the
       // sprite, so make sure a stale tween cannot fight the server position.
@@ -960,25 +869,15 @@ export class MeldManager {
     }
 
     // 1. Calculate Center based on Logic (not animation)
-    // The first card is at 'meld.position.x'.
-    // The cards extend to the right by (count-1)*overlap.
-    const offset =
-      ((cardCount - 1) *
-        this.layoutMetrics.safeZone.width *
-        MELD_CONFIG.CARD_OVERLAP) /
-      2;
-    const centerX = meld.position.x + offset;
+    // The first card is at 'meld.position.x'; the cards extend to the right.
+    const band = this.bandFor(meld.meldOwner);
+    const { cardWidth, cardHeight } = this.metrics();
+    const centerX = meld.position.x + ((cardCount - 1) * band.cardStep) / 2;
     const centerY = meld.position.y;
 
-    const contentWidth =
-      (cardCount - 1) *
-        this.layoutMetrics.safeZone.width *
-        MELD_CONFIG.CARD_OVERLAP +
-      this.layoutMetrics.cardWidth;
-    const owidth = contentWidth + MELD_CONFIG.DROP_ZONE_PADDING * 2;
-
-    const oheight =
-      this.layoutMetrics.cardHeight + MELD_CONFIG.DROP_ZONE_PADDING * 2;
+    const contentWidth = meldWidth(band, cardCount, cardWidth);
+    const owidth = contentWidth + band.dropZonePadding * 2;
+    const oheight = cardHeight + band.dropZonePadding * 2;
 
     if (!meld.dropZone || !meld.highlight) {
       meld.dropZone?.destroy();

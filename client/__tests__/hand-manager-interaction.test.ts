@@ -24,20 +24,38 @@ beforeAll(async () => {
   ({ Card } = await import("../lib/card"));
 });
 
+// A complete `LayoutMetrics`: the hand reads its geometry through
+// `computeGameLayout`, which needs the button and the safe-zone edges too.
 const METRICS = {
   safeZone: {
     left: 0,
     top: 0,
+    right: 1000,
+    bottom: 800,
     width: 1000,
     height: 800,
     centerX: 500,
     centerY: 400,
-    bottom: 800,
   },
+  visibleArea: {
+    left: 0,
+    top: 0,
+    right: 1000,
+    bottom: 800,
+    width: 1000,
+    height: 800,
+    centerX: 500,
+    centerY: 400,
+  },
+  uiScale: 1,
   cardWidth: 100,
   cardHeight: 140,
-  handGap: 60,
-  handVerticalFraction: 0.9,
+  handGap: 160,
+  gap: 50,
+  fontSize: { tiny: 22, small: 28, normal: 36, large: 52, score: 32 },
+  button: { width: 400, height: 80 },
+  padding: 50,
+  isMobile: false,
 };
 
 function makeSprite(x = 0, y = 0): any {
@@ -275,6 +293,47 @@ describe("HandManager reconcile", () => {
       expect.any(String),
       expect.any(Number),
     );
+  });
+
+  it("keeps hand cards at the metrics size instead of resetting their scale", () => {
+    // A full hand replacement used to call `setScale(1)` right after
+    // `setDisplaySize`, which shrank the card back to the atlas raster: hand
+    // cards rendered at 110x156 while melds and piles used the (larger) metric,
+    // so the piles looked bigger than the hand.
+    const scene = makeScene();
+    const manager = makeHandManager(scene);
+
+    manager.setHand(hand("a", "b"));
+
+    const [a, b] = manager.getHandSprites();
+    expect(a.setScale).not.toHaveBeenCalled();
+    expect(b.setScale).not.toHaveBeenCalled();
+    expect(a.setDisplaySize).toHaveBeenCalledWith(
+      METRICS.cardWidth,
+      METRICS.cardHeight,
+    );
+  });
+
+  it("does not tween card scale when a new card flies in", () => {
+    const scene = makeScene();
+    const manager = makeHandManager(scene);
+
+    manager.setHand(hand("a"));
+    scene.tweens.add.mockClear();
+
+    manager.reconcile(hand("a", "b"), {
+      sourcePosition: (cardId: string) =>
+        cardId === "b" ? { x: 7, y: 9 } : null,
+    });
+
+    const drawTween = scene.tweens.add.mock.calls
+      .map((call: any[]) => call[0])
+      .find((tween: any) => tween.targets?.cardData?.id === "b");
+
+    expect(drawTween).toBeDefined();
+    // Size is `setDisplaySize`'s job; a scale tween here overrode it.
+    expect(drawTween.scaleX).toBeUndefined();
+    expect(drawTween.scaleY).toBeUndefined();
   });
 
   it("keeps selection on surviving cards and drops it for removed ones", () => {

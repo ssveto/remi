@@ -105,6 +105,18 @@
   transform: translateY(calc(-1 * var(--lobby-content-lift, 0px)));
 }
 
+/*
+ * The waiting room grows while it is on screen — the host adds bots, the roster
+ * fills up. Centring it vertically would re-position everything below the
+ * change, so the "Dodaj bota" button slid out from under the pointer and the
+ * next click landed on the start button that had moved into its place. Pinned
+ * to the top, any growth happens downward and nothing above it moves.
+ * Horizontal centring is left alone: `justify-content` is the row axis here.
+ */
+.lobby-body[data-state="waiting"] {
+  align-items: flex-start;
+}
+
 /* --- main menu ----------------------------------------------------------- */
 
 .lobby-menu {
@@ -427,14 +439,17 @@
  * player list on the right, with a gap between them. Narrow screens collapse to
  * one column (see the media query at the bottom), stacking the players below.
  *
- * `align-items: center` lines the two columns up on their vertical midpoints,
- * so the shorter one does not hug the top while the other runs long.
+ * `align-items: start` keeps both columns pinned to the top. It was `center`,
+ * which re-centred the shorter column every time the taller one grew — the
+ * left-hand controls drifted down as bots were added to the roster.
  * `justify-items: center` centres each column's contents in its own track.
  */
 .lobby-waiting {
+  --lobby-list-max: min(52vh, 430px);
+
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  align-items: center;
+  align-items: start;
   justify-items: center;
   column-gap: clamp(28px, 5vw, 72px);
   width: min(960px, 100%);
@@ -485,14 +500,26 @@
   margin-top: 0;
 }
 
+/*
+ * The roster is its own scroll container with a capped height, so a full room
+ * scrolls the list instead of stretching the column. That keeps the waiting
+ * room's height independent of the player count — the reason adding a bot no
+ * longer shifts anything. `overscroll-behavior` stops a flick inside the list
+ * from scrolling the screen behind it, and the stable gutter keeps the rows
+ * from shifting sideways when the scrollbar appears.
+ */
 .lobby-player-list {
   list-style: none;
   margin: 0;
-  padding: 0;
+  padding: 0 2px 0 0;
   width: min(460px, 100%);
   display: flex;
   flex-direction: column;
   gap: 6px;
+  max-height: var(--lobby-list-max, min(52vh, 430px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
 }
 
 .lobby-player {
@@ -700,6 +727,16 @@
     padding-bottom: 96px;
     scroll-padding-bottom: 96px;
   }
+
+  /*
+   * One column: the screen itself is the scroller, so the list must not become
+   * a nested scroll area the player has to escape from.
+   */
+  .lobby-player-list {
+    max-height: none;
+    overflow: visible;
+    scrollbar-gutter: auto;
+  }
 }
 
 @media (max-width: 720px) {
@@ -721,10 +758,11 @@
   }
 
   .lobby-waiting {
+    --lobby-list-max: min(46vh, 240px);
+
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     column-gap: clamp(16px, 3.4vw, 44px);
     width: min(900px, 100%);
-    align-items: start;
     overflow: visible;
     padding-bottom: 0;
   }

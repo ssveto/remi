@@ -672,7 +672,7 @@ describe("ServerGameState", () => {
       expect(raw.discardPile).toHaveLength(0);
     });
 
-    it("treats a joker discard as ordinary with only two cards", () => {
+    it("forces a bonus discard with only two cards and can go out", () => {
       const game = new ServerGameState(playerIds, playerNames);
       const raw = game as any;
       raw.playersOpened.add(playerIds[0]);
@@ -686,16 +686,22 @@ describe("ServerGameState", () => {
       };
       setHand(game, playerIds[0], [regular, joker]);
 
-      // Two cards: the regular is the last regular card (undiscardable while a
-      // joker is held), so the joker is an ordinary discard with no bonus.
+      // Two cards: discarding the joker leaves one card, so the bonus discard
+      // is forced and the turn stays with the player.
       const jokerDiscard = game.discardCard(playerIds[0], joker.id);
       expect(jokerDiscard.success).toBe(true);
-      expect(jokerDiscard.jokerDiscardBonus).toBeUndefined();
-      expect(raw.jokerDiscardPending).toBe(false);
-
-      // Turn advanced and the player kept the regular card.
+      expect(jokerDiscard.jokerDiscardBonus).toBe(true);
+      expect(raw.jokerDiscardPending).toBe(true);
       expect(getHandSize(game, playerIds[0])).toBe(1);
-      expect(game.getState(playerIds[0]).currentPlayerId).toBe(playerIds[1]);
+      expect(game.getState(playerIds[0]).currentPlayerId).toBe(playerIds[0]);
+
+      // The bonus discard sheds the last card and wins the round.
+      const bonus = game.discardCard(playerIds[0], regular.id);
+      expect(bonus.success).toBe(true);
+      expect(bonus.roundOver).toBe(true);
+      expect(bonus.winner).toBe(playerIds[0]);
+      expect(raw.jokerDiscardPending).toBe(false);
+      expect(getHandSize(game, playerIds[0])).toBe(0);
     });
 
     it("allows discarding a regular when the hand keeps two cards", () => {

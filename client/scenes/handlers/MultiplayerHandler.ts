@@ -1373,12 +1373,8 @@ export class MultiplayerHandler {
     this.gameScene.destroyFinishingCard();
     this.gameScene.createDrawPile();
     this.gameScene.createDiscardPile();
-    const { width, height } = this.gameScene.scale;
-
-    this.gameScene.dragDropManager.createDiscardDropZone({
-      x: width * this.config.layout.DISCARD_PILE.x,
-      y: height * this.config.layout.DISCARD_PILE.y,
-    });
+    // Placed from the shared layout; `updateLayout` below repositions it too.
+    this.gameScene.dragDropManager.createDiscardDropZone();
 
     this.gameScene.playerIconManager.createIcons();
     this.gameScene.updateLayout(this.gameScene.scale);

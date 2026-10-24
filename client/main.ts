@@ -518,8 +518,8 @@ async function bootPhaser(): Promise<void> {
     fps: { target: 60, limit: 60 },
     // Keep default rendering (roundPixels off). Phaser floors each textured
     // sprite's screen position when this is on, which makes slow/tween-tail
-    // motion visibly stair-step. The card atlas is sampled 1:1 with NEAREST, so
-    // position rounding adds no crispness for cards anyway.
+    // motion visibly stair-step. Card positions are snapped explicitly instead
+    // (see hand-layout.ts), so this adds no crispness for cards anyway.
     render: { roundPixels: false },
     input: {
       activePointers: 3,

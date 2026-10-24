@@ -661,13 +661,14 @@ export class Remi {
       return true;
     }
 
-    // First discard of a Joker by an opened player → force another discard, but
-    // only on a normal-sized hand (3–14 cards before the discard). With exactly
-    // two cards the Joker is an ordinary discard: the other card is the last
-    // regular card, which the lone-joker rule keeps in hand.
+    // First discard of a Joker by an opened player → force another discard
+    // whenever the joker discard leaves fewer than 14 cards. With exactly two
+    // cards before the discard, that bonus discard is the player's last card
+    // and ends the round; with one card there is nothing to discard (rejected
+    // above).
     if (card.isJoker && this.#playersHaveOpened[playerIndex]) {
       const handSizeBeforeDiscard = hand.length + 1; // hand is post-splice here
-      if (handSizeBeforeDiscard >= 3 && handSizeBeforeDiscard < 15) {
+      if (handSizeBeforeDiscard >= 2 && handSizeBeforeDiscard < 15) {
         this.#jokerDiscardPending = true;
         return true;
       }

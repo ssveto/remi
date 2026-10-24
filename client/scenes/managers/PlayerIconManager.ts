@@ -7,14 +7,16 @@ import { generateHumanAvatarTexture } from "../../lib/avatar-generator";
 import { isValidAvatarUrl } from "../../lib/utils";
 import { VoiceClipManager } from "../../lib/voice-manager";
 import { getActivePalette, hex } from "../../lib/palette";
+import { computeGameLayout } from "./game-layout";
+import { computeIconColumn, ICON_GEOMETRY } from "./icon-layout";
 
 // =============================================================================
 // CONSTANTS
 // =============================================================================
 
 export const PLAYER_ICON_CONFIG = {
-  SPACING: 95,
-  CIRCLE_RADIUS: 45,
+  SPACING: ICON_GEOMETRY.SPACING,
+  CIRCLE_RADIUS: ICON_GEOMETRY.RADIUS,
   INDICATOR_RADIUS: 7,
 
   // Halo
@@ -122,6 +124,8 @@ export interface PlayerIconManagerConfig {
   getPlayersInfo: () => PlayerDisplayInfo[];
   onPlayerClick?: (playerIndex: number) => void;
   voiceManager?: VoiceClipManager | null;
+  /** Current layout, read on demand so icons never keep a stale copy. */
+  getLayoutMetrics: () => LayoutMetrics;
 }
 type AudioState = "idle" | "speaking" | "muted";
 
@@ -318,7 +322,6 @@ export class PlayerIconManager {
 
   // Configuration
   private config: PlayerIconManagerConfig;
-  private layoutMetrics: LayoutMetrics | null = null;
   private displayedOpponentIndex: number | null = null;
   private disconnectedPlayers: Set<number> = new Set();
   private loadedAvatarIds: Set<string | number> = new Set();
@@ -407,7 +410,7 @@ export class PlayerIconManager {
       this.playerIcons.set(playerIndex, icon);
       iconIndex++;
     });
-    if (this.layoutMetrics) {
+    if (this.playerIcons.size > 0 || this.selfIcon) {
       this.updateLayout();
     }
     savedDisconnected.forEach((idx) => {
@@ -698,24 +701,29 @@ export class PlayerIconManager {
   }
 
   updateLayout(metrics?: LayoutMetrics): void {
-    if (metrics) this.layoutMetrics = metrics;
+    const layoutMetrics = metrics ?? this.config.getLayoutMetrics();
 
     const hasAnyIcons = this.playerIcons.size > 0 || this.selfIcon !== null;
-    if (!this.layoutMetrics || !hasAnyIcons) return;
-
-    const { safeZone, uiScale } = this.layoutMetrics;
-    const anchorX = safeZone.right - safeZone.width * 0.01;
-    const anchorY = safeZone.top + safeZone.height * 0.15;
+    if (!layoutMetrics || !hasAnyIcons) return;
 
     const players = this.config.getPlayersInfo();
     const opponentCount = players.filter((p) => !p.isMe).length;
     // Total players (including self): opponents + 1
     const totalPlayers = opponentCount + 1;
 
-    if (totalPlayers > 6) {
+    // Derived from the room above the hand, so the column can never grow into
+    // it. On desktop this is the unchanged `uiScale`.
+    const column = computeIconColumn(
+      layoutMetrics,
+      computeGameLayout(layoutMetrics).hand.top,
+      totalPlayers,
+    );
+    const { anchorX, anchorY, scale } = column;
+
+    if (column.twoColumn) {
       // Two-column layout
-      const columnWidth = 145 * uiScale;
-      const maxRightIcons = 6;
+      const columnWidth = column.columnWidth;
+      const maxRightIcons = ICON_GEOMETRY.ICONS_PER_COLUMN;
       let rightIndex = 1; // self is at index 0
       let leftIndex = 0;
 
@@ -725,7 +733,7 @@ export class PlayerIconManager {
           : (this.playerIcons.get(playerIndex)?.container ?? null);
         if (!container) return;
 
-        container.setScale(uiScale);
+        container.setScale(scale);
 
         if (player.isMe) {
           container.setPosition(anchorX, anchorY);
@@ -734,11 +742,11 @@ export class PlayerIconManager {
         }
 
         if (rightIndex < maxRightIcons) {
-          const y = anchorY + rightIndex * PLAYER_ICON_CONFIG.SPACING * uiScale;
+          const y = anchorY + rightIndex * PLAYER_ICON_CONFIG.SPACING * scale;
           container.setPosition(anchorX, y);
           rightIndex++;
         } else {
-          const y = anchorY + leftIndex * PLAYER_ICON_CONFIG.SPACING * uiScale;
+          const y = anchorY + leftIndex * PLAYER_ICON_CONFIG.SPACING * scale;
           container.setPosition(anchorX - columnWidth, y);
           leftIndex++;
         }
@@ -752,8 +760,8 @@ export class PlayerIconManager {
           : (this.playerIcons.get(playerIndex)?.container ?? null);
         if (!container) return;
 
-        const y = anchorY + iconIndex * PLAYER_ICON_CONFIG.SPACING * uiScale;
-        container.setScale(uiScale);
+        const y = anchorY + iconIndex * PLAYER_ICON_CONFIG.SPACING * scale;
+        container.setScale(scale);
         container.setPosition(anchorX, y);
         iconIndex++;
       });

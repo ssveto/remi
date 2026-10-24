@@ -573,7 +573,6 @@ export class SinglePlayerHandler {
   // ===========================================================================
 
   private onGameStarted(_event: GameStartedEvent): void {
-    const { width, height } = this.gameScene.scale;
     console.log("🎲 Game started event received");
 
     // New round: re-arm the prediction prompt if the bet is enabled.
@@ -587,11 +586,8 @@ export class SinglePlayerHandler {
     this.gameScene.createDiscardPile();
     this.gameScene.createFinishingCardDisplay();
 
-    // Create discard drop zone
-    this.gameScene.dragDropManager.createDiscardDropZone({
-      x: width * this.config.layout.DISCARD_PILE.x,
-      y: height * this.config.layout.DISCARD_PILE.y,
-    });
+    // Create discard drop zone at its layout position
+    this.gameScene.dragDropManager.createDiscardDropZone();
 
     // Create player icons
     this.gameScene.playerIconManager.createIcons();

@@ -14,6 +14,7 @@ import {
 } from "./hand-reflow";
 import { planHandSync } from "./hand-reconcile";
 import { planHandSlots, snapPx, snapTweenPosition } from "./hand-layout";
+import { computeGameLayout } from "./game-layout";
 
 // =============================================================================
 // CONSTANTS
@@ -51,7 +52,6 @@ export interface CardGameObject extends Phaser.GameObjects.Image {
 export interface HandLayout {
   startX: number;
   spacing: number;
-  scaleFactor: number;
   numCards: number;
 }
 
@@ -261,11 +261,11 @@ export class HandManager {
       for (const { sprite, index } of created) {
         const targetX = layout.startX + index * layout.spacing;
         if (animateNew) {
-          this.animateNewCard(sprite, targetX, handY, layout.scaleFactor);
+          this.animateNewCard(sprite, targetX, handY);
         } else {
           // A full hand replacement (deal, round start, undo) lays the cards
           // out directly instead of flying them in from a single point.
-          sprite.setPosition(targetX, handY).setScale(layout.scaleFactor);
+          sprite.setPosition(targetX, handY);
         }
       }
     }
@@ -558,6 +558,7 @@ export class HandManager {
 
     const handY = this.getHandY();
     const ease = options.ease ?? "Sine.easeOut";
+    const metrics = this.getLayoutMetrics();
 
     this.handSprites.forEach((sprite, index) => {
       // A card that is still flying in from the deck owns its own animation.
@@ -570,6 +571,16 @@ export class HandManager {
       const finalX = layout.startX + index * layout.spacing;
       const isSelected = this.selectedCards.has(sprite);
       const finalY = isSelected ? handY - 10 : handY;
+
+      // Card size is owned by the metrics, so a resize (or a sprite that picked
+      // up a scale elsewhere) cannot leave hand cards a different size from the
+      // melds and piles.
+      if (
+        sprite.displayWidth !== metrics.cardWidth ||
+        sprite.displayHeight !== metrics.cardHeight
+      ) {
+        sprite.setDisplaySize(metrics.cardWidth, metrics.cardHeight);
+      }
 
       sprite.setData("cardIndex", index);
       sprite.setData("zoneType", "CARDS_IN_HAND");
@@ -657,21 +668,18 @@ export class HandManager {
   }
 
   /** Animate a newly created card from its source into its hand slot. */
-  private animateNewCard(
-    sprite: CardGameObject,
-    x: number,
-    y: number,
-    scaleFactor: number,
-  ): void {
+  private animateNewCard(sprite: CardGameObject, x: number, y: number): void {
     this.pendingDraw.add(sprite);
     this.setReflowTarget(sprite, x, y);
 
+    // Position only: `setDisplaySize` in `createCardSprite` owns the card size.
+    // Tweening `scaleX`/`scaleY` towards a scale factor used to reset the
+    // sprite to the atlas raster, so hand cards came out smaller than the
+    // melds and piles even though the metrics said otherwise.
     this.scene.tweens.add({
       targets: sprite,
       x,
       y,
-      scaleX: scaleFactor,
-      scaleY: scaleFactor,
       duration: HAND_LAYOUT.ANIMATION_DURATION,
       ease: "Back.easeOut",
       onStart: () => sprite.setDepth(30),
@@ -920,22 +928,24 @@ export class HandManager {
   private getHandY(): number {
     const m = this.getLayoutMetrics();
 
-    // Place hand near the bottom of the safe zone, with a little padding.
-    // Snapped: a NEAREST-sampled card sprite at a fractional y duplicates and
-    // drops texels, which is what makes a dragged card look muddy.
-    return snapPx(m.safeZone.top + m.safeZone.height * m.handVerticalFraction);
+    // The hand rests on the bottom of the safe zone and grows upward, so a
+    // larger card can never leave it. Geometry lives in `game-layout` so the
+    // meld button's clearance above the hand is derived, not hand-maintained.
+    // Snapped: a card sprite at a fractional y duplicates and drops texels,
+    // which is what makes a dragged card look muddy.
+    return snapPx(computeGameLayout(m).hand.top);
   }
 
   private calculateHandLayout(): HandLayout {
     const m = this.getLayoutMetrics();
     const numCards = this.handSprites.length;
+    const geometry = computeGameLayout(m);
     const safeZone = m.safeZone;
 
     if (numCards === 0) {
       return {
         startX: safeZone.centerX,
         spacing: 0,
-        scaleFactor: 1,
         numCards: 0,
       };
     }
@@ -944,8 +954,8 @@ export class HandManager {
     const slots = planHandSlots({
       centerX: safeZone.centerX,
       count: numCards,
-      cardWidth: m.cardWidth,
-      handGap: m.handGap,
+      cardWidth: geometry.card.width,
+      handGap: geometry.hand.step,
       maxWidth: safeZone.width * HAND_LAYOUT.MAX_HAND_WIDTH_RATIO,
       minSpacingRatio: HAND_LAYOUT.MIN_SPACING_RATIO,
     });
@@ -953,7 +963,6 @@ export class HandManager {
     return {
       startX: slots.startX,
       spacing: slots.spacing,
-      scaleFactor: 1,
       numCards,
     };
   }

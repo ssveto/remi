@@ -37,8 +37,8 @@ import {
   AIManager,
   CardGameObject,
   PlayerDisplayInfo,
-  OPPONENT_MELD_CONFIG,
 } from "./managers";
+import { computeGameLayout, MELD_LAYOUT } from "./managers/game-layout";
 
 // Import handlers
 import { SinglePlayerHandler, MultiplayerHandler } from "./handlers";
@@ -222,7 +222,11 @@ export class GameScene extends Phaser.Scene {
   }
 
   create(): void {
-    this.layoutManager = new LayoutManager(this.scale.width, this.scale.height);
+    this.layoutManager = new LayoutManager(
+      this.scale.width,
+      this.scale.height,
+      this.displayScale(),
+    );
     this.currentMetrics = this.layoutManager.getMetrics();
 
     // Themed backdrop (kept behind everything at a negative depth).
@@ -383,11 +387,13 @@ export class GameScene extends Phaser.Scene {
       showMessage: (text) => this.showMessage(text),
       onDisplayOpponentMelds: (idx) =>
         this.playerIconManager.setDisplayedOpponent(idx),
+      getLayoutMetrics: () => this.currentMetrics,
     });
 
     this.playerIconManager = new PlayerIconManager(this, {
       getPlayersInfo: () => this.getPlayersDisplayInfo(),
       onPlayerClick: (idx) => this.viewPlayerMelds(idx),
+      getLayoutMetrics: () => this.currentMetrics,
     });
 
     this.dragDropManager = new DragDropManager(this, {
@@ -404,6 +410,7 @@ export class GameScene extends Phaser.Scene {
       showMessage: (text) => this.showMessage(text),
       updateHandDisplay: () => this.handManager.updateHandDisplay(),
       updateHandDropZones: () => this.handManager.updateHandDropZones(),
+      getLayoutMetrics: () => this.currentMetrics,
     });
     this.dragDropManager.setup();
 
@@ -486,6 +493,19 @@ export class GameScene extends Phaser.Scene {
       : this.singlePlayerHandler;
   }
 
+  /**
+   * CSS pixels per design pixel, as the ENVELOP scaler sees them.
+   *
+   * `scale.width/height` stay at the 1920x1080 design size under ENVELOP, so
+   * they cannot tell us how large a design pixel actually is on screen. Safe
+   * area insets arrive in CSS pixels and have to be divided by this to land in
+   * design space.
+   */
+  private displayScale(): number {
+    const scale = this.scale.displayScale?.x;
+    return typeof scale === "number" && scale > 0 ? scale : 1;
+  }
+
   // ==========================================================================
   // DRAG/DROP CALLBACKS
   // ==========================================================================
@@ -495,8 +515,12 @@ export class GameScene extends Phaser.Scene {
     this.currentMetrics = this.layoutManager.resize(
       this.scale.width,
       this.scale.height,
+      this.displayScale(),
     );
     const safeZone = this.currentMetrics.safeZone;
+    const layout = computeGameLayout(this.currentMetrics);
+    const cardWidth = layout.card.width;
+    const cardHeight = layout.card.height;
 
     this.themeBg.resize(this.currentMetrics.visibleArea);
 
@@ -504,24 +528,15 @@ export class GameScene extends Phaser.Scene {
     if (this.drawPileSprites) {
       this.drawPileSprites.forEach((sprite, i) => {
         sprite.setPosition(
-          snapPx(safeZone.centerX - safeZone.width * 0.2 + i * 2),
-          snapPx(safeZone.centerY - safeZone.height * 0.05),
+          snapPx(layout.drawPile.x + i * 2),
+          snapPx(layout.drawPile.y),
         );
-        sprite.setDisplaySize(
-          this.currentMetrics.cardWidth,
-          this.currentMetrics.cardHeight,
-        );
+        sprite.setDisplaySize(cardWidth, cardHeight);
       });
     }
     if (this.drawZone) {
-      this.drawZone.setPosition(
-        safeZone.centerX - safeZone.width * 0.2,
-        safeZone.centerY - safeZone.height * 0.05,
-      );
-      this.drawZone.setDisplaySize(
-        this.currentMetrics.cardWidth * 2,
-        this.currentMetrics.cardHeight * 1.5,
-      );
+      this.drawZone.setPosition(layout.drawPile.x, layout.drawPile.y);
+      this.drawZone.setDisplaySize(cardWidth * 2, cardHeight * 1.5);
     }
 
     // The chat wheel and message stack are DOM overlays anchored to the
@@ -530,43 +545,37 @@ export class GameScene extends Phaser.Scene {
     // B. Update Discard Pile (if applicable)
     if (this.discardPileSprite) {
       this.discardPileSprite.setPosition(
-        snapPx(safeZone.centerX + safeZone.width * 0.2),
-        snapPx(safeZone.centerY - safeZone.height * 0.05),
+        snapPx(layout.discardPile.x),
+        snapPx(layout.discardPile.y),
       );
-      this.discardPileSprite.setDisplaySize(
-        this.currentMetrics.cardWidth,
-        this.currentMetrics.cardHeight,
-      );
+      this.discardPileSprite.setDisplaySize(cardWidth, cardHeight);
     }
 
     if (this.discardPileRectangle && this.discardPileRectangle.active) {
       this.discardPileRectangle.setPosition(
-        safeZone.centerX + safeZone.width * 0.2,
-        safeZone.centerY - safeZone.height * 0.051,
+        layout.discardPile.x,
+        layout.discardPile.y,
       );
       // Update the size (width, height) separately
       this.discardPileRectangle.setDisplaySize(
-        this.currentMetrics.cardWidth * 1.1,
-        this.currentMetrics.cardHeight * 1.1,
+        cardWidth * 1.1,
+        cardHeight * 1.1,
       );
     }
 
     // 2b. Update Discard Drop Zone (We need to create a helper in DragDropManager)
     this.dragDropManager.moveDiscardDropZone(
-      safeZone.centerX + safeZone.width * 0.2,
-      safeZone.centerY - safeZone.height * 0.05,
+      layout.discardPile.x,
+      layout.discardPile.y,
     );
 
     // 3. Update Finishing Card
     if (this.finishingCardSprite) {
       this.finishingCardSprite.setPosition(
-        snapPx(safeZone.centerX),
-        snapPx(safeZone.centerY - safeZone.height * 0.06),
+        snapPx(layout.finishingCard.x),
+        snapPx(layout.finishingCard.y),
       );
-      this.finishingCardSprite.setDisplaySize(
-        this.currentMetrics.cardWidth,
-        this.currentMetrics.cardHeight,
-      );
+      this.finishingCardSprite.setDisplaySize(cardWidth, cardHeight);
     }
 
     if (this.phaseText) {
@@ -598,11 +607,8 @@ export class GameScene extends Phaser.Scene {
     // 8. Update Containers
     if (this.meldButton)
       this.meldButton
-        .setPosition(safeZone.centerX, safeZone.bottom - safeZone.height * 0.27)
-        .setDisplaySize(
-          this.currentMetrics.button.width,
-          this.currentMetrics.button.height,
-        );
+        .setPosition(layout.meldButton.centerX, layout.meldButton.centerY)
+        .setDisplaySize(layout.meldButton.width, layout.meldButton.height);
     if (this.predictWinContainer) {
       this.predictWinContainer.setPosition(
         safeZone.centerX,
@@ -1184,20 +1190,19 @@ export class GameScene extends Phaser.Scene {
   // ==========================================================================
 
   createDrawPile(): void {
-    const safeZone = this.currentMetrics.safeZone;
+    const layout = computeGameLayout(this.currentMetrics);
+    const cardWidth = layout.card.width;
+    const cardHeight = layout.card.height;
     this.drawPileSprites = [];
     for (let i = 0; i < 3; i++) {
       const sprite = this.add
         .image(
-          snapPx(safeZone.centerX - safeZone.width * 0.2 + i * 3),
-          snapPx(safeZone.centerY - safeZone.height * 0.05),
+          snapPx(layout.drawPile.x + i * 3),
+          snapPx(layout.drawPile.y),
           ASSET_KEYS.CARDS,
           54,
         )
-        .setDisplaySize(
-          this.currentMetrics.cardWidth,
-          this.currentMetrics.cardHeight,
-        )
+        .setDisplaySize(cardWidth, cardHeight)
         .setDepth(DEPTHS.CARDS + i)
         .setOrigin(0.5, 0.5);
       this.drawPileSprites.push(sprite);
@@ -1205,10 +1210,10 @@ export class GameScene extends Phaser.Scene {
 
     this.drawZone = this.add
       .zone(
-        safeZone.centerX - safeZone.width * 0.2,
-        safeZone.centerY - safeZone.height * 0.05,
-        this.currentMetrics.cardWidth * 2,
-        this.currentMetrics.cardHeight * 1.5,
+        layout.drawPile.x,
+        layout.drawPile.y,
+        cardWidth * 2,
+        cardHeight * 1.5,
       )
       .setInteractive({ useHandCursor: true })
       .setOrigin(0.5, 0.5);
@@ -1216,13 +1221,16 @@ export class GameScene extends Phaser.Scene {
   }
 
   createDiscardPile(): void {
-    const safeZone = this.currentMetrics.safeZone;
+    const layout = computeGameLayout(this.currentMetrics);
+    const cardWidth = layout.card.width;
+    const cardHeight = layout.card.height;
+
     this.discardPileRectangle = this.add
       .rectangle(
-        safeZone.centerX + safeZone.width * 0.2,
-        safeZone.centerY - safeZone.height * 0.05,
-        this.currentMetrics.cardWidth,
-        this.currentMetrics.cardHeight,
+        layout.discardPile.x,
+        layout.discardPile.y,
+        cardWidth,
+        cardHeight,
         0x333333,
         0.3,
       )
@@ -1231,15 +1239,12 @@ export class GameScene extends Phaser.Scene {
 
     this.discardPileSprite = this.add
       .image(
-        snapPx(safeZone.centerX + safeZone.width * 0.2),
-        snapPx(safeZone.centerY - safeZone.height * 0.05),
+        snapPx(layout.discardPile.x),
+        snapPx(layout.discardPile.y),
         ASSET_KEYS.CARDS,
         0,
       )
-      .setDisplaySize(
-        this.currentMetrics.cardWidth,
-        this.currentMetrics.cardHeight,
-      )
+      .setDisplaySize(cardWidth, cardHeight)
       .setDepth(DEPTHS.CARDS)
       .setVisible(false)
       .setOrigin(0.5, 0.5);
@@ -1249,33 +1254,13 @@ export class GameScene extends Phaser.Scene {
   }
 
   createFinishingCardDisplay(): void {
-    const safeZone = this.currentMetrics.safeZone;
     const logic = this.singlePlayerHandler?.getLogic();
     if (!logic) return;
 
     const card = logic.getFinishingCard();
     if (!card) return;
 
-    this.finishingCardSprite = this.add
-      .image(
-        snapPx(safeZone.centerX),
-        snapPx(safeZone.centerY - safeZone.height * 0.06),
-        ASSET_KEYS.CARDS,
-        this.handManager.getCardFrame(card),
-      )
-      .setDisplaySize(
-        this.currentMetrics.cardWidth,
-        this.currentMetrics.cardHeight,
-      )
-      .setDepth(DEPTHS.CARDS);
-
-    this.finishingCardSprite.setInteractive({ useHandCursor: true });
-    this.finishingCardSprite.on("pointerup", () =>
-      this.handleFinishingCardClick(),
-    );
-    if (this.isMyTurn) {
-      this.flashFinishingCardOnce();
-    }
+    this.createFinishingCardSprite(this.handManager.getCardFrame(card));
   }
 
   createFinishingCardFromServer(card: CardData, retryCount = 0): void {
@@ -1289,31 +1274,36 @@ export class GameScene extends Phaser.Scene {
       );
       return;
     }
-    const safeZone = this.currentMetrics.safeZone;
-    if (this.finishingCardSprite) this.finishingCardSprite.destroy();
-    this.finishingCardSprite = this.add
-      .image(
-        snapPx(safeZone.centerX),
-        snapPx(safeZone.centerY - safeZone.height * 0.06),
-        ASSET_KEYS.CARDS,
-        frameValid ? frameIndex : 0,
-      )
-      .setDisplaySize(
-        this.currentMetrics.cardWidth,
-        this.currentMetrics.cardHeight,
-      )
-      .setDepth(DEPTHS.CARDS);
-
-    this.finishingCardSprite.setInteractive({ useHandCursor: true });
-    this.finishingCardSprite.on("pointerup", () =>
-      this.handleFinishingCardClick(),
-    );
+    this.createFinishingCardSprite(frameValid ? frameIndex : 0);
 
     if (!frameValid) {
       console.warn(
         "Finishing card created with fallback frame – will update later",
       );
     }
+  }
+
+  /** Build (or rebuild) the finishing card sprite at its layout position. */
+  private createFinishingCardSprite(frameIndex: number): void {
+    const layout = computeGameLayout(this.currentMetrics);
+    const cardWidth = layout.card.width;
+    const cardHeight = layout.card.height;
+
+    if (this.finishingCardSprite) this.finishingCardSprite.destroy();
+    this.finishingCardSprite = this.add
+      .image(
+        snapPx(layout.finishingCard.x),
+        snapPx(layout.finishingCard.y),
+        ASSET_KEYS.CARDS,
+        frameIndex,
+      )
+      .setDisplaySize(cardWidth, cardHeight)
+      .setDepth(DEPTHS.CARDS);
+
+    this.finishingCardSprite.setInteractive({ useHandCursor: true });
+    this.finishingCardSprite.on("pointerup", () =>
+      this.handleFinishingCardClick(),
+    );
 
     if (this.isMyTurn) {
       this.flashFinishingCardOnce();
@@ -1369,12 +1359,11 @@ export class GameScene extends Phaser.Scene {
   /**
    * Vertical centre of the opponent meld band, centred on screen.
    *
-   * Reuses MeldManager's own ratio so the countdown cannot drift away from the
-   * melds it is meant to sit above.
+   * Reuses the shared layout's opponent meld band so the countdown cannot drift
+   * away from the melds it is meant to sit above.
    */
   private getTurnTimerY(): number {
-    const safeZone = this.currentMetrics.safeZone;
-    return safeZone.top + safeZone.height * OPPONENT_MELD_CONFIG.START_Y;
+    return computeGameLayout(this.currentMetrics).opponentMelds.baseY;
   }
 
   private renderTurnTimer(): void {

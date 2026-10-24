@@ -747,14 +747,13 @@ export class ServerGameState {
         };
       }
 
-      // The forced bonus discard only applies to a normal-sized hand (3–14
-      // cards before the discard). With exactly two cards the joker is an
-      // ordinary discard: the other card is the player's last regular card,
-      // which the lone-joker rule makes undiscardable, so there is no bonus
-      // to force. (A hand can never be all-jokers, so this cannot strand a
-      // player holding a lone joker.)
+      // The forced bonus discard applies whenever the joker discard leaves the
+      // player with fewer than 14 cards. With exactly two cards before the
+      // discard, the bonus discard is the player's last card and ends the
+      // round; with one card there is nothing left to discard, which is
+      // rejected above.
       const handSizeBeforeDiscard = hand.length + 1; // hand is post-splice
-      if (handSizeBeforeDiscard >= 3 && handSizeBeforeDiscard < 15) {
+      if (handSizeBeforeDiscard >= 2 && handSizeBeforeDiscard < 15) {
         this.jokerDiscardPending = true;
         this.logMutation("DISCARD_CARD", playerId, {
           cardId,
