@@ -26,7 +26,13 @@ export interface DisplayEnv {
   /** Phones and tablets only — the display chrome is hidden on desktop. */
   isMobile: boolean;
   isIOS: boolean;
-  /** Running as an installed web app: already fullscreen, by definition. */
+  /**
+   * Running as an installed web app, in any display mode.
+   *
+   * This does *not* imply the whole screen is ours: Android's `standalone` (the
+   * manifest fallback) keeps the status and navigation bars. See
+   * {@link isFullscreenDisplay}.
+   */
   isStandalone: boolean;
   /** Whether this browser exposes the Fullscreen API on an element. */
   canFullscreen: boolean;
@@ -81,6 +87,47 @@ export function isPortrait(): boolean {
   return window.innerHeight > window.innerWidth;
 }
 
+function matchesDisplayMode(mode: string): boolean {
+  if (typeof window === "undefined") return false;
+  if (typeof window.matchMedia !== "function") return false;
+  try {
+    return window.matchMedia(`(display-mode: ${mode})`).matches;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Display modes that mean "the OS launched us as an installed app".
+ *
+ * `standalone` was the only one checked for a long time, which broke as soon as
+ * the manifest gained `display_override: ["fullscreen"]`: Android then launches
+ * in `fullscreen` mode, the check said "browser tab", and the app offered its
+ * own fullscreen button and install guide to someone already installed.
+ */
+const INSTALLED_DISPLAY_MODES = [
+  "standalone",
+  "fullscreen",
+  "minimal-ui",
+  "window-controls-overlay",
+] as const;
+
+/** True when the page runs as an installed app, whatever display mode it got. */
+export function isInstalledDisplay(): boolean {
+  return INSTALLED_DISPLAY_MODES.some(matchesDisplayMode);
+}
+
+/**
+ * True when the installed app already owns the whole screen.
+ *
+ * Only Android's `fullscreen` display mode reports this. iOS always opens an
+ * installed web app in `standalone` and always keeps its status bar — there is
+ * no Fullscreen API on iPhone Safari, so nothing can hide it.
+ */
+export function isFullscreenDisplay(): boolean {
+  return matchesDisplayMode("fullscreen");
+}
+
 /** Detect the runtime environment, including iOS-standalone and the API check. */
 export function readDisplayEnvironment(input?: DetectionInput): DisplayEnv {
   const hasWindow = typeof window !== "undefined";
@@ -92,10 +139,7 @@ export function readDisplayEnvironment(input?: DetectionInput): DisplayEnv {
       standalone: hasNavigator
         ? (navigator as { standalone?: boolean }).standalone
         : undefined,
-      displayModeStandalone:
-        hasWindow &&
-        typeof window.matchMedia === "function" &&
-        window.matchMedia("(display-mode: standalone)").matches,
+      displayModeStandalone: hasWindow && isInstalledDisplay(),
     },
   );
   return detectDisplayEnv(install, {
@@ -140,7 +184,10 @@ function lockLandscape(): void {
 export function enterImmersive(): boolean {
   if (typeof document === "undefined") return false;
   if (!readDisplayEnvironment().isMobile) return false;
-  if (isFullscreen()) {
+  // `fullscreen` display mode is already the whole screen, but it sets no
+  // `document.fullscreenElement` — requesting the Fullscreen API on top of it
+  // would just flicker. The manifest already locks the orientation.
+  if (isFullscreen() || isFullscreenDisplay()) {
     lockLandscape();
     return true;
   }

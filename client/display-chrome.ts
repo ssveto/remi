@@ -12,8 +12,11 @@
 // Behaviour is carried over from `UIScene` deliberately:
 //
 //   - Mobile only. Desktop is left alone.
-//   - Installed web apps are already fullscreen by definition, so they get no
-//     button and no hint (the iOS standalone check the old code did).
+//   - "Installed" is not "fullscreen". Android's `standalone` display mode (the
+//     manifest fallback) still draws the status and navigation bars, so an
+//     installed app keeps the CIJELI EKRAN button until it is truly immersive.
+//     The button is dropped once the app is fullscreen by either route — the
+//     Fullscreen API or the installed `fullscreen` display mode.
 //   - Portrait shows the rotating-phone overlay and pauses the match; the old
 //     scene paused `GameScene` the same way.
 //   - Landscape without fullscreen keeps the "CIJELI EKRAN" button. During a
@@ -26,6 +29,8 @@ import {
   enterImmersive,
   exitImmersive,
   isFullscreen,
+  isFullscreenDisplay,
+  isInstalledDisplay,
   isPortrait,
   onDisplayChange,
   readDisplayEnvironment,
@@ -180,9 +185,9 @@ export function createDisplayChrome(): DisplayChrome {
       userAgent: navigator.userAgent,
       maxTouchPoints: navigator.maxTouchPoints,
       standalone: (navigator as { standalone?: boolean }).standalone,
-      displayModeStandalone:
-        typeof window.matchMedia === "function" &&
-        window.matchMedia("(display-mode: standalone)").matches,
+      // Any installed display mode counts, not just `standalone`: Android
+      // launches `fullscreen` now that the manifest asks for it.
+      displayModeStandalone: isInstalledDisplay(),
     });
     const guide = getInstallGuide(state);
 
@@ -275,10 +280,17 @@ export function createDisplayChrome(): DisplayChrome {
     }
 
     const portrait = isPortrait();
-    const fullscreen = isFullscreen();
-    // An installed web app is fullscreen by design; nothing to ask for.
-    const needsFullscreen = !env.isStandalone && !fullscreen;
-    const showButton = !portrait && needsFullscreen;
+    // Two different "already fullscreen"s: the Fullscreen API (a browser tab
+    // that was expanded) and the installed app's `fullscreen` display mode.
+    const immersive = isFullscreen() || isFullscreenDisplay();
+    // Being installed is not the same as being immersive. Android's fallback
+    // `standalone` display mode keeps the status and navigation bars, which is
+    // what hid the bottom controls; the player can still ask for the real
+    // thing. iPhone has no Fullscreen API, so there the button stays hidden and
+    // the install guide (offered in a browser tab) is the only path.
+    const canAskForImmersive =
+      env.canFullscreen || (env.isIOS && !env.isStandalone);
+    const showButton = !portrait && !immersive && canAskForImmersive;
     const showHint = showButton && gameActive;
     // The menu and the other DOM screens reflow fine in portrait, so the
     // rotate prompt is reserved for a match — which is what the old scene did

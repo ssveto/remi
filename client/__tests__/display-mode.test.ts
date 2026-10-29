@@ -15,6 +15,8 @@ import {
   detectDisplayEnv,
   enterImmersive,
   isFullscreen,
+  isFullscreenDisplay,
+  isInstalledDisplay,
   isPortrait,
   readDisplayEnvironment,
 } from "../lib/display-mode";
@@ -109,6 +111,49 @@ describe("detectDisplayEnv", () => {
   });
 });
 
+describe("installed display modes", () => {
+  /** A window whose matchMedia reports exactly these display modes. */
+  function windowWithModes(modes: string[]) {
+    return {
+      innerWidth: 844,
+      innerHeight: 390,
+      matchMedia: (query: string) => ({
+        matches: modes.some((mode) => query === `(display-mode: ${mode})`),
+      }),
+    };
+  }
+
+  it("counts every installed display mode, not just standalone", () => {
+    // The manifest asks for `display_override: ["fullscreen"]`, so an installed
+    // Android app reports `fullscreen` and not `standalone`. Matching only
+    // `standalone` made the app think it was a browser tab.
+    for (const mode of ["standalone", "fullscreen", "minimal-ui"]) {
+      g.window = windowWithModes([mode]);
+      expect(isInstalledDisplay()).toBe(true);
+    }
+
+    g.window = windowWithModes([]);
+    expect(isInstalledDisplay()).toBe(false);
+  });
+
+  it("treats only fullscreen display mode as occupying the whole screen", () => {
+    // The reported bug: an installed app in `standalone` still keeps the
+    // status and navigation bars, so it has to keep asking for fullscreen.
+    g.window = windowWithModes(["standalone"]);
+    expect(isFullscreenDisplay()).toBe(false);
+
+    g.window = windowWithModes(["fullscreen"]);
+    expect(isFullscreenDisplay()).toBe(true);
+  });
+
+  it("readDisplayEnvironment flags a fullscreen-launched app as installed", () => {
+    g.window = windowWithModes(["fullscreen"]);
+    g.navigator = { userAgent: ANDROID_UA, maxTouchPoints: 5 };
+
+    expect(readDisplayEnvironment().isStandalone).toBe(true);
+  });
+});
+
 describe("isPortrait", () => {
   it("compares height against width", () => {
     g.window = { innerWidth: 390, innerHeight: 844 };
@@ -163,6 +208,27 @@ describe("enterImmersive", () => {
 
     expect(enterImmersive()).toBe(true);
     expect(request).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not request it again when launched in fullscreen display mode", () => {
+    // `fullscreen` display mode sets no document.fullscreenElement, so the
+    // plain isFullscreen() check would ask again and flicker on every start.
+    const request = jest.fn();
+    g.window = {
+      innerWidth: 844,
+      innerHeight: 390,
+      matchMedia: (query: string) => ({
+        matches: query === "(display-mode: fullscreen)",
+      }),
+    };
+    g.navigator = { userAgent: ANDROID_UA, maxTouchPoints: 5 };
+    g.document = {
+      documentElement: { requestFullscreen: request },
+      fullscreenElement: null,
+    };
+
+    expect(enterImmersive()).toBe(true);
+    expect(request).not.toHaveBeenCalled();
   });
 
   it("does not request it again when already fullscreen", () => {

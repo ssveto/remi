@@ -30,6 +30,8 @@ interface Manifest {
   start_url?: string;
   scope?: string;
   display?: string;
+  display_override?: string[];
+  orientation?: string;
   icons?: ManifestIcon[];
 }
 
@@ -65,6 +67,20 @@ describe("index.html web-app metadata", () => {
 describe("public/manifest.json", () => {
   it("requests a standalone (or fullscreen) web app, not a bookmark", () => {
     expect(["standalone", "fullscreen"]).toContain(MANIFEST.display);
+  });
+
+  it("asks for a true fullscreen launch, with standalone as the fallback", () => {
+    // `standalone` only removes browser chrome: Android still draws the status
+    // and navigation bars, which is what pushed the bottom controls off screen.
+    // `display_override` is how an installed app gets the whole screen; Safari
+    // ignores it and falls back to `display`.
+    expect(MANIFEST.display).toBe("standalone");
+    expect(MANIFEST.display_override?.[0]).toBe("fullscreen");
+    expect(MANIFEST.display_override).toContain("standalone");
+  });
+
+  it("locks a landscape launch for installed apps", () => {
+    expect(MANIFEST.orientation).toBe("landscape");
   });
 
   it("has the required identity fields", () => {
