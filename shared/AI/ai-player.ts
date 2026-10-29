@@ -2052,101 +2052,14 @@ export class AIPlayer {
     return result;
   }
 
+  /**
+   * Positional check of one physical card order.
+   *
+   * Delegates to the shared validator: this used to be a second copy of the
+   * same rules, and the copy drifted (its end-joker bounds ignored the run's
+   * direction, so the bot would lay runs like 2,A,Joker).
+   */
   private validatePositionalRun(cards: Card[]): boolean {
-    const indexedRegulars = cards
-      .map((card, index) => ({ card, index, isJoker: this.isJoker(card) }))
-      .filter((item) => !item.isJoker);
-
-    if (indexedRegulars.length < 2) return true;
-
-    let isAscending: boolean | null = null;
-    let useHighAce: boolean | null = null;
-
-    for (let i = 0; i < indexedRegulars.length - 1; i++) {
-      const current = indexedRegulars[i];
-      const next = indexedRegulars[i + 1];
-
-      const jokersBetween = next.index - current.index - 1;
-      const requiredGap = jokersBetween + 1;
-
-      const v1 = current.card.value;
-      const v2 = next.card.value;
-
-      const diff = v2 - v1;
-      let validStep = false;
-      let stepDirectionIsAscending = true;
-      let thisStepUsesHighAce: boolean | null = null;
-
-      // --- CHECK 1: Try Standard Low Ace (Ace = 1) ---
-      if (Math.abs(diff) === requiredGap) {
-        validStep = true;
-        stepDirectionIsAscending = diff > 0;
-        if (v1 === 1 || v2 === 1) {
-          thisStepUsesHighAce = false;
-        }
-      }
-
-      // --- CHECK 2: Try High Ace (Ace = 14) if standard failed ---
-      if (!validStep && (v1 === 1 || v2 === 1)) {
-        const v1High = v1 === 1 ? 14 : v1;
-        const v2High = v2 === 1 ? 14 : v2;
-        const diffHigh = v2High - v1High;
-
-        if (Math.abs(diffHigh) === requiredGap) {
-          validStep = true;
-          stepDirectionIsAscending = diffHigh > 0;
-          thisStepUsesHighAce = true;
-        }
-      }
-
-      if (!validStep) return false;
-
-      // --- CHECK 3: Enforce Ace Interpretation Consistency ---
-      if (thisStepUsesHighAce !== null) {
-        if (useHighAce === null) {
-          useHighAce = thisStepUsesHighAce;
-        } else if (useHighAce !== thisStepUsesHighAce) {
-          return false;
-        }
-      }
-
-      // --- CHECK 4: Enforce Monotonicity (all ascending or all descending) ---
-      if (isAscending === null) {
-        isAscending = stepDirectionIsAscending;
-      } else if (isAscending !== stepDirectionIsAscending) {
-        return false;
-      }
-    }
-
-    // --- CHECK 5: Validate jokers at the ends don't represent invalid values ---
-    const firstRegular = indexedRegulars[0];
-    const lastRegular = indexedRegulars[indexedRegulars.length - 1];
-
-    const effectiveUseHighAce =
-      useHighAce ??
-      ((firstRegular.card.value >= 11 || lastRegular.card.value >= 11) &&
-        (firstRegular.card.value === 1 || lastRegular.card.value === 1));
-
-    const leadingJokers = firstRegular.index;
-    if (leadingJokers > 0) {
-      let firstRegularValue = firstRegular.card.value;
-      if (effectiveUseHighAce && firstRegularValue === 1) {
-        firstRegularValue = 14;
-      }
-      const firstJokerValue = firstRegularValue - leadingJokers;
-      if (firstJokerValue < 1) return false;
-    }
-
-    const trailingJokers = cards.length - 1 - lastRegular.index;
-    if (trailingJokers > 0) {
-      let lastRegularValue = lastRegular.card.value;
-      if (effectiveUseHighAce && lastRegularValue === 1) {
-        lastRegularValue = 14;
-      }
-      const lastJokerValue = lastRegularValue + trailingJokers;
-      if (lastJokerValue > 14) return false;
-    }
-
-    return true;
+    return MeldValidator.validatePositionalRun(cardsToCardData(cards));
   }
 }

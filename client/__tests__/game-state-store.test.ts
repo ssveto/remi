@@ -141,14 +141,16 @@ describe("GameStateStore", () => {
       discardPileTop: { id: "d2", suit: "CLUB", value: 4, isFaceUp: true },
       discardCardDrawnId: null,
       jokerDiscardPending: false,
-      changedPlayer: player({
-        id: "p2",
-        name: "Bob",
-        handSize: 4,
-        hasOpened: true,
-        isCurrentPlayer: true,
-        melds: [[{ id: "m2", suit: "SPADE", value: 3, isFaceUp: true }]],
-      }),
+      changedPlayers: [
+        player({
+          id: "p2",
+          name: "Bob",
+          handSize: 4,
+          hasOpened: true,
+          isCurrentPlayer: true,
+          melds: [[{ id: "m2", suit: "SPADE", value: 3, isFaceUp: true }]],
+        }),
+      ],
     };
 
     const next = store.applyDelta(delta)!;
@@ -163,6 +165,37 @@ describe("GameStateStore", () => {
     expect(next.myHand).toHaveLength(2);
     // Version tracking follows.
     expect(store.version).toBe(4);
+  });
+
+  it("patches every player a delta changed", () => {
+    const store = new GameStateStore();
+    store.replace(state({ version: 3 }));
+
+    // Adding to another player's meld changes the actor's hand size *and* the
+    // meld owner's melds. Both must land in the snapshot, otherwise the next
+    // add is validated against a meld that does not contain the previous card.
+    const next = store.applyDelta({
+      version: 4,
+      currentPlayerId: "p1",
+      phase: "MELD" as GameStateDelta["phase"],
+      drawPileSize: 39,
+      discardPileTop: null,
+      discardCardDrawnId: null,
+      jokerDiscardPending: false,
+      changedPlayers: [
+        player({ id: "p1", handSize: 1 }),
+        player({
+          id: "p2",
+          isCurrentPlayer: false,
+          hasOpened: true,
+          melds: [[{ id: "m1", suit: "HEART", value: 5, isFaceUp: true }]],
+        }),
+      ],
+    })!;
+
+    expect(next.players.find((p) => p.id === "p1")!.handSize).toBe(1);
+    expect(next.players.find((p) => p.id === "p2")!.melds).toHaveLength(1);
+    expect(next.players.find((p) => p.id === "p2")!.hasOpened).toBe(true);
   });
 
   it("ignores deltas before any full snapshot", () => {

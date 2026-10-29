@@ -38,6 +38,7 @@ import {
   GameSyncPayload,
   ActionAck,
   PredictionRevealData,
+  TurnDeadlinePayload,
 } from "../../../shared/types/socket-events";
 import type { PlayerScoreEntry } from "../../../shared/types/player.types";
 
@@ -280,6 +281,7 @@ export class MultiplayerHandler {
       SocketEvent.GAME_STARTED,
       SocketEvent.GAME_STATE_UPDATE,
       SocketEvent.GAME_STATE_DELTA,
+      SocketEvent.TURN_DEADLINE,
       SocketEvent.MY_HAND_UPDATE,
       SocketEvent.GAME_OVER,
       SocketEvent.ERROR,
@@ -776,6 +778,20 @@ export class MultiplayerHandler {
       },
     );
 
+    // The server restarted (or cleared) the turn clock after an action that
+    // carried no state change — hand reorder, chat, a rejected move. Without
+    // this the local countdown kept running to zero even though the server had
+    // just given the player a full turn of time back.
+    this.networkManager.on(
+      SocketEvent.TURN_DEADLINE,
+      (payload: TurnDeadlinePayload) => {
+        this.gameScene.setTurnDeadline(
+          payload.turnDeadline,
+          payload.serverTime,
+        );
+      },
+    );
+
     this.networkManager.on(SocketEvent.GAME_STARTED, () => {
       this.lastProcessedVersion = 0;
       // Also reset other session-scoped fields that should reflect a fresh game
@@ -1197,11 +1213,19 @@ export class MultiplayerHandler {
       return;
     }
 
-    const changed = delta.changedPlayer;
-    const changedIndex = prev.players.findIndex((p) => p.id === changed.id);
-    const prevChanged =
-      changedIndex >= 0 ? prev.players[changedIndex] : undefined;
-    const justOpened = !!changed.hasOpened && !prevChanged?.hasOpened;
+    // A patch can touch more than the actor: adding to another player's meld
+    // changes that owner's entry too. Re-render every entry it carries and
+    // leave the untouched ones alone (rebuilding them was pure sprite churn).
+    const changed = delta.changedPlayers
+      .map((player) => ({
+        player,
+        index: prev.players.findIndex((p) => p.id === player.id),
+      }))
+      .filter(({ index }) => index >= 0);
+    const newlyOpened = changed.filter(
+      ({ player, index }) =>
+        player.hasOpened && !prev.players[index]?.hasOpened,
+    );
 
     const next = this.gameState.applyDelta(delta);
     if (!next) return;
@@ -1209,14 +1233,10 @@ export class MultiplayerHandler {
     if (delta.version !== undefined) this.lastProcessedVersion = delta.version;
     this.jokerBonusPending = delta.jokerDiscardPending ?? false;
 
-    // Re-render the parts of the board a mid-turn step can change. A delta only
-    // carries the acting player's melds; every other player's entry in `next`
-    // is the untouched object from `prev`, so rebuilding them was pure churn
-    // (hundreds of sprite/drop-zone create+destroys on a full table).
-    if (changedIndex >= 0 && changed.melds) {
+    for (const { player, index } of changed) {
       this.gameScene.meldManager.updatePlayerFromServerState(
-        changedIndex,
-        changed.melds,
+        index,
+        player.melds,
         (cards) => StateSync.serverCardsToClient(cards),
       );
     }
@@ -1227,13 +1247,10 @@ export class MultiplayerHandler {
 
     // Only other players: this runs for the local player too when *I* lay my
     // melds, and switching the view to myself hid the opponent I was looking at.
-    if (
-      justOpened &&
-      changedIndex >= 0 &&
-      changedIndex !== this.getMyPlayerIndex()
-    ) {
-      this.gameScene.meldManager.showOpponentMelds(changedIndex, changed.melds);
-      this.gameScene.playerIconManager.flashMeldIndicator(changedIndex);
+    for (const { player, index } of newlyOpened) {
+      if (index === this.getMyPlayerIndex()) continue;
+      this.gameScene.meldManager.showOpponentMelds(index, player.melds);
+      this.gameScene.playerIconManager.flashMeldIndicator(index);
     }
 
     const prevTop = prev.discardPileTop;

@@ -45,6 +45,7 @@ import {
   PredictionRevealData,
   RoundEndedData,
   RoundStartedData,
+  TurnDeadlinePayload,
 } from "../../shared/types/socket-events";
 import { getJwtExpiry, refreshAccessToken } from "./auth";
 import { createRequestId } from "./action-state";
@@ -532,6 +533,15 @@ export class NetworkManager extends Emitter {
       if (!delta) return;
       this.emit(SocketEvent.GAME_STATE_DELTA, delta);
     });
+
+    // The turn clock was restarted (or cleared) without a state change: the
+    // player reordered their hand, sent chat, or had a move rejected.
+    this.socket.on(
+      SocketEvent.TURN_DEADLINE,
+      (payload: TurnDeadlinePayload) => {
+        this.emit(SocketEvent.TURN_DEADLINE, payload);
+      },
+    );
 
     this.socket.on(SocketEvent.ROUND_STARTED, (data: RoundStartedData) => {
       debug(`🔄 Round ${data.round} started`);

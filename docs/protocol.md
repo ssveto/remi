@@ -71,9 +71,10 @@ Three events carry state:
 | Event               | When                                       | Payload                                   |
 | ------------------- | ------------------------------------------ | ----------------------------------------- |
 | `GAME_STATE_UPDATE` | turn boundaries, round transitions         | public state (no hand)                    |
-| `GAME_STATE_DELTA`  | mid-turn steps that do not change the turn | shared scalars + the acting player        |
+| `GAME_STATE_DELTA`  | mid-turn steps that do not change the turn | shared scalars + every changed player     |
 | `MY_HAND_UPDATE`    | that player's hand changed                 | private hand only                         |
 | `GAME_SYNC`         | join / reconnect / resync / `getGameState` | public state **and** private hand, atomic |
+| `TURN_DEADLINE`     | the current player acted mid-turn          | restarted deadline + server clock         |
 
 The private hand is never part of the public broadcast. `GAME_SYNC` exists so a
 client that just joined gets both slices from one server tick; it is also the
@@ -118,6 +119,14 @@ The turn controller arms the timer _before_ the state broadcast and publishes
 `turnDeadline` (epoch ms) plus `serverTime`. The client computes
 `deadline - (now + (serverTime - receivedAt))`, so a device with a wrong clock
 still counts down correctly. Bots and AI-controlled seats publish no deadline.
+
+The deadline measures **inactivity, not elapsed turn time**. Every accepted
+inbound event from the current player restarts it — draws and melds, but also a
+hand reorder, a chat line or a move the rules reject. Those actions carry no
+state change, so they are answered with `TURN_DEADLINE`
+(`{ turnDeadline, serverTime }`) instead of a full `GAME_STATE_UPDATE`; the
+restarted deadline counts against a player only when they stop interacting
+entirely.
 
 ## Metrics
 

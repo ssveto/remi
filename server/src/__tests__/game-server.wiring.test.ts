@@ -360,7 +360,7 @@ describe("GameServer real wiring: one AI-driven round", () => {
         } else {
           const delta = b.data;
           for (const c of cardsInState({
-            players: [delta.changedPlayer],
+            players: delta.changedPlayers,
             discardPileTop: delta.discardPileTop,
           })) {
             cardCache.set(c.id, c);
@@ -389,8 +389,8 @@ describe("GameServer real wiring: one AI-driven round", () => {
       // Deltas are wire-encoded: `delta` holds the shared scalars, the
       // changed player is a compact entry and cards live in a dictionary.
       expect(encoded.format).toBe("d1");
-      expect(encoded.changedPlayer).toBeDefined();
-      expect(encoded.changedPlayer.id).toBeDefined();
+      expect(encoded.changedPlayers).toBeDefined();
+      expect(encoded.changedPlayers[0].id).toBeDefined();
       expect(encoded.delta.currentPlayerId).toBeDefined();
       // It never carries other players' entries or a hand.
       expect((encoded as any).players).toBeUndefined();

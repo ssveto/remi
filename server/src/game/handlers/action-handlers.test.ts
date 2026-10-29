@@ -77,7 +77,7 @@ describe("ActionHandlers", () => {
       expect(gameState.drawCard).toHaveBeenCalledWith("socket-1");
       // A draw changes only shared scalars and the actor's hand size/phase, so
       // it goes out as a delta plus a hand update — not a full snapshot.
-      expect(gameState.getPublicDeltaFor).toHaveBeenCalledWith("socket-1");
+      expect(gameState.getPublicDeltaFor).toHaveBeenCalledWith("socket-1", []);
       expect(gameState.getPublicState).not.toHaveBeenCalled();
     });
 
@@ -211,6 +211,28 @@ describe("ActionHandlers", () => {
         "socket-2",
         0,
       );
+      // The owner's entry changed too (their melds grew), so the same patch
+      // must carry both players or their board stays stale until turn end.
+      expect(gameState.getPublicDeltaFor).toHaveBeenCalledWith("socket-1", [
+        "socket-2",
+      ]);
+    });
+
+    it("does not repeat the actor when adding to their own meld", () => {
+      const h = createHandlerHarness();
+      const socket = createMockSocket("socket-1");
+      const { gameState } = setupGameContext(h, socket, "socket-1", "ABC123");
+
+      h.actionHandlers.handleAddToMeld(
+        socket as any,
+        {
+          cardId: "card-1",
+          meldOwner: "socket-1",
+          meldIndex: 0,
+        } as never,
+      );
+
+      expect(gameState.getPublicDeltaFor).toHaveBeenCalledWith("socket-1", []);
     });
   });
 

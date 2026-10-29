@@ -73,6 +73,12 @@ export interface InstallEnvironment {
   inAppName: string | null;
   /** Major iOS/iPadOS version, or `null` when not iOS or not detectable. */
   iosMajor: number | null;
+  /**
+   * `major.minor` as one comparable number (18.5), or null when unknown.
+   *
+   * The third-party-browser rule is 16.4, so the major alone cannot answer it.
+   */
+  iosVersion: number | null;
   /** True when the page already runs as an installed web app. */
   isStandalone: boolean;
   /**
@@ -126,6 +132,18 @@ export function detectInAppName(userAgent: string): string | null {
 export function parseIosMajor(userAgent: string): number | null {
   const match = userAgent.match(/\bOS (\d+)[._]/);
   return match ? Number(match[1]) : null;
+}
+
+/**
+ * Full `major.minor` of iOS, e.g. `18_5` -> 18.5. Null when not reported.
+ *
+ * Needed because the "Add to Home Screen" rule for third-party browsers is
+ * 16.4, not a whole number: Chrome on iOS 16.2 cannot add to the home screen
+ * even though Chrome on 16.4 can.
+ */
+export function parseIosVersion(userAgent: string): number | null {
+  const match = userAgent.match(/\bOS (\d+)[._](\d+)/);
+  return match ? Number(match[1]) + Number(match[2]) / 100 : null;
 }
 
 function detectBrowser(
@@ -207,6 +225,8 @@ export function detectInstallEnvironment(
     // iPadOS-as-macOS carries no iOS version, so this stays null there.
     iosMajor:
       platform === "ios" && !isTouchMac ? parseIosMajor(userAgent) : null,
+    iosVersion:
+      platform === "ios" && !isTouchMac ? parseIosVersion(userAgent) : null,
     isStandalone,
     isTouchMac,
   };
@@ -226,7 +246,7 @@ const BROWSER_LABELS: Record<Browser, Bilingual> = {
   samsung: { hr: "Samsung Internet", en: "Samsung Internet" },
   yandex: { hr: "Yandex", en: "Yandex" },
   "in-app": { hr: "aplikaciji", en: "an app" },
-  other: { hr: "ovom pregledniku", en: "this browser" },
+  other: { hr: "ovom pretraživaču", en: "this browser" },
 };
 
 export function browserLabel(browser: Browser): Bilingual {
@@ -288,6 +308,28 @@ function safariShareStep(device: Device, iosMajor: number | null): InstallStep {
   };
 }
 
+/**
+ * The one-sentence reason, shown at the top of every iOS flow.
+ *
+ * iOS has no browser fullscreen at all, and the game genuinely needs it — at
+ * browser height the hand and melds do not fit, so the player cannot see their
+ * own cards. Stating the *why* first turns "save this site somewhere" into
+ * something the player has a reason to do.
+ *
+ * Kept as a statement (no trailing instruction) so each flow can append the one
+ * that applies to it without the sentence repeating itself.
+ */
+const WHY_FULLSCREEN: Bilingual = {
+  hr: "Remi se igra preko cijelog ekrana — u pretraživaču su karte premale i dio stola ostane odsječen. iOS ne dopušta cijeli ekran.",
+  en: "Remi is played fullscreen — in a browser the cards are too small and part of the table gets cut off. iOS doesn't allow fullscreen.",
+};
+
+/** What to do about it, for the flows where saving is possible right here. */
+const SAVE_NOW: Bilingual = {
+  hr: "Sačuvaj sajt kao aplikaciju:",
+  en: "Save this site as an app:",
+};
+
 const ADD_STEP: InstallStep = {
   icon: "add",
   text: {
@@ -296,11 +338,29 @@ const ADD_STEP: InstallStep = {
   },
 };
 
+/**
+ * The "Open as Web App" switch in the Add to Home Screen sheet (iOS 16.4+).
+ *
+ * It is ON by default, but turning it off silently produces a bookmark that
+ * still opens with browser chrome — the exact thing the user was trying to
+ * escape. Worth one step.
+ */
+function openAsWebAppStep(iosVersion: number | null): InstallStep | null {
+  if (iosVersion !== null && iosVersion < NATIVE_A2HS_MIN_VERSION) return null;
+  return {
+    icon: "app",
+    text: {
+      hr: "Provjeri da je uključeno „Open as Web App“ (Otvori kao web aplikaciju).",
+      en: 'Make sure "Open as Web App" is switched on.',
+    },
+  };
+}
+
 const LAUNCH_STEP: InstallStep = {
   icon: "app",
   text: {
-    hr: "Potvrdi s „Add“ i pokreni remi s početnog ekrana.",
-    en: "Tap Add, then launch remi from your home screen.",
+    hr: "Pritisni „Add“ i otvori remi s početnog ekrana — bez adresne trake.",
+    en: "Tap Add and open remi from your home screen — no address bar.",
   },
 };
 
@@ -315,6 +375,23 @@ const NATIVE_A2HS_BROWSERS: ReadonlySet<Browser> = new Set<Browser>([
   "firefox",
   "edge",
 ]);
+
+/**
+ * iOS 16.4 is when Apple let third-party browsers add to the home screen.
+ *
+ * Below it those browsers have no such option at all, and telling the user to
+ * look for one sends them hunting through a menu that cannot help them. When the
+ * version is unknown (`null`, which is every iPadOS-as-macOS UA) the benefit of
+ * the doubt is kept, because those devices are overwhelmingly recent and the
+ * steps are correct for them.
+ */
+const NATIVE_A2HS_MIN_VERSION = 16.04;
+
+function canUseNativeA2hs(env: InstallEnvironment): boolean {
+  if (!NATIVE_A2HS_BROWSERS.has(env.browser)) return false;
+  if (env.iosVersion === null) return true;
+  return env.iosVersion >= NATIVE_A2HS_MIN_VERSION;
+}
 
 /** Step 1 for a third-party iOS browser that can add to the home screen itself. */
 function browserMenuStep(browser: Browser): InstallStep {
@@ -335,6 +412,17 @@ function browserMenuStep(browser: Browser): InstallStep {
       en: "Open the ⋯/☰ menu, then choose Share.",
     },
   };
+}
+
+/**
+ * The steps every iOS install shares: add, confirm the web-app switch, launch.
+ *
+ * Shared so the "Open as Web App" step cannot be added to one branch and
+ * forgotten in another — three of them compose these same steps.
+ */
+function iosFinishSteps(iosVersion: number | null): InstallStep[] {
+  const webApp = openAsWebAppStep(iosVersion);
+  return webApp ? [ADD_STEP, webApp, LAUNCH_STEP] : [ADD_STEP, LAUNCH_STEP];
 }
 
 export function getInstallGuide(env: InstallEnvironment): InstallGuide {
@@ -368,7 +456,7 @@ export function getInstallGuide(env: InstallEnvironment): InstallGuide {
         {
           icon: "menu",
           text: {
-            hr: "Otvori izbornik preglednika (⋮ ili ☰).",
+            hr: "Otvori izbornik pretraživača (⋮ ili ☰).",
             en: "Open the browser menu (⋮ or ☰).",
           },
         },
@@ -395,7 +483,7 @@ export function getInstallGuide(env: InstallEnvironment): InstallGuide {
       kind: "non-ios",
       title: { hr: "Dodaj remi kao aplikaciju", en: "Add remi as an app" },
       intro: {
-        hr: "U ovom pregledniku možeš remi dodati kao aplikaciju:",
+        hr: "U ovom pretraživaču možeš remi dodati kao aplikaciju:",
         en: "In this browser you can install remi as an app:",
       },
       steps: [
@@ -426,8 +514,8 @@ export function getInstallGuide(env: InstallEnvironment): InstallGuide {
       kind: "ios-in-app",
       title: { hr: "Otvori u Safariju", en: "Open in Safari" },
       intro: {
-        hr: `Ova stranica je otvorena unutar aplikacije ${app}, gdje dodavanje na početni ekran nije moguće.`,
-        en: `This page opened inside ${appEn}, where adding to the home screen isn't possible.`,
+        hr: `${WHY_FULLSCREEN.hr} Ova stranica je otvorena unutar aplikacije ${app}, gdje to nije moguće.`,
+        en: `${WHY_FULLSCREEN.en} This page opened inside ${appEn}, where that isn't possible.`,
       },
       steps: [
         {
@@ -438,8 +526,7 @@ export function getInstallGuide(env: InstallEnvironment): InstallGuide {
           },
         },
         safariShareStep(env.device, env.iosMajor),
-        ADD_STEP,
-        LAUNCH_STEP,
+        ...iosFinishSteps(env.iosVersion),
       ],
       note: {
         hr: "Ako ne vidiš tu opciju, kopiraj adresu i zalijepi je u Safari.",
@@ -448,7 +535,7 @@ export function getInstallGuide(env: InstallEnvironment): InstallGuide {
     };
   }
 
-  if (env.browser !== "safari" && NATIVE_A2HS_BROWSERS.has(env.browser)) {
+  if (env.browser !== "safari" && canUseNativeA2hs(env)) {
     const label = BROWSER_LABELS[env.browser];
     return {
       kind: "ios-browser-native",
@@ -457,10 +544,12 @@ export function getInstallGuide(env: InstallEnvironment): InstallGuide {
         en: "Add remi to your home screen",
       },
       intro: {
-        hr: `Dodaj remi na početni ekran iz preglednika ${label.hr} i pokreni ga kao aplikaciju preko cijelog ekrana:`,
-        en: `Add remi to your home screen from ${label.en} and launch it as a fullscreen app:`,
+        // Naming the browser confirms the detected one is right, which matters
+        // because the next step points at a button only that browser has.
+        hr: `${WHY_FULLSCREEN.hr} Sačuvaj sajt iz pretraživača ${label.hr} kao aplikaciju:`,
+        en: `${WHY_FULLSCREEN.en} Save this site from ${label.en} as an app:`,
       },
-      steps: [browserMenuStep(env.browser), ADD_STEP, LAUNCH_STEP],
+      steps: [browserMenuStep(env.browser), ...iosFinishSteps(env.iosVersion)],
     };
   }
 
@@ -474,8 +563,8 @@ export function getInstallGuide(env: InstallEnvironment): InstallGuide {
         en: "Open in Safari for fullscreen",
       },
       intro: {
-        hr: `Preglednik ${label.hr} na iPhoneu nema pouzdan način dodavanja na početni ekran. Otvori remi u Safariju:`,
-        en: `${label.en} on iOS has no reliable way to add to the home screen. Open remi in Safari:`,
+        hr: `${WHY_FULLSCREEN.hr} ${label.hr} to ne može, pa otvori remi u Safariju i sačuvaj ga:`,
+        en: `${WHY_FULLSCREEN.en} ${label.en} can't do that, so open remi in Safari and save it:`,
       },
       steps: [
         {
@@ -486,8 +575,7 @@ export function getInstallGuide(env: InstallEnvironment): InstallGuide {
           },
         },
         safariShareStep(env.device, env.iosMajor),
-        ADD_STEP,
-        LAUNCH_STEP,
+        ...iosFinishSteps(env.iosVersion),
       ],
       note: {
         hr: "Safari je na iOS-u najpouzdaniji za dodavanje na početni ekran.",
@@ -500,9 +588,12 @@ export function getInstallGuide(env: InstallEnvironment): InstallGuide {
     kind: "ios-safari",
     title: { hr: "Igraj preko cijelog ekrana", en: "Play fullscreen" },
     intro: {
-      hr: "iOS ne podržava klasičan cijeli ekran u pregledniku. Dodaj remi na početni ekran i pokreni ga kao aplikaciju:",
-      en: "iOS has no true browser fullscreen. Add remi to your home screen and launch it as an app:",
+      hr: `${WHY_FULLSCREEN.hr} ${SAVE_NOW.hr}`,
+      en: `${WHY_FULLSCREEN.en} ${SAVE_NOW.en}`,
     },
-    steps: [safariShareStep(env.device, env.iosMajor), ADD_STEP, LAUNCH_STEP],
+    steps: [
+      safariShareStep(env.device, env.iosMajor),
+      ...iosFinishSteps(env.iosVersion),
+    ],
   };
 }

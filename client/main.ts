@@ -19,6 +19,12 @@ import {
 } from "./menu-shell";
 import { ensureTheme } from "./lib/palette";
 import { preloadCardAtlas } from "./lib/resource-hints";
+import { roomCodeFromSearch, stripRoomParam } from "./lib/room-link";
+import {
+  canRegisterServiceWorker,
+  registerServiceWorker,
+} from "./lib/service-worker";
+import { cacheEngineForOffline } from "./lib/offline-cache";
 import {
   queuePreferencesSave,
   syncPreferencesFromServer,
@@ -336,6 +342,10 @@ const setupScreen = createSetupScreen({
       if (startNav !== navigation) return;
       setupScreen.close();
       requestGameStart({ isMultiplayer: false, gameConfig: config });
+      // Solo mode needs no server, so now that its assets have actually been
+      // fetched, hand them to the service worker. From the next launch the game
+      // works with no network at all.
+      void cacheEngineForOffline();
     });
   },
   onCancel: () => closeSetup(),
@@ -426,7 +436,10 @@ function loadLobbyModule(): Promise<LobbyModule> {
   return lobbyModulePromise;
 }
 
-function openLobby(existingManager?: NetworkManager): void {
+function openLobby(
+  existingManager?: NetworkManager,
+  joinRoomCode?: string | null,
+): void {
   const nav = beginNavigation();
   dismissMenuOverlays();
   // Warm the engine while they browse rooms; only starting a match needs it.
@@ -441,7 +454,7 @@ function openLobby(existingManager?: NetworkManager): void {
 
   if (lobbyScreen) {
     lobbyOpenNav = nav;
-    lobbyScreen.open(existingManager);
+    lobbyScreen.open(existingManager, joinRoomCode);
     return;
   }
   void loadLobbyModule().then((mod) => {
@@ -469,7 +482,7 @@ function openLobby(existingManager?: NetworkManager): void {
     if (nav !== navigation) return;
     lobbyOpenNav = nav;
     lobbyScreen.applyTheme();
-    lobbyScreen.open(existingManager);
+    lobbyScreen.open(existingManager, joinRoomCode);
   });
 }
 
@@ -510,6 +523,30 @@ window.addEventListener("menu-shell-layout", anchorCreatures);
 
 // Session + dev-auth availability: network only, never blocks first paint.
 refreshSession();
+
+// A shared invite (`?room=ABC123`) opens the lobby on the join form. Read from
+// the query, not the hash: the OAuth callback owns the hash. The parameter is
+// stripped afterwards so a refresh, or the browser's back button, cannot drag
+// the player back into a room they already left.
+const inviteRoomCode = roomCodeFromSearch(window.location.search);
+if (inviteRoomCode) {
+  window.history.replaceState({}, "", stripRoomParam(window.location.href));
+  openLobby(undefined, inviteRoomCode);
+}
+
+// Offline support for the installed app. Production only: in development a
+// caching worker would serve stale modules and break HMR. Fire-and-forget, so a
+// browser without service workers is unaffected.
+if (
+  canRegisterServiceWorker({
+    isProd: import.meta.env.PROD === true,
+    hasWindow: typeof window !== "undefined",
+    hasServiceWorker: "serviceWorker" in navigator,
+    isSecure: window.isSecureContext,
+  })
+) {
+  void registerServiceWorker();
+}
 
 // ── Loading overlay ──────────────────────────────────────────────────────────
 // Dismissed as soon as the shell is painted and its fonts are in, NOT when

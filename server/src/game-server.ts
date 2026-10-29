@@ -111,8 +111,12 @@ export class GameServer {
       sendError: (socket, code, details) =>
         this.sendError(socket, code, details),
       broadcastGameState: (roomId) => this.broadcastGameState(roomId),
-      broadcastGameDelta: (roomId, actorPlayerId) =>
-        this.broadcaster.broadcastGameDelta(roomId, actorPlayerId),
+      broadcastGameDelta: (roomId, actorPlayerId, extraChangedPlayerIds) =>
+        this.broadcaster.broadcastGameDelta(
+          roomId,
+          actorPlayerId,
+          extraChangedPlayerIds,
+        ),
       handleRoundEnd: (
         roomId,
         winnerId,
@@ -137,8 +141,12 @@ export class GameServer {
       broadcaster: this.broadcaster,
       getGameContext: (socket, roomId) => this.getGameContext(socket, roomId),
       broadcastGameState: (roomId) => this.broadcastGameState(roomId),
-      broadcastGameDelta: (roomId, actorPlayerId) =>
-        this.broadcaster.broadcastGameDelta(roomId, actorPlayerId),
+      broadcastGameDelta: (roomId, actorPlayerId, extraChangedPlayerIds) =>
+        this.broadcaster.broadcastGameDelta(
+          roomId,
+          actorPlayerId,
+          extraChangedPlayerIds,
+        ),
       sendHandUpdate: (roomId, playerId) =>
         this.broadcaster.sendHandUpdate(roomId, playerId),
       handleRoundEnd: (
@@ -178,6 +186,8 @@ export class GameServer {
       turnDiagnostics: this.turnDiagnostics,
       runAITurn: (roomId) => this.roomHandlers.runAITurn(roomId),
       broadcastGameState: (roomId) => this.broadcastGameState(roomId),
+      publishTurnDeadline: (roomId) =>
+        this.broadcaster.publishTurnDeadline(roomId),
       handleRoundEnd: (
         roomId,
         winnerId,
@@ -261,6 +271,13 @@ export class GameServer {
       getGameContext: (socket, roomId) => this.getGameContext(socket, roomId),
       checkAndRunAITurn: (roomId) =>
         this.turnController.checkAndRunAITurn(roomId),
+      noteClientActivity: (socket) => {
+        const playerId = this.sockets.getPlayerId(socket.id);
+        if (!playerId) return;
+        const roomId = this.roomManager.getRoomIdForPlayer(playerId);
+        if (!roomId) return;
+        this.turnController.touchTurnTimer(roomId, playerId);
+      },
       metrics: this.protocolMetrics,
       handlers: {
         handleCreateRoom: (socket, data) =>

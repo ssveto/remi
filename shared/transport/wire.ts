@@ -67,8 +67,8 @@ export interface EncodedGameState {
 
 export interface EncodedGameStateDelta {
   format: typeof WIRE_FORMAT;
-  delta: Omit<GameStateDelta, "changedPlayer" | "discardPileTop">;
-  changedPlayer: EncodedPlayer;
+  delta: Omit<GameStateDelta, "changedPlayers" | "discardPileTop">;
+  changedPlayers: EncodedPlayer[];
   cards: CardData[];
   discardPileTopId: string | null;
 }
@@ -195,15 +195,13 @@ export function encodeGameStateDelta(
   options: Omit<EncodeOptions, "myHand" | "full"> = {},
 ): EncodedGameStateDelta {
   const index = new CardIndex(options.knownCards ?? new Set());
-  const { changedPlayer, discardPileTop, ...rest } = delta;
+  const { changedPlayers, discardPileTop, ...rest } = delta;
 
   return {
     format: WIRE_FORMAT,
     delta: rest,
-    changedPlayer: encodePlayer(
-      changedPlayer,
-      index,
-      options.includeAvatars ?? true,
+    changedPlayers: changedPlayers.map((player) =>
+      encodePlayer(player, index, options.includeAvatars ?? true),
     ),
     cards: index.emitted,
     discardPileTopId: index.id(discardPileTop),
@@ -317,7 +315,7 @@ export function isEncodedGameStateDelta(
     !!payload &&
     typeof payload === "object" &&
     (payload as { format?: string }).format === WIRE_FORMAT &&
-    "changedPlayer" in payload
+    "changedPlayers" in payload
   );
 }
 
@@ -359,10 +357,8 @@ export function decodeGameStateDelta(
   return {
     value: {
       ...encoded.delta,
-      changedPlayer: decodePlayer(
-        encoded.changedPlayer,
-        table,
-        options.avatarCache,
+      changedPlayers: encoded.changedPlayers.map((player) =>
+        decodePlayer(player, table, options.avatarCache),
       ),
       discardPileTop: encoded.discardPileTopId
         ? lookup(table, encoded.discardPileTopId)

@@ -39,6 +39,13 @@ import {
   PlayerDisplayInfo,
 } from "./managers";
 import { computeGameLayout } from "./managers/game-layout";
+import { TableVisitors } from "./managers/TableVisitors";
+import {
+  createLoungeButton,
+  createLoungeModal,
+  type LoungeModal,
+} from "../lib/minigame/lounge-modal";
+import { designToCss } from "../lib/overlay-anchors";
 import { CARD_FRAMES } from "../lib/card-frames";
 
 // Import handlers
@@ -93,6 +100,16 @@ export type GameSceneLaunchData =
 // GAME SCENE - LEAN COORDINATOR
 // =============================================================================
 
+/**
+ * Geometry of the in-game "← Meni" button, in design px.
+ *
+ * Shared with the DOM mini-games launcher, which is placed beside it. Declared
+ * here rather than duplicated so the launcher cannot drift off the button it is
+ * supposed to sit next to.
+ */
+const MENU_BUTTON_WIDTH = 140;
+const MENU_BUTTON_HEIGHT = 70;
+
 export class GameScene extends Phaser.Scene {
   // -------------------------------------------------------------------------
   // Mode Configuration
@@ -118,6 +135,14 @@ export class GameScene extends Phaser.Scene {
   public meldManager!: MeldManager;
   public playerIconManager!: PlayerIconManager;
   public dragDropManager!: DragDropManager;
+  /** Ambient insects on the felt. Pure decoration, never touches game state. */
+  private tableVisitors: TableVisitors | null = null;
+
+  // Waiting lounge. Only reachable in multiplayer: a bot turn takes about a
+  // second, so solo has no dead time worth filling (and the button would
+  // flicker on and off as the turn passes around the table).
+  private loungeLauncher: HTMLButtonElement | null = null;
+  private loungeModal: LoungeModal | null = null;
   public aiManager!: AIManager;
 
   // -------------------------------------------------------------------------
@@ -254,6 +279,7 @@ export class GameScene extends Phaser.Scene {
     }
 
     this.createScoreDisplay();
+    this.createLoungeLauncher();
 
     this.updateLayout(this.scale);
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, this.shutdown, this);
@@ -272,6 +298,12 @@ export class GameScene extends Phaser.Scene {
   shutdown(): void {
     // Remove resize listener
     this.scale.off("resize", this.updateLayout, this);
+    this.tableVisitors?.destroy();
+    this.tableVisitors = null;
+    this.loungeModal?.destroy();
+    this.loungeModal = null;
+    this.loungeLauncher?.remove();
+    this.loungeLauncher = null;
     // Destroy all custom game objects
     this.destroyDrawPile();
     this.destroyDiscardPile();
@@ -335,6 +367,9 @@ export class GameScene extends Phaser.Scene {
     const changed = this.isMyTurn !== value;
     this.isMyTurn = value;
     if (changed && this.isMyTurn) {
+      // The lounge must never sit over the table while the player has a turn
+      // on a 60-second clock: the banner warns, then it closes itself.
+      this.loungeModal?.alertThenClose("Tvoj red!");
       this.notifyTurnStart();
       if (this.finishingCardSprite) {
         this.stopFinishingCardFlash();
@@ -345,6 +380,7 @@ export class GameScene extends Phaser.Scene {
     }
     this.updatePhaseUI();
     this.updateMeldUI();
+    this.updateLoungeVisibility();
   }
 
   setCurrentPhase(phase: GamePhase): void {
@@ -418,6 +454,13 @@ export class GameScene extends Phaser.Scene {
       getLayoutMetrics: () => this.currentMetrics,
     });
     this.dragDropManager.setup();
+
+    // Decoration only, so it is started unconditionally rather than gated on
+    // turn or mode. It never reads or writes game state.
+    this.tableVisitors = new TableVisitors(this, {
+      getLayoutMetrics: () => this.currentMetrics,
+    });
+    this.tableVisitors.start();
 
     this.aiManager = new AIManager(
       this,
@@ -917,8 +960,8 @@ export class GameScene extends Phaser.Scene {
       0,
       "← Meni",
       COLORS.PRIMARY,
-      140,
-      70,
+      MENU_BUTTON_WIDTH,
+      MENU_BUTTON_HEIGHT,
       { fillColor: COLORS.SURFACE_ALT },
     );
     this.backBtn.setDepth(DEPTHS.UI);
@@ -1035,6 +1078,43 @@ export class GameScene extends Phaser.Scene {
    * block is the anchor: its horizontal centre defines the axis, and the meld
    * score and the menu button stack above it, in that order.
    */
+  // ==========================================================================
+  // WAITING LOUNGE
+  // ==========================================================================
+
+  /**
+   * The button that opens the mini-game.
+   *
+   * Mounted lazily as a plain DOM button rather than a Phaser object, because
+   * the overlay it opens is DOM too. Positioned in the bottom-left corner
+   * stacked above the quick-chat trigger, which is the app's existing
+   * convention for floating corner controls; the fixed offsets keep it clear of
+   * both that trigger and the hand.
+   */
+  private createLoungeLauncher(): void {
+    this.loungeLauncher?.remove();
+
+    const button = createLoungeButton(() => {
+      // Created on first open so the canvas and its loop do not exist in
+      // matches where nobody opens it.
+      if (!this.loungeModal) {
+        this.loungeModal = createLoungeModal();
+      }
+      this.loungeModal.open();
+    });
+    button.classList.add("lounge-launcher--ingame");
+    document.body.appendChild(button);
+
+    this.loungeLauncher = button;
+    this.updateLoungeVisibility();
+  }
+
+  /** The lounge is only offered while an opponent is on the clock. */
+  private updateLoungeVisibility(): void {
+    if (!this.loungeLauncher) return;
+    this.loungeLauncher.hidden = !this.isMultiplayer || this.isMyTurn;
+  }
+
   private layoutTopLeftHud(): void {
     const m = this.currentMetrics;
     const sz = m.safeZone;
@@ -1063,6 +1143,45 @@ export class GameScene extends Phaser.Scene {
     this.scoreDisplay?.setPosition(axisX, anchorY + shift);
     this.meldScoreText?.setPosition(axisX, meldY);
     this.backBtn?.setPosition(axisX, buttonY);
+
+    this.positionLoungeLauncher(axisX, buttonY);
+  }
+
+  /**
+   * Park the mini-games launcher to the right of the menu button.
+   *
+   * The menu button is a Phaser object placed in design coordinates, so the DOM
+   * button has to be projected the same way the canvas is. It is anchored by its
+   * left edge at the menu button's right edge plus a gap, and vertically centred
+   * on the menu button (`translateY(-50%)` in CSS), so the two line up at every
+   * viewport without hardcoded offsets.
+   *
+   * Its size is derived from the same scale, so it does not look oversized
+   * beside a button that shrinks on a phone.
+   */
+  private positionLoungeLauncher(buttonX: number, buttonY: number): void {
+    if (!this.loungeLauncher) return;
+
+    const scale = this.displayScale();
+    const gap = 14;
+    const point = designToCss(buttonX + MENU_BUTTON_WIDTH / 2 + gap, buttonY);
+
+    this.loungeLauncher.style.left = `${Math.round(point.x)}px`;
+    this.loungeLauncher.style.top = `${Math.round(point.y)}px`;
+    // The menu button's own label is `height * 0.4` (see UIHelpers.createButton),
+    // so matching that ratio keeps the two buttons visually consistent.
+    this.loungeLauncher.style.setProperty(
+      "--lounge-btn-h",
+      `${Math.round(MENU_BUTTON_HEIGHT * scale)}px`,
+    );
+    this.loungeLauncher.style.setProperty(
+      "--lounge-btn-font",
+      `${Math.round(MENU_BUTTON_HEIGHT * 0.4 * scale)}px`,
+    );
+    this.loungeLauncher.style.setProperty(
+      "--lounge-btn-pad",
+      `${Math.round(20 * scale)}px`,
+    );
   }
 
   public updateScoreDisplay(): void {

@@ -112,6 +112,11 @@ export interface SocketHandlerDeps {
   emitError: (socket: Socket, error: ReturnType<typeof createError>) => void;
   getGameContext(socket: Socket, roomId?: string): GameContextResult;
   checkAndRunAITurn(roomId: string): void;
+  /**
+   * Record that this socket did something, so the current player's turn clock
+   * is restarted. Receives every accepted inbound event.
+   */
+  noteClientActivity(socket: Socket): void;
   handlers: SocketHandlerCallbacks;
   /** Optional protocol counters. */
   metrics?: ProtocolMetrics;
@@ -144,6 +149,7 @@ export function registerSocketHandlers(deps: SocketHandlerDeps): void {
         emitError: deps.emitError,
         dedupe: actionDedupe,
         metrics: deps.metrics,
+        noteClientActivity: deps.noteClientActivity,
       },
       socket,
     );

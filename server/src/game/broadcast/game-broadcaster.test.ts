@@ -420,7 +420,7 @@ describe("GameBroadcaster", () => {
       discardPileTop: card("d2"),
       discardCardDrawnId: null,
       jokerDiscardPending: false,
-      changedPlayer: makeState().players[0],
+      changedPlayers: [makeState().players[0]],
     };
     h.gameStates.set("R1", {
       getPublicDeltaFor: jest.fn(() => delta),
@@ -442,8 +442,45 @@ describe("GameBroadcaster", () => {
     const payload = emittedPayload(h.roomEmit, SocketEvent.GAME_STATE_DELTA);
     expect(payload.format).toBe("d1");
     expect(payload.delta.version).toBe(4);
-    expect(payload.changedPlayer.melds).toEqual([["m1", "m2", "m3"]]);
+    expect(payload.changedPlayers[0].melds).toEqual([["m1", "m2", "m3"]]);
     expect(payload.discardPileTopId).toBe("d2");
+  });
+
+  it("forwards extra changed players so their melds land in the same patch", () => {
+    const h = setup();
+    const [p1, p2] = makeState().players;
+    const delta = {
+      version: 4,
+      currentPlayerId: "p1",
+      phase: "MELD" as GameStateUpdate["phase"],
+      drawPileSize: 39,
+      discardPileTop: card("d2"),
+      discardCardDrawnId: null,
+      jokerDiscardPending: false,
+      changedPlayers: [p1, { ...p2, melds: [[card("m4")]] }],
+    };
+    const getPublicDeltaFor = jest.fn(
+      (_playerId: string, _extraChangedPlayerIds: string[] = []) => delta,
+    );
+    h.gameStates.set("R1", {
+      getPublicDeltaFor,
+      getPublicState: jest.fn(() => makeState()),
+      getPrivateState: jest.fn(() => ({
+        myHand: [],
+        drewFinishingCard: false,
+      })),
+      getHandSizes: jest.fn(() => ({})),
+      getVersion: jest.fn(() => 4),
+    });
+    h.roomManager.getRoom.mockReturnValue({ players: [] });
+
+    h.broadcaster.broadcastGameState("R1");
+    h.broadcaster.broadcastGameDelta("R1", "p1", ["p2"]);
+
+    expect(getPublicDeltaFor).toHaveBeenCalledWith("p1", ["p2"]);
+    const payload = emittedPayload(h.roomEmit, SocketEvent.GAME_STATE_DELTA);
+    expect(payload.changedPlayers.map((p: any) => p.id)).toEqual(["p1", "p2"]);
+    expect(payload.changedPlayers[1].melds).toEqual([["m4"]]);
   });
 
   it("sends the first delta plainly when nothing has been broadcast yet", () => {
@@ -456,7 +493,7 @@ describe("GameBroadcaster", () => {
       discardPileTop: card("d2"),
       discardCardDrawnId: null,
       jokerDiscardPending: false,
-      changedPlayer: makeState().players[0],
+      changedPlayers: [makeState().players[0]],
     };
     h.gameStates.set("R1", { getPublicDeltaFor: jest.fn(() => delta) });
     h.roomManager.getRoom.mockReturnValue({ players: [] });
@@ -466,7 +503,7 @@ describe("GameBroadcaster", () => {
     // Encoding would need the whole dictionary, which is larger than the delta.
     const payload = emittedPayload(h.roomEmit, SocketEvent.GAME_STATE_DELTA);
     expect(payload.format).toBeUndefined();
-    expect(payload.changedPlayer.melds[0][0]).toEqual(card("m1"));
+    expect(payload.changedPlayers[0].melds[0][0]).toEqual(card("m1"));
 
     // That plain payload seeded the dictionary, so the next one is encoded.
     h.broadcaster.broadcastGameDelta("R1", "p1");
@@ -475,6 +512,28 @@ describe("GameBroadcaster", () => {
     ][1] as any;
     expect(next.format).toBe("d1");
     expect(next.cards).toHaveLength(0);
+  });
+
+  it("publishes a restarted deadline without re-broadcasting state", () => {
+    const h = setup();
+    const getPublicState = jest.fn();
+    h.gameStates.set("R1", {
+      getTurnDeadline: jest.fn(() => 1_700_000_000_000),
+      getPublicState,
+      getPrivateState: jest.fn(),
+    } as never);
+    h.roomManager.getRoom.mockReturnValue({ players: [] });
+
+    h.broadcaster.publishTurnDeadline("R1");
+
+    const payload = emittedPayload(h.roomEmit, SocketEvent.TURN_DEADLINE);
+    expect(payload.turnDeadline).toBe(1_700_000_000_000);
+    expect(payload.serverTime).toEqual(expect.any(Number));
+    // A chat line or a hand reorder must not trigger a full state encode.
+    expect(getPublicState).not.toHaveBeenCalled();
+    expect(emittedPayload(h.roomEmit, SocketEvent.GAME_STATE_UPDATE)).toBe(
+      undefined,
+    );
   });
 
   it("sendGameSync emits one authoritative, full snapshot to the player", () => {

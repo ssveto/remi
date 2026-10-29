@@ -9,7 +9,7 @@
  * Bump whenever the socket contract changes shape in a way an older client (or
  * server) cannot handle. Both sides exchange this during the handshake.
  */
-export const PROTOCOL_VERSION = 2;
+export const PROTOCOL_VERSION = 4;
 
 /** Prefix used in the handshake rejection message so the client can recognise it. */
 export const PROTOCOL_MISMATCH_PREFIX = "protocol-mismatch";

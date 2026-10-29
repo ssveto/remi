@@ -30,6 +30,7 @@ function makeController(overrides: Record<string, unknown> = {}) {
     turnDiagnostics,
     runAITurn: jest.fn(),
     broadcastGameState: jest.fn(),
+    publishTurnDeadline: jest.fn(),
     handleRoundEnd: jest.fn(),
     ...overrides,
   };
@@ -42,6 +43,7 @@ function makeController(overrides: Record<string, unknown> = {}) {
     turnDiagnostics,
     runAITurn: deps.runAITurn,
     broadcastGameState: deps.broadcastGameState,
+    publishTurnDeadline: deps.publishTurnDeadline,
     handleRoundEnd: deps.handleRoundEnd,
   };
 }
@@ -153,6 +155,104 @@ describe("TurnController.armTurnTimer", () => {
 
     expect(h.timers.timers.has(KEY)).toBe(false);
     expect(gameState.setTurnDeadline).toHaveBeenCalledWith(null);
+  });
+});
+
+describe("TurnController.touchTurnTimer", () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+  });
+  afterEach(() => {
+    jest.clearAllTimers();
+    jest.useRealTimers();
+    jest.restoreAllMocks();
+  });
+
+  const KEY = "turn_timeout_ROOM1";
+
+  function stateAt(
+    currentPlayerIndexValue: number,
+    playerOrderIds: string[],
+    roundOver = false,
+  ) {
+    return {
+      playerOrderIds,
+      currentPlayerIndexValue,
+      isRoundOver: () => ({ roundOver }),
+      setTurnDeadline: jest.fn(),
+      getTurnDeadline: jest.fn().mockReturnValue(null),
+    };
+  }
+
+  it("restarts the clock when the current player acts mid-turn", () => {
+    const h = makeController();
+    const gameState = stateAt(0, ["human1", "bot1"]);
+    h.gameStates.set("ROOM1", gameState as never);
+    h.roomManager.getRoom.mockReturnValue(fakeRoom());
+
+    h.controller.touchTurnTimer("ROOM1", "human1");
+
+    // The timeout is rescheduled, not merely re-published: a stale timer would
+    // still fire on the original deadline.
+    expect(h.timers.timers.has(KEY)).toBe(true);
+    const deadline = gameState.setTurnDeadline.mock.calls[0][0] as number;
+    const remaining = deadline - Date.now();
+    expect(remaining).toBeGreaterThan(GAME_CONFIG.TURN_TIMEOUT - 1000);
+    expect(remaining).toBeLessThanOrEqual(GAME_CONFIG.TURN_TIMEOUT);
+    // The client's countdown is told about the new deadline.
+    expect(h.publishTurnDeadline).toHaveBeenCalledWith("ROOM1");
+  });
+
+  it("keeps extending the clock as long as the player keeps acting", () => {
+    const h = makeController();
+    const gameState = stateAt(0, ["human1", "bot1"]);
+    h.gameStates.set("ROOM1", gameState as never);
+    h.roomManager.getRoom.mockReturnValue(fakeRoom());
+    const timeout = jest.spyOn(h.controller, "handleTurnTimeout");
+
+    h.controller.armTurnTimer("ROOM1");
+
+    // The player keeps acting at intervals well inside the timeout, for far
+    // longer than one turn's worth of time. The timeout must never fire.
+    for (
+      let elapsed = 0;
+      elapsed < GAME_CONFIG.TURN_TIMEOUT * 5;
+      elapsed += Math.floor(GAME_CONFIG.TURN_TIMEOUT / 4)
+    ) {
+      jest.advanceTimersByTime(Math.floor(GAME_CONFIG.TURN_TIMEOUT / 4));
+      h.controller.touchTurnTimer("ROOM1", "human1");
+    }
+
+    expect(timeout).not.toHaveBeenCalled();
+  });
+
+  it("does not touch another player's clock", () => {
+    const h = makeController();
+    const gameState = stateAt(0, ["human1", "human2"]);
+    h.gameStates.set("ROOM1", gameState as never);
+    h.roomManager.getRoom.mockReturnValue(fakeRoom());
+
+    h.controller.touchTurnTimer("ROOM1", "human2");
+
+    expect(gameState.setTurnDeadline).not.toHaveBeenCalled();
+    expect(h.publishTurnDeadline).not.toHaveBeenCalled();
+  });
+
+  it("does nothing when the seat is AI-controlled or the round is over", () => {
+    const ai = makeController();
+    ai.gameStates.set("ROOM1", stateAt(0, ["human1"]) as never);
+    ai.roomManager.getRoom.mockReturnValue(
+      fakeRoom({ shouldAIControlPlayer: () => true }),
+    );
+    ai.controller.touchTurnTimer("ROOM1", "human1");
+    expect(ai.publishTurnDeadline).not.toHaveBeenCalled();
+
+    const finished = makeController();
+    const gameState = stateAt(0, ["human1"], true);
+    finished.gameStates.set("ROOM1", gameState as never);
+    finished.roomManager.getRoom.mockReturnValue(fakeRoom());
+    finished.controller.touchTurnTimer("ROOM1", "human1");
+    expect(gameState.setTurnDeadline).not.toHaveBeenCalled();
   });
 });
 

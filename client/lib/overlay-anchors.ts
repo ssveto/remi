@@ -85,6 +85,17 @@ export function chatWheelPoint(): OverlayPoint {
 }
 
 /**
+ * Convert a point in the 1920x1080 design space to CSS pixels.
+ *
+ * Exposed for DOM widgets that have to line up with a *Phaser* object rather
+ * than with a fraction of the safe zone — the mini-games launcher sits beside
+ * the in-game menu button, whose position the scene computes in design units.
+ */
+export function designToCss(designX: number, designY: number): OverlayPoint {
+  return toCss(projection(), designX, designY);
+}
+
+/**
  * Horizontal centre and top edge of the in-game message stack.
  *
  * The old scene anchored its stack's *left* edge at `safeZone.centerX - 120`,

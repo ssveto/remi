@@ -1135,11 +1135,22 @@ export class ServerGameState {
 
   /**
    * Build a lightweight mid-turn patch for one player's action. Cheaper than
-   * getPublicState(): it only materializes the acting player's public state plus
-   * the shared scalars that can change during a turn.
+   * getPublicState(): it only materializes the affected players' public state
+   * plus the shared scalars that can change during a turn.
+   *
+   * `extraChangedPlayerIds` covers actions that touch another player's public
+   * entry — adding a card to their meld changes that owner's melds, and the
+   * client needs them in the same patch to validate the next action.
    */
-  getPublicDeltaFor(playerId: string): GameStateDelta {
+  getPublicDeltaFor(
+    playerId: string,
+    extraChangedPlayerIds: string[] = [],
+  ): GameStateDelta {
     const currentPlayerId = this.getCurrentPlayerId();
+    const changedIds = [
+      playerId,
+      ...extraChangedPlayerIds.filter((id) => id !== playerId),
+    ];
     return {
       version: this.version,
       currentPlayerId,
@@ -1148,7 +1159,9 @@ export class ServerGameState {
       discardPileTop: this.discardPile[this.discardPile.length - 1] || null,
       discardCardDrawnId: this.drewFromDiscard ? this.discardCardDrawnId : null,
       jokerDiscardPending: this.jokerDiscardPending,
-      changedPlayer: this.getPlayerStateForClient(playerId, currentPlayerId),
+      changedPlayers: changedIds.map((id) =>
+        this.getPlayerStateForClient(id, currentPlayerId),
+      ),
       turnDeadline: this.turnDeadline ?? undefined,
       serverTime: Date.now(),
     };

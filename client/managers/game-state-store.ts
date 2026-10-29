@@ -128,12 +128,13 @@ export class GameStateStore {
     const prev = this.#snapshot;
     if (!prev) return null;
 
-    const changedIndex = prev.players.findIndex(
-      (player) => player.id === delta.changedPlayer.id,
+    const changedById = new Map(
+      delta.changedPlayers.map((player) => [player.id, player]),
     );
 
-    const players = prev.players.map((player, index) => {
-      if (index === changedIndex) return { ...delta.changedPlayer };
+    const players = prev.players.map((player) => {
+      const changed = changedById.get(player.id);
+      if (changed) return { ...changed };
       if (player.isCurrentPlayer && player.id !== delta.currentPlayerId) {
         return { ...player, isCurrentPlayer: false };
       }

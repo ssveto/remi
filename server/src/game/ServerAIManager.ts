@@ -226,7 +226,7 @@ export class ServerAIManager {
     remi: IRemiGame,
     playerIndex: number,
     broadcast: () => void,
-    broadcastDelta?: () => void,
+    broadcastDelta?: (extraChangedPlayerIndexes?: number[]) => void,
   ): Promise<{ roundOver: boolean; winner?: string }> {
     logger.debug({ playerIndex }, "AI turn started");
     const ai = this.getOrCreateAI(playerIndex);
@@ -234,7 +234,8 @@ export class ServerAIManager {
 
     // Intermediate steps use the lightweight delta when provided; the turn
     // ends (and force/round-over paths) still use the full broadcast.
-    const delta = broadcastDelta ?? broadcast;
+    const delta: (extraChangedPlayerIndexes?: number[]) => void =
+      broadcastDelta ?? broadcast;
 
     // --- PREDICTION ("guess the round") ---
     // Humans decide this on their first turn; online bots used to be auto-passed
@@ -543,7 +544,9 @@ export class ServerAIManager {
         addition.meldIndex,
       );
       if (ok) {
-        delta();
+        // The meld owner's public entry changed too when the bot attached to
+        // someone else's meld; without it the owner's board lags to turn end.
+        delta(addition.meldOwner !== playerIndex ? [addition.meldOwner] : []);
         await this.delay(AI_PACING.BETWEEN_ADDITIONS_MS);
       } else {
         logger.warn({

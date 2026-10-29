@@ -247,7 +247,7 @@ describe("wire encoding", () => {
       discardPileTop: card("DIAMOND_7_tail", 7, "DIAMOND"),
       discardCardDrawnId: null,
       jokerDiscardPending: false,
-      changedPlayer: player(1),
+      changedPlayers: [player(0), player(1)],
     };
 
     const { value } = decodeGameStateDelta(encodeGameStateDelta(delta));
@@ -264,7 +264,7 @@ describe("wire encoding", () => {
       discardPileTop: null,
       discardCardDrawnId: null,
       jokerDiscardPending: false,
-      changedPlayer: player(0),
+      changedPlayers: [player(0)],
     });
 
     expect(isEncodedGameState(encodedState)).toBe(true);

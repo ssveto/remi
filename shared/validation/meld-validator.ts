@@ -158,15 +158,21 @@ export class MeldValidator {
   /**
    * Validates that the EXACT sequence provided is valid.
    * Rule: Rank(Next) - Rank(Current) == NumJokersInBetween + 1
+   *
+   * Public so the AI's order-insensitive run check can reuse it instead of
+   * keeping its own copy of the rules.
    */
-  private static validatePositionalRun(cards: CardData[]): boolean {
+  static validatePositionalRun(cards: CardData[]): boolean {
     // Filter out jokers but keep their original indices to calculate gaps
     const indexedRegulars = cards
       .map((card, index) => ({ card, index, isJoker: isJoker(card) }))
       .filter((item) => !item.isJoker);
 
-    // If 0 or 1 regular card, it's valid (e.g., J-Joker-Joker or Joker-5-Joker)
-    if (indexedRegulars.length < 2) return true;
+    // A run needs at least one regular card to anchor its suit and values.
+    // With exactly one, CHECK 5 still applies: the jokers around it must not be
+    // pushed off either end of the deck (Joker-5-Joker is 4,5,6; Joker-A-Joker
+    // is not a run at all).
+    if (indexedRegulars.length === 0) return false;
 
     // Determine if ascending or descending based on first gap
     let isAscending: boolean | null = null;
@@ -238,6 +244,11 @@ export class MeldValidator {
     }
 
     // --- CHECK 5: Validate jokers at the ends don't represent invalid values ---
+    // The deck runs from the low Ace (1) to the high Ace (14): nothing exists
+    // below 1 or above 14. Which end of the run a leading/trailing joker
+    // extends depends on the direction, so both bounds must follow it. (They
+    // used to be checked as if every run were ascending, which let a descending
+    // run place a joker past its last card — 2,A,Joker is 2,1,0, not a run.)
     const firstRegular = indexedRegulars[0];
     const lastRegular = indexedRegulars[indexedRegulars.length - 1];
 
@@ -249,38 +260,30 @@ export class MeldValidator {
       ((firstRegular.card.value >= 11 || lastRegular.card.value >= 11) &&
         (firstRegular.card.value === 1 || lastRegular.card.value === 1));
 
-    // Check leading jokers (before first regular card)
+    const rankOf = (value: number): number =>
+      effectiveUseHighAce && value === 1 ? 14 : value;
+
     const leadingJokers = firstRegular.index;
-    if (leadingJokers > 0) {
-      let firstRegularValue = firstRegular.card.value;
-
-      if (effectiveUseHighAce && firstRegularValue === 1) {
-        firstRegularValue = 14;
-      }
-
-      const firstJokerValue = firstRegularValue - leadingJokers;
-
-      // Joker can't represent card less than 1
-      if (firstJokerValue < 1) {
-        return false;
-      }
-    }
-
-    // Check trailing jokers (after last regular card)
     const trailingJokers = cards.length - 1 - lastRegular.index;
-    if (trailingJokers > 0) {
-      let lastRegularValue = lastRegular.card.value;
+    const firstRank = rankOf(firstRegular.card.value);
+    const lastRank = rankOf(lastRegular.card.value);
 
-      if (effectiveUseHighAce && lastRegularValue === 1) {
-        lastRegularValue = 14;
-      }
-
-      const lastJokerValue = lastRegularValue + trailingJokers;
-
-      // Joker can't represent card greater than 14 (High Ace)
-      if (lastJokerValue > 14) {
-        return false;
-      }
+    if (isAscending === null) {
+      // A single regular card gives no direction: the jokers around it may
+      // extend either way, so the meld is valid while one orientation fits.
+      const fitsAscending =
+        firstRank - leadingJokers >= 1 && lastRank + trailingJokers <= 14;
+      const fitsDescending =
+        firstRank + leadingJokers <= 14 && lastRank - trailingJokers >= 1;
+      if (!fitsAscending && !fitsDescending) return false;
+    } else if (isAscending) {
+      // Ascending: leading jokers go down towards 1, trailing ones up to 14.
+      if (firstRank - leadingJokers < 1) return false;
+      if (lastRank + trailingJokers > 14) return false;
+    } else {
+      // Descending: leading jokers go up towards 14, trailing ones down to 1.
+      if (firstRank + leadingJokers > 14) return false;
+      if (lastRank - trailingJokers < 1) return false;
     }
     const impliedValues = cards
       .map((c) => {

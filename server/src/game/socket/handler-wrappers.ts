@@ -19,6 +19,14 @@ export interface HandlerWrapperDeps {
   dedupe?: ActionDedupe;
   /** Optional protocol counters (ack failures, replays). */
   metrics?: ProtocolMetrics;
+  /**
+   * Called for every accepted inbound event.
+   *
+   * This is the one place every client action passes through, so it is where
+   * "the player is still here" is recorded: the turn clock is an inactivity
+   * timer, and reordering the hand or sending chat has to count as activity.
+   */
+  noteClientActivity?: (socket: Socket) => void;
 }
 
 /**
@@ -46,6 +54,8 @@ export function createHandlerWrappers(
           deps.emitError(socket, createError(ErrorCode.RATE_LIMIT_EXCEEDED));
           return;
         }
+
+        deps.noteClientActivity?.(socket);
 
         try {
           await handler(socket, data);
@@ -76,6 +86,7 @@ export function createHandlerWrappers(
           callback?.({ success: false, error: "Rate limited" });
           return;
         }
+        deps.noteClientActivity?.(socket);
         try {
           await handler(socket, data, callback);
         } catch (error) {
@@ -105,6 +116,7 @@ export function createHandlerWrappers(
           deps.emitError(socket, createError(ErrorCode.RATE_LIMIT_EXCEEDED));
           return;
         }
+        deps.noteClientActivity?.(socket);
         try {
           await handler(socket, data, buffer);
         } catch (error) {
@@ -200,6 +212,10 @@ export function createHandlerWrappers(
           });
           return;
         }
+
+        // Every gameplay action — including a move the rules reject — is proof
+        // the player is still at the table, so it restarts the turn clock.
+        deps.noteClientActivity?.(socket);
 
         try {
           await handler(socket, data, ack);

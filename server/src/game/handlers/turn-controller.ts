@@ -14,6 +14,8 @@ export interface TurnControllerDeps {
   turnDiagnostics: TurnDiagnostics;
   runAITurn(roomId: string): void;
   broadcastGameState(roomId: string): void;
+  /** Push only the (possibly restarted) deadline, without a state broadcast. */
+  publishTurnDeadline(roomId: string): void;
   handleRoundEnd(
     roomId: string,
     winnerId: string,
@@ -66,36 +68,73 @@ export class TurnController {
     this.deps.timers.clear(`turn_timeout_${roomId}`);
 
     const gameState = this.deps.gameStates.get(roomId);
-    const room = this.deps.roomManager.getRoom(roomId);
-    if (!gameState || !room) return;
+    if (!gameState) return;
 
-    // No timer, no countdown: clear any deadline left from a previous turn.
-    const clearDeadline = (): void => gameState.setTurnDeadline(null);
-
-    if (room.getHumanConnectedPlayerCount() === 0) {
-      clearDeadline();
-      return;
-    }
-    const currentPlayerId =
-      gameState.playerOrderIds[gameState.currentPlayerIndexValue];
-    const player = room.getPlayer(currentPlayerId);
-    if (!player || player.isBot) {
-      clearDeadline();
-      return;
-    }
-    if (room.shouldAIControlPlayer(currentPlayerId)) {
-      clearDeadline();
+    const playerId = this.timedPlayerId(roomId);
+    if (!playerId) {
+      // No timer, no countdown: clear any deadline left from a previous turn.
+      gameState.setTurnDeadline(null);
       return;
     }
 
-    const deadline = Date.now() + GAME_CONFIG.TURN_TIMEOUT;
-    gameState.setTurnDeadline(deadline);
+    this.startClock(roomId, gameState);
+  }
 
+  /**
+   * Restart the turn clock because the current player did something.
+   *
+   * The clock measures inactivity, not elapsed turn time: drawing, laying a
+   * meld, adding to a meld, reordering the hand and sending chat are all signs
+   * the player is at the table. Only full state broadcasts used to re-arm the
+   * timer, and those happen at turn boundaries — so a player who was actively
+   * playing still got force-discarded mid-turn.
+   */
+  touchTurnTimer(roomId: string, playerId: string): void {
+    const gameState = this.deps.gameStates.get(roomId);
+    if (!gameState) return;
+    if (gameState.isRoundOver().roundOver) return;
+
+    // Only the player whose clock is running can extend it.
+    if (this.timedPlayerId(roomId) !== playerId) return;
+
+    this.startClock(roomId, gameState);
+    this.deps.publishTurnDeadline(roomId);
+  }
+
+  /**
+   * Publish the deadline and schedule the timeout that enforces it.
+   *
+   * The single place the timeout duration is applied, so the deadline a client
+   * renders can never disagree with when the server actually acts.
+   */
+  private startClock(roomId: string, gameState: ServerGameState): void {
+    gameState.setTurnDeadline(Date.now() + GAME_CONFIG.TURN_TIMEOUT);
     this.deps.timers.schedule(
       `turn_timeout_${roomId}`,
       () => this.handleTurnTimeout(roomId),
       GAME_CONFIG.TURN_TIMEOUT,
     );
+  }
+
+  /**
+   * The player whose turn clock should be running, or null when none should.
+   *
+   * A clock only applies to a connected human who is actually in control; bots,
+   * AI-controlled seats and empty tables have no countdown.
+   */
+  private timedPlayerId(roomId: string): string | null {
+    const gameState = this.deps.gameStates.get(roomId);
+    const room = this.deps.roomManager.getRoom(roomId);
+    if (!gameState || !room) return null;
+    if (room.getHumanConnectedPlayerCount() === 0) return null;
+
+    const currentPlayerId =
+      gameState.playerOrderIds[gameState.currentPlayerIndexValue];
+    const player = room.getPlayer(currentPlayerId);
+    if (!player || player.isBot) return null;
+    if (room.shouldAIControlPlayer(currentPlayerId)) return null;
+
+    return currentPlayerId;
   }
 
   handleTurnTimeout(roomId: string): void {

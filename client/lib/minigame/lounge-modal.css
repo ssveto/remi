@@ -1,0 +1,302 @@
+/* client/lib/minigame/lounge-modal.css
+ *
+ * The waiting-lounge overlay.
+ *
+ * Layering: above the in-match chat (z-index 35) and the lobby (30), below the
+ * display chrome (8000) so the portrait "rotate your phone" overlay and the
+ * install guide still win. The rules overlay (9998) and loading overlay (9999)
+ * stay on top as well.
+ *
+ * Sizing: the app is landscape-locked, so a phone gives roughly 844x390. A fixed
+ * 400x500 canvas would not fit, so the stage sizes itself from the available
+ * height and keeps the game's 480:300 aspect ratio instead.
+ */
+
+.lounge-launcher {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #f2f5f3;
+  font-family: "Outfit", "Arial", sans-serif;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background 140ms ease,
+    border-color 140ms ease,
+    transform 140ms ease;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.lounge-launcher:hover {
+  background: rgba(255, 255, 255, 0.15);
+  border-color: rgba(255, 255, 255, 0.3);
+}
+
+.lounge-launcher:active {
+  transform: scale(0.97);
+}
+
+.lounge-launcher[hidden] {
+  display: none;
+}
+
+/* In a match: beside the menu button, not in a screen corner.
+ *
+ * The scene sets `left`/`top` from the projected menu-button position (see
+ * `positionLoungeLauncher`), and the three custom properties scale it to match
+ * that button, which is a Phaser object sized in design px. `left` is therefore
+ * the button's left edge, and `top` its vertical centre. */
+.lounge-launcher--ingame {
+  position: fixed;
+  left: 0;
+  top: 0;
+  height: var(--lounge-btn-h, 34px);
+  padding: 0 var(--lounge-btn-pad, 14px);
+  font-size: var(--lounge-btn-font, 14px);
+  transform: translateY(-50%);
+  transform-origin: left center;
+  z-index: 36;
+}
+
+/* The press feedback has to keep the centring offset, or the button jumps up. */
+.lounge-launcher--ingame:active {
+  transform: translateY(-50%) scale(0.97);
+}
+
+/* --- overlay -------------------------------------------------------------- */
+
+.lounge {
+  position: fixed;
+  inset: 0;
+  z-index: 900;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+  opacity: 0;
+  transition: opacity 180ms ease;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.lounge[hidden] {
+  display: none;
+}
+
+.lounge.is-open {
+  opacity: 1;
+}
+
+.lounge-backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(4, 10, 7, 0.72);
+  backdrop-filter: blur(3px);
+  -webkit-backdrop-filter: blur(3px);
+}
+
+.lounge-panel {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(560px, 100%);
+  /* Never taller than the viewport allows; the stage absorbs the leftover. */
+  max-height: calc(100dvh - 24px);
+  padding: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 16px;
+  background: linear-gradient(180deg, #17301f, #0e1f15);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+  transform: translateY(8px) scale(0.98);
+  transition: transform 180ms ease;
+}
+
+.lounge.is-open .lounge-panel {
+  transform: translateY(0) scale(1);
+}
+
+/* --- top bar -------------------------------------------------------------- */
+
+.lounge-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 0 0 auto;
+}
+
+.lounge-tabs {
+  display: flex;
+  gap: 4px;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.lounge-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.lounge-tab {
+  flex: 0 0 auto;
+  padding: 6px 12px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(240, 245, 241, 0.66);
+  font-family: "Outfit", "Arial", sans-serif;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background 140ms ease,
+    color 140ms ease;
+}
+
+.lounge-tab.is-active {
+  background: rgba(120, 220, 160, 0.18);
+  border-color: rgba(120, 220, 160, 0.45);
+  color: #eafff1;
+}
+
+.lounge-best {
+  flex: 0 0 auto;
+  color: rgba(240, 245, 241, 0.6);
+  font-family: "Outfit", "Arial", sans-serif;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.lounge-best b {
+  color: #ffd75e;
+  font-variant-numeric: tabular-nums;
+}
+
+.lounge-close {
+  flex: 0 0 auto;
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.07);
+  color: #eef4ef;
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 140ms ease;
+}
+
+.lounge-close:hover {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+/* --- turn banner ---------------------------------------------------------- */
+
+.lounge-alert {
+  flex: 0 0 auto;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: linear-gradient(90deg, #b8892a, #e8b73a);
+  color: #241a05;
+  font-family: "Outfit", "Arial", sans-serif;
+  font-size: 14px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-align: center;
+  text-transform: uppercase;
+  animation: lounge-alert-pulse 700ms ease-in-out infinite alternate;
+}
+
+.lounge-alert[hidden] {
+  display: none;
+}
+
+@keyframes lounge-alert-pulse {
+  from {
+    filter: brightness(1);
+  }
+  to {
+    filter: brightness(1.22);
+  }
+}
+
+/* --- stage ---------------------------------------------------------------- */
+
+/* The stage height is fixed from the viewport, NOT derived from its content.
+ * That matters: the canvas is sized from this box, so if the box were allowed
+ * to shrink-wrap the canvas, the first measurement would be the canvas' default
+ * 300x150 and the game would stay small forever. 106px is the rest of the panel
+ * (bar, hint, gaps, padding); 320px caps it on a tall desktop. */
+.lounge-stage {
+  flex: 0 0 auto;
+  height: 100vh;
+  height: clamp(150px, calc(100dvh - 106px), 320px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* The exact pixel box is set from JS (`resizeCanvas`), because the CSS-only
+ * version could not do this safely: `width:100%` with a clamped `max-height`
+ * stretches the drawing, and `width:auto` lets the backing store change the
+ * element's intrinsic size, which feeds back into the next measurement. */
+.lounge-canvas {
+  display: block;
+  border-radius: 10px;
+  background: #123a26;
+  touch-action: none;
+}
+
+.lounge-hint {
+  flex: 0 0 auto;
+  margin: 0;
+  color: rgba(240, 245, 241, 0.55);
+  font-family: "Outfit", "Arial", sans-serif;
+  font-size: 12px;
+  text-align: center;
+}
+
+.lounge-hint kbd {
+  padding: 1px 5px;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.1);
+  font-family: inherit;
+  font-size: 11px;
+}
+
+/* Shorter landscape phones: drop the hint and tighten the panel so the canvas
+ * keeps a usable height. */
+@media (max-height: 460px) {
+  .lounge-panel {
+    gap: 6px;
+    padding: 8px;
+  }
+
+  .lounge-hint {
+    display: none;
+  }
+
+  .lounge-tab {
+    padding: 4px 10px;
+    font-size: 12px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lounge,
+  .lounge-panel {
+    transition: none;
+  }
+
+  .lounge-alert {
+    animation: none;
+  }
+}

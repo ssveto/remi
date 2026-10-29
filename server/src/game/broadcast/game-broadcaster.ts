@@ -10,6 +10,7 @@ import type { EncodedServerToClientEvents } from "../../../../shared";
 import type {
   GameStateUpdate,
   ServerToClientEvents,
+  TurnDeadlinePayload,
 } from "../../../../shared/types/socket-events";
 import type { ServerGameState } from "../../models/ServerGameState";
 import type { RoomManager } from "../../room-manager";
@@ -198,13 +199,20 @@ export class GameBroadcaster {
    * turn boundaries and when the round ends. Sends one room event and no
    * per-player hand updates (hands are pushed separately).
    */
-  broadcastGameDelta(roomId: string, actorPlayerId: string): void {
+  broadcastGameDelta(
+    roomId: string,
+    actorPlayerId: string,
+    extraChangedPlayerIds: string[] = [],
+  ): void {
     const gameState = this.deps.gameStates.get(roomId);
     if (!gameState) return;
     const room = this.deps.roomManager.getRoom(roomId);
     if (!room) return;
 
-    const delta = gameState.getPublicDeltaFor(actorPlayerId);
+    const delta = gameState.getPublicDeltaFor(
+      actorPlayerId,
+      extraChangedPlayerIds,
+    );
 
     if (!this.hasDictionary(roomId)) {
       // Same rule as a full broadcast: with no dictionary yet, encoding costs
@@ -213,7 +221,7 @@ export class GameBroadcaster {
       this.rememberSentCards(
         roomId,
         cardsInState({
-          players: [delta.changedPlayer],
+          players: delta.changedPlayers,
           discardPileTop: delta.discardPileTop,
         }).map((card) => card.id),
       );
@@ -269,6 +277,22 @@ export class GameBroadcaster {
     // The hand rides along in the same payload, so its deduplication restarts
     // from here and the hand is sent once more only if it changes.
     this.handSignatures.set(`${roomId}|${playerId}`, handSignature(priv));
+  }
+
+  /**
+   * Push the current turn deadline on its own.
+   *
+   * Used when the clock was restarted by an action that carries no state
+   * change (hand reorder, chat, a rejected move). Sending the whole snapshot for
+   * that would be a full re-encode per keystroke in the chat box.
+   */
+  publishTurnDeadline(roomId: string): void {
+    const gameState = this.deps.gameStates.get(roomId);
+    if (!gameState) return;
+    this.emitToRoom(roomId, SocketEvent.TURN_DEADLINE, {
+      turnDeadline: gameState.getTurnDeadline(),
+      serverTime: Date.now(),
+    } satisfies TurnDeadlinePayload);
   }
 
   broadcastRoomUpdate(roomId: string): void {

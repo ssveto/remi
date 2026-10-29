@@ -40,6 +40,52 @@ describe("createHandlerWrappers", () => {
     expect(emitError).not.toHaveBeenCalled();
   });
 
+  it("records client activity for every accepted inbound event", async () => {
+    // The turn clock is an inactivity timer: a hand reorder or a chat line has
+    // to count, so the hook sits in the wrapper every action passes through.
+    const noteClientActivity = jest.fn();
+    const rateLimiter = new SocketRateLimiter();
+    const socket = makeSocket();
+    const wrappers = createHandlerWrappers(
+      { rateLimiter, emitError: jest.fn(), noteClientActivity },
+      socket,
+    );
+
+    await wrappers.wrapHandler("chatMessage", jest.fn() as never)({});
+    const ackAction = (
+      _sock: unknown,
+      _data: unknown,
+      ack: (result: { ok: boolean }) => void,
+    ) => ack({ ok: true });
+    await wrappers.wrapActionHandler("reorderHand", ackAction as never)(
+      { requestId: "r1" },
+      jest.fn(),
+    );
+    await wrappers.wrapHandlerWithBinary("voiceClip", jest.fn() as never)(
+      {},
+      new ArrayBuffer(1),
+    );
+
+    expect(noteClientActivity).toHaveBeenCalledTimes(3);
+    expect(noteClientActivity).toHaveBeenCalledWith(socket);
+  });
+
+  it("does not record activity for a rate-limited event", async () => {
+    const noteClientActivity = jest.fn();
+    const wrappers = createHandlerWrappers(
+      {
+        rateLimiter: { consume: jest.fn(async () => false) } as never,
+        emitError: jest.fn(),
+        noteClientActivity,
+      },
+      makeSocket(),
+    );
+
+    await wrappers.wrapHandler("EVENT", jest.fn() as never)({});
+
+    expect(noteClientActivity).not.toHaveBeenCalled();
+  });
+
   it("rejects with RATE_LIMIT_EXCEEDED and skips the handler", async () => {
     const emitError = jest.fn();
     const rateLimiter = { consume: jest.fn(async () => false) };

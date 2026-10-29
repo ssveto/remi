@@ -88,6 +88,51 @@ describe("MeldValidator - Runs with Aces", () => {
       ]),
     ).toBe(false);
   });
+
+  test("the bounds apply to descending runs too", () => {
+    // A descending run walks down towards the low Ace, so a joker AFTER the
+    // Ace would represent 0: 2,A,Joker is 2,1,0 and is not a run. The same
+    // cards are a valid run with the joker in front, representing 3.
+    expect(
+      MeldValidator.isValidRun([card("HEART", 2), card("HEART", 1), jokerRed]),
+    ).toBe(false);
+    expect(
+      MeldValidator.isValidRun([jokerRed, card("HEART", 2), card("HEART", 1)]),
+    ).toBe(true);
+    // The tail of a longer descending run must be bounded the same way.
+    expect(
+      MeldValidator.isValidRun([
+        card("HEART", 4),
+        card("HEART", 3),
+        card("HEART", 2),
+        card("HEART", 1),
+        jokerRed,
+      ]),
+    ).toBe(false);
+    // A descending high-ace run cannot start above 14: Joker,A,K would be
+    // 15,14,13. Joker,Q,A is fine when the top card is a plain Queen.
+    expect(
+      MeldValidator.isValidRun([jokerRed, card("SPADE", 1), card("SPADE", 13)]),
+    ).toBe(false);
+    expect(
+      MeldValidator.isValidRun([
+        jokerRed,
+        card("SPADE", 13),
+        card("SPADE", 12),
+      ]),
+    ).toBe(true);
+  });
+
+  test("a run with a single regular card still has to fit the deck", () => {
+    // Joker,5,Joker is 4,5,6 — both ends stay on the deck.
+    expect(
+      MeldValidator.isValidRun([jokerRed, card("CLUB", 5), jokerBlack]),
+    ).toBe(true);
+    // Joker,A,Joker cannot be a run in either direction (0,A,2 or 15,A,14).
+    expect(
+      MeldValidator.isValidRun([jokerRed, card("CLUB", 1), jokerBlack]),
+    ).toBe(false);
+  });
 });
 
 describe("MeldValidator - Sets with Jokers", () => {
@@ -295,6 +340,21 @@ describe("MeldValidator.canCardsBeAdjacent", () => {
 });
 
 describe("MeldValidator - getAddPosition joker placement", () => {
+  test("descending run ending on the low Ace: joker goes in front", () => {
+    // A-Ace is the bottom of the run, so appending a joker would mean a rank
+    // below 1. It belongs in front, where it represents the next rank up.
+    const meld = [card("HEART", 2), card("HEART", 1)];
+    const joker = { ...jokerRed, id: "jr-desc-ace" };
+    expect(MeldValidator.getAddPosition(joker, meld, [])).toBe("start");
+  });
+
+  test("ascending run ending on the high Ace: joker goes in front", () => {
+    // Nothing may follow the high Ace, so the joker extends the low end.
+    const meld = [card("SPADE", 13), card("SPADE", 1)];
+    const joker = { ...jokerRed, id: "jr-asc-high-ace" };
+    expect(MeldValidator.getAddPosition(joker, meld, [])).toBe("start");
+  });
+
   test("ascending run: place joker at start when hand has low extension", () => {
     const meld = [card("HEART", 6), card("HEART", 7), card("HEART", 8)];
     const joker = { ...jokerRed, id: "jr-asc-low" };

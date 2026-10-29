@@ -95,3 +95,60 @@ describe("public/manifest.json", () => {
     ).toBe(true);
   });
 });
+
+describe("service worker", () => {
+  const SW = read("../../public/sw.js");
+
+  it("ships as a real file at the site root", () => {
+    // A worker's scope is its own path, so /sw.js can control the whole app.
+    expect(existsSync(resolve("../../public/sw.js"))).toBe(true);
+  });
+
+  it("is allowed by the page's Content-Security-Policy", () => {
+    // Without worker-src (or a default-src it can fall back to) the browser
+    // refuses to register the worker and offline support silently disappears.
+    expect(INDEX_HTML).toMatch(/worker-src 'self'/);
+  });
+
+  it("never caches live game traffic", () => {
+    // A stale API response or socket handshake would desync a running match.
+    expect(SW).toMatch(/startsWith\("\/api\/"\)/);
+    expect(SW).toMatch(/startsWith\("\/socket\.io\/"\)/);
+  });
+
+  it("serves navigations network-first so a deploy is picked up", () => {
+    // Cache-first HTML would pin players to the build they first opened.
+    expect(SW).toMatch(/request\.mode === "navigate"/);
+    expect(SW).toMatch(/handleNavigation/);
+  });
+
+  it("treats content-hashed build output as immutable", () => {
+    // Everything in /build/ carries a content hash, so a cached copy can never
+    // be the wrong version.
+    expect(SW).toMatch(/startsWith\("\/build\/"\)/);
+  });
+
+  it("clears caches from an older version on activate", () => {
+    expect(SW).toMatch(/caches\.delete\(name\)/);
+  });
+
+  it("caches the engine when the page asks, after the first solo game", () => {
+    // Solo needs no server, but it does need the engine chunk. Caching it at
+    // install would cost every visitor 1.2 MB they may never use, so the page
+    // reports what it actually loaded instead.
+    expect(SW).toMatch(/remi:cache-engine/);
+    expect(SW).toMatch(/addEventListener\("message"/);
+    expect(SW).toMatch(/cache\.add\(url\)/);
+  });
+
+  it("only accepts same-origin build and asset URLs from that message", () => {
+    // The message must not become a way to fill the cache with arbitrary hosts.
+    expect(SW).toMatch(/url\.startsWith\("\/build\/"\)/);
+    expect(SW).toMatch(/url\.startsWith\("\/assets\/"\)/);
+  });
+
+  it("is not left cacheable by the browser, or updates stall", () => {
+    const headers = read("../../public/_headers");
+    expect(headers).toMatch(/\/sw\.js\s*\n\s*Cache-Control: no-cache/);
+  });
+});

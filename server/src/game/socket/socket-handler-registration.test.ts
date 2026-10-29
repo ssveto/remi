@@ -41,6 +41,7 @@ function wire(h: ReturnType<typeof createHandlerHarness>) {
       h.broadcaster.emitToSocket(socket, SocketEvent.ERROR, error),
     getGameContext: h.getGameContext,
     checkAndRunAITurn: h.checkAndRunAITurn,
+    noteClientActivity: jest.fn(),
     handlers: {
       handleCreateRoom: (socket, data) =>
         h.roomHandlers.handleCreateRoom(socket, data),

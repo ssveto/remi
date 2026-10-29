@@ -202,6 +202,29 @@ describe("AIPlayer.isValidRun / validatePositionalRun", () => {
     ).toBe(true);
   });
 
+  test("run proposals never put a joker past either end of the deck", () => {
+    // This is what actually reached the table: the planner emits the reversed
+    // order for windows that only validate descending, and the old end-joker
+    // bounds were ascending-only, so 2,A,Joker (2,1,0) was laid as a run.
+    const ai = makeAI();
+    const hand = [
+      c("HEART", 1, "a"),
+      c("HEART", 2, "h2"),
+      c("JOKER_RED", 14, "j"),
+    ];
+
+    const proposals: Card[][] = ai.generateRunProposals(hand);
+    const valueOrders = proposals.map((meld) =>
+      meld.map((card: Card) => card.value),
+    );
+
+    // The window with a joker below the Ace (0,A,2) is invalid ascending; the
+    // reversed order it fell back to, [2,A,joker], must not be proposed either.
+    expect(valueOrders).not.toContainEqual([2, 1, 14]);
+    // The ascending order A,2,Joker (A,2,3) is the legitimate play.
+    expect(valueOrders).toContainEqual([1, 2, 14]);
+  });
+
   test("validatePositionalRun rejects a direction flip", () => {
     // 5, 6, then back down to 5 is not a monotonic run.
     expect(

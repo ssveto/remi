@@ -50,7 +50,11 @@ export interface RoomHandlerDeps {
   aiWorkerPool?: AIWorkerPool;
   sendError(socket: Socket, errorCode: ErrorCode, details?: string): void;
   broadcastGameState(roomId: string): void;
-  broadcastGameDelta(roomId: string, actorPlayerId: string): void;
+  broadcastGameDelta(
+    roomId: string,
+    actorPlayerId: string,
+    extraChangedPlayerIds?: string[],
+  ): void;
   handleRoundEnd(
     roomId: string,
     winnerId: string,
@@ -564,7 +568,14 @@ export class RoomHandlers {
           logger.debug({ roomId }, "[BOT] broadcast callback called");
           this.deps.broadcastGameState(roomId);
         },
-        () => this.deps.broadcastGameDelta(roomId, currentPlayerId),
+        (extraPlayerIndexes) =>
+          this.deps.broadcastGameDelta(
+            roomId,
+            currentPlayerId,
+            (extraPlayerIndexes ?? [])
+              .map((index) => playerOrder[index])
+              .filter((id): id is string => !!id),
+          ),
       )
       .then((result) => {
         logger.debug(

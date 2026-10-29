@@ -113,17 +113,19 @@ export function createMockGameState(overrides: Record<string, unknown> = {}) {
       discardPileTop: null,
       discardCardDrawnId: null,
       jokerDiscardPending: false,
-      changedPlayer: {
-        id: "socket-1",
-        name: "TestPlayer",
-        handSize: 5,
-        hasOpened: false,
-        melds: [],
-        isCurrentPlayer: true,
-        isConnected: true,
-        score: 0,
-        predictionStreak: 0,
-      },
+      changedPlayers: [
+        {
+          id: "socket-1",
+          name: "TestPlayer",
+          handSize: 5,
+          hasOpened: false,
+          melds: [],
+          isCurrentPlayer: true,
+          isConnected: true,
+          score: 0,
+          predictionStreak: 0,
+        },
+      ],
     }),
     getVersion: jest.fn().mockReturnValue(1),
     isPredictionRevealed: jest.fn().mockReturnValue(false),
@@ -239,8 +241,16 @@ export function createHandlerHarness(options: HandlerHarnessOptions = {}) {
 
   const broadcastGameState = (roomId: string) =>
     broadcaster.broadcastGameState(roomId);
-  const broadcastGameDelta = (roomId: string, actorPlayerId: string) =>
-    broadcaster.broadcastGameDelta(roomId, actorPlayerId);
+  const broadcastGameDelta = (
+    roomId: string,
+    actorPlayerId: string,
+    extraChangedPlayerIds: string[] = [],
+  ) =>
+    broadcaster.broadcastGameDelta(
+      roomId,
+      actorPlayerId,
+      extraChangedPlayerIds,
+    );
   const handleRoundEnd = (
     roomId: string,
     winnerId: string,
@@ -294,6 +304,8 @@ export function createHandlerHarness(options: HandlerHarnessOptions = {}) {
     turnDiagnostics,
     runAITurn: (roomId) => handlers.room.runAITurn(roomId),
     broadcastGameState,
+    publishTurnDeadline: (roomId: string) =>
+      broadcaster.publishTurnDeadline(roomId),
     handleRoundEnd,
   });
 

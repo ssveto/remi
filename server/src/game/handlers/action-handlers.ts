@@ -30,8 +30,15 @@ export interface ActionHandlerDeps {
   broadcaster: GameBroadcaster;
   getGameContext(socket: Socket, roomId?: string): GameContextResult;
   broadcastGameState(roomId: string): void;
-  /** Mid-turn patch: shared scalars + the acting player's public state. */
-  broadcastGameDelta(roomId: string, actorPlayerId: string): void;
+  /**
+   * Mid-turn patch: shared scalars + the public state of the acting player and
+   * of anyone else the action changed (e.g. the owner of a meld that grew).
+   */
+  broadcastGameDelta(
+    roomId: string,
+    actorPlayerId: string,
+    extraChangedPlayerIds?: string[],
+  ): void;
   /** Push the acting player's private hand after a delta-tracked action. */
   sendHandUpdate(roomId: string, playerId: string): void;
   handleRoundEnd(
@@ -360,7 +367,15 @@ export class ActionHandlers {
       return;
     }
 
-    this.deps.broadcastGameDelta(roomId!, playerId!);
+    // Adding to another player's meld changes that owner's public entry too, so
+    // the same patch must carry it: otherwise their board (and this client's
+    // copy of the meld) stays stale until the turn ends, and a second add to the
+    // same meld is validated against a meld without the first card.
+    this.deps.broadcastGameDelta(
+      roomId!,
+      playerId!,
+      data.meldOwner !== playerId ? [data.meldOwner] : [],
+    );
     this.deps.sendHandUpdate(roomId!, playerId!);
     this.succeed(reply, gameState!);
   }

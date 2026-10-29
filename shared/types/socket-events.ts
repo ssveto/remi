@@ -74,6 +74,10 @@ export const SocketEvent = {
   GAME_SYNC: "gameSync",
   GET_GAME_STATE: "getGameState",
   MELD_PHASE_SKIPPED: "meldPhaseSkipped",
+  // The current player did something, so the turn clock was restarted. Only the
+  // deadline is sent: re-broadcasting the whole state for a hand reorder or a
+  // chat line would be all cost and no information.
+  TURN_DEADLINE: "turnDeadline",
   GAME_OVER: "gameOver",
 
   PREDICT_WIN: "predictWin",
@@ -294,6 +298,20 @@ export interface MyHandUpdatePayload {
 }
 
 /**
+ * The turn clock was restarted (or cleared).
+ *
+ * Sent whenever the current player takes any action that does not itself
+ * broadcast state — reordering the hand, sending chat, a rejected move — so the
+ * countdown a player sees matches the deadline the server will enforce.
+ */
+export interface TurnDeadlinePayload {
+  /** Epoch ms, or null when the current turn has no timer. */
+  turnDeadline: number | null;
+  /** Server clock at send time, so the client can correct its own skew. */
+  serverTime: number;
+}
+
+/**
  * Atomic snapshot for a player: the public state and their own private hand,
  * built from the same server tick so they can never disagree.
  *
@@ -306,9 +324,10 @@ export interface GameSyncPayload {
 }
 
 /**
- * Partial public-state patch emitted for intermediate steps of a single player's
- * turn (currently only AI turns). It is applied on top of the client's last full
- * GAME_STATE_UPDATE; a full update is always emitted when the turn ends.
+ * Partial public-state patch emitted for intermediate steps of a turn (draw,
+ * lay melds, add to meld, AI sub-steps). It is applied on top of the client's
+ * last full GAME_STATE_UPDATE; a full update is always emitted when the turn
+ * ends.
  */
 export interface GameStateDelta {
   version: number;
@@ -318,8 +337,14 @@ export interface GameStateDelta {
   discardPileTop: CardData | null;
   discardCardDrawnId: string | null;
   jokerDiscardPending: boolean;
-  /** Public state of the player whose action produced this delta. */
-  changedPlayer: PlayerState;
+  /**
+   * Public state of every player this patch changed, the actor first.
+   *
+   * An add-to-meld changes two entries: the actor (its hand size) and the meld
+   * owner (its melds). Omitting the owner left the client validating the next
+   * add against a meld without the card that was just attached.
+   */
+  changedPlayers: PlayerState[];
   /** See {@link GameStateUpdate.turnDeadline}. */
   turnDeadline?: number;
   /** See {@link GameStateUpdate.serverTime}. */
@@ -510,6 +535,7 @@ export interface ServerToClientEvents {
   [SocketEvent.MY_HAND_UPDATE]: [payload: MyHandUpdatePayload];
   [SocketEvent.GAME_STATE_DELTA]: [delta: GameStateDelta];
   [SocketEvent.GAME_SYNC]: [payload: GameSyncPayload];
+  [SocketEvent.TURN_DEADLINE]: [payload: TurnDeadlinePayload];
   [SocketEvent.ROUND_STARTED]: [data: RoundStartedData];
   [SocketEvent.ROUND_ENDED]: [data: RoundEndedData];
   [SocketEvent.MELD_PHASE_SKIPPED]: [data: MeldPhaseSkippedData];

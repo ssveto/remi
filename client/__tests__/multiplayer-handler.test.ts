@@ -489,17 +489,19 @@ describe("MultiplayerHandler", () => {
         discardPileTop: null,
         discardCardDrawnId: null,
         jokerDiscardPending: false,
-        changedPlayer: {
-          id,
-          name: id === "player-1" ? "Alice" : "Bob",
-          handSize: 10,
-          hasOpened: true,
-          melds,
-          isCurrentPlayer: true,
-          isConnected: true,
-          score: 0,
-          predictionStreak: 0,
-        },
+        changedPlayers: [
+          {
+            id,
+            name: id === "player-1" ? "Alice" : "Bob",
+            handSize: 10,
+            hasOpened: true,
+            melds,
+            isCurrentPlayer: true,
+            isConnected: true,
+            score: 0,
+            predictionStreak: 0,
+          },
+        ],
       };
     }
 
@@ -543,6 +545,56 @@ describe("MultiplayerHandler", () => {
     });
   });
 
+  describe("turn deadline updates", () => {
+    type Listener = (...args: unknown[]) => void;
+
+    function registerHandlers() {
+      const handlers = new Map<string, Listener>();
+      h.networkManager.on = jest.fn((event: string, cb: Listener) => {
+        handlers.set(event, cb);
+        return h.networkManager;
+      });
+      h.gameScene.showConnectionOverlay = jest.fn();
+      h.gameScene.hideConnectionOverlay = jest.fn();
+      h.gameScene.scene = { start: jest.fn() };
+      (h.handler as any).setupEventListeners();
+      return handlers;
+    }
+
+    it("adopts a deadline restarted by an activity-only action", () => {
+      // The server restarts the clock on a hand reorder or a chat line and
+      // sends only the new deadline. The local countdown must adopt it, or it
+      // reaches zero while the server is still waiting for a move.
+      const handlers = registerHandlers();
+      const listener = handlers.get("turnDeadline");
+      expect(listener).toBeDefined();
+
+      listener!({
+        turnDeadline: 1_700_000_000_000,
+        serverTime: 1_699_999_000_000,
+      });
+
+      expect(h.gameScene.setTurnDeadline).toHaveBeenCalledWith(
+        1_700_000_000_000,
+        1_699_999_000_000,
+      );
+    });
+
+    it("clears the countdown when the server has no timer", () => {
+      const handlers = registerHandlers();
+
+      handlers.get("turnDeadline")!({
+        turnDeadline: null,
+        serverTime: 1_699_999_000_000,
+      });
+
+      expect(h.gameScene.setTurnDeadline).toHaveBeenCalledWith(
+        null,
+        1_699_999_000_000,
+      );
+    });
+  });
+
   describe("resync lock", () => {
     it("is released by a delta, not only by a full snapshot", () => {
       // A chain of bot turns emits deltas only. Holding the lock until a full
@@ -559,17 +611,19 @@ describe("MultiplayerHandler", () => {
         discardPileTop: null,
         discardCardDrawnId: null,
         jokerDiscardPending: false,
-        changedPlayer: {
-          id: "player-2",
-          name: "Bob",
-          handSize: 4,
-          hasOpened: true,
-          melds: [],
-          isCurrentPlayer: true,
-          isConnected: true,
-          score: 0,
-          predictionStreak: 0,
-        },
+        changedPlayers: [
+          {
+            id: "player-2",
+            name: "Bob",
+            handSize: 4,
+            hasOpened: true,
+            melds: [],
+            isCurrentPlayer: true,
+            isConnected: true,
+            score: 0,
+            predictionStreak: 0,
+          },
+        ],
       });
 
       expect((h.handler as any).actions.canAct).toBe(true);
@@ -586,16 +640,18 @@ describe("MultiplayerHandler", () => {
         discardPileTop: { id: "d1", suit: "SPADE", value: 9, isFaceUp: true },
         discardCardDrawnId: null,
         jokerDiscardPending: false,
-        changedPlayer: {
-          id: "player-2",
-          name: "Bob",
-          handSize: 4,
-          hasOpened: true,
-          melds: [[{ id: "m1", suit: "HEART", value: 10, isFaceUp: true }]],
-          isCurrentPlayer: true,
-          isConnected: true,
-          score: 0,
-        },
+        changedPlayers: [
+          {
+            id: "player-2",
+            name: "Bob",
+            handSize: 4,
+            hasOpened: true,
+            melds: [[{ id: "m1", suit: "HEART", value: 10, isFaceUp: true }]],
+            isCurrentPlayer: true,
+            isConnected: true,
+            score: 0,
+          },
+        ],
       };
 
       (h.handler as any).handleGameStateDelta(delta);
@@ -618,13 +674,13 @@ describe("MultiplayerHandler", () => {
       // The local hand survives a public delta.
       expect(state.myHand).toHaveLength(2);
 
-      // A delta only carries the acting player's melds, so only that player's
-      // visuals are rebuilt — not the whole table.
+      // A delta only carries the players it changed, so only their visuals are
+      // rebuilt — not the whole table.
       expect(
         h.gameScene.meldManager.updatePlayerFromServerState,
       ).toHaveBeenCalledWith(
         1,
-        delta.changedPlayer.melds,
+        delta.changedPlayers[0].melds,
         expect.any(Function),
       );
       expect(
@@ -634,7 +690,7 @@ describe("MultiplayerHandler", () => {
       // player-2 just opened -> meld view + indicator flash.
       expect(h.gameScene.meldManager.showOpponentMelds).toHaveBeenCalledWith(
         1,
-        delta.changedPlayer.melds,
+        delta.changedPlayers[0].melds,
       );
       expect(
         h.gameScene.playerIconManager.flashMeldIndicator,
@@ -643,12 +699,69 @@ describe("MultiplayerHandler", () => {
       expect(h.gameScene.setIsMyTurn).toHaveBeenCalledWith(false);
     });
 
+    it("applies another player's meld when the actor added a card to it", () => {
+      // Adding to an opponent's meld changes their entry, not just the actor's.
+      // If that entry is dropped, the client keeps the pre-add meld and rejects
+      // the second add as an invalid extension.
+      const meldCard = {
+        id: "m9",
+        suit: "HEART" as const,
+        value: 10,
+        isFaceUp: true,
+      };
+      (h.handler as any).handleGameStateDelta({
+        version: 6,
+        currentPlayerId: "player-1",
+        phase: "MELD",
+        drawPileSize: 40,
+        discardPileTop: null,
+        discardCardDrawnId: null,
+        jokerDiscardPending: false,
+        changedPlayers: [
+          {
+            id: "player-1",
+            name: "Alice",
+            handSize: 1,
+            hasOpened: true,
+            melds: [],
+            isCurrentPlayer: true,
+            isConnected: true,
+            score: 0,
+            predictionStreak: 0,
+          },
+          {
+            id: "player-2",
+            name: "Bob",
+            handSize: 3,
+            hasOpened: true,
+            melds: [[meldCard]],
+            isCurrentPlayer: false,
+            isConnected: true,
+            score: 0,
+            predictionStreak: 0,
+          },
+        ],
+      });
+
+      // Both entries are re-rendered incrementally.
+      expect(
+        h.gameScene.meldManager.updatePlayerFromServerState,
+      ).toHaveBeenCalledWith(0, [], expect.any(Function));
+      expect(
+        h.gameScene.meldManager.updatePlayerFromServerState,
+      ).toHaveBeenCalledWith(1, [[meldCard]], expect.any(Function));
+      // And the store now holds the owner's updated meld for local validation.
+      expect(h.handler.getServerState()!.players[1].melds).toEqual([
+        [meldCard],
+      ]);
+    });
+
     it("ignores deltas that arrive before any full state", () => {
       (h.handler as any).currentServerState = null;
       expect(() =>
         (h.handler as any).handleGameStateDelta({
           version: 1,
-          changedPlayer: { id: "player-2" },
+          changedPlayers: [{ id: "player-2" }],
         }),
       ).not.toThrow();
       expect(

@@ -11,6 +11,11 @@
 // starts a match — or the server says one already started — it hands the live
 // manager to the engine via `onStartGame`, and stops owning it.
 import "./lobby-screen.css";
+import {
+  createLoungeButton,
+  createLoungeModal,
+  type LoungeModal,
+} from "./lib/minigame/lounge-modal";
 import { GAME_CONFIG, type AIDifficulty } from "@shared/index";
 import { SocketEvent } from "@shared/types/socket-events";
 import type {
@@ -36,6 +41,8 @@ import {
   type LobbyPlayerRow,
 } from "./lib/lobby-roster";
 import { canAddBot, canStartGame } from "./lib/lobby-controls";
+import { buildRoomLink, roomInviteText } from "./lib/room-link";
+import { shareInvite } from "./lib/share";
 import { createChatMessages, type ChatMessages } from "./lib/chat-messages-dom";
 import { createChatWheel, type ChatWheel } from "./lib/chat-wheel-dom";
 import { enterImmersive } from "./lib/display-mode";
@@ -63,8 +70,11 @@ export interface LobbyScreen {
   /**
    * Show the lobby. Pass an existing manager to resume a live session (the
    * "Igraj opet" path); omit it to create a fresh connection.
+   *
+   * `joinRoomCode` comes from a shared link (`?room=ABC123`): the lobby opens on
+   * the join form with the code filled in, so the invite takes one tap.
    */
-  open(networkManager?: NetworkManager): void;
+  open(networkManager?: NetworkManager, joinRoomCode?: string | null): void;
   close(): void;
   applyTheme(): void;
   destroy(): void;
@@ -127,6 +137,13 @@ export function createLobbyScreen(callbacks: LobbyCallbacks): LobbyScreen {
   /** True once ownership of the manager went to the game scene. */
   let handedOff = false;
   let transitioning = false;
+  /**
+   * Room code from a shared link, consumed once the lobby can act on it.
+   *
+   * Held rather than used immediately because opening may still be waiting on a
+   * session restore, and a join must not race that.
+   */
+  let pendingRoomCode: string | null = null;
 
   let chatWheel: ChatWheel | null = null;
   let voiceManager: VoiceClipManager | null = null;
@@ -171,7 +188,18 @@ export function createLobbyScreen(callbacks: LobbyCallbacks): LobbyScreen {
     else body.append(buildPublic());
   }
 
+  /**
+   * The waiting-room mini-game.
+   *
+   * Created on first open and kept for the life of the lobby, so reopening it
+   * does not rebuild the canvas. `close` on state change matters: the overlay
+   * is appended to `document.body`, so leaving the waiting room would otherwise
+   * leave it floating over whatever comes next.
+   */
+  let lounge: LoungeModal | null = null;
+
   function setState(next: LobbyState): void {
+    if (next !== "waiting") lounge?.close();
     if (state === "public" && next !== "public") {
       // Leaving the browse list stops the lobby-room subscription.
       networkManager?.leaveLobby();
@@ -323,6 +351,23 @@ export function createLobbyScreen(callbacks: LobbyCallbacks): LobbyScreen {
     return wrap;
   }
 
+  /**
+   * Open the join form with a room code from a shared link filled in.
+   *
+   * A restore of an old session is abandoned first: the player followed an
+   * invite, so that is the room they mean, not the one they left yesterday.
+   */
+  function prefillJoin(roomCode: string): void {
+    cancelRestore();
+    currentRoomId = null;
+    setState("join");
+    const input = body?.querySelector<HTMLInputElement>("#roomCodeInput");
+    if (input) {
+      input.value = roomCode;
+      showMessage("Uđi u sobu da se pridružiš.", 3000);
+    }
+  }
+
   function handleJoinRoom(
     codeInput: HTMLInputElement,
     nameInput: HTMLInputElement,
@@ -342,6 +387,28 @@ export function createLobbyScreen(callbacks: LobbyCallbacks): LobbyScreen {
     cancelRestore();
     networkManager?.joinRoom(roomCode, playerName);
     showMessage("Pridružujem se...");
+  }
+
+  /** Share this room's link, falling back to copying it. */
+  async function handleShareLink(roomCode: string): Promise<void> {
+    const outcome = await shareInvite({
+      title: "Remi",
+      text: roomInviteText(roomCode),
+      // Origin at call time: the app can be served from any host (local,
+      // preview, production) and the link must point at the one in use.
+      url: buildRoomLink(window.location.origin, roomCode),
+    });
+
+    showMessage(
+      outcome === "shared"
+        ? "Link poslan!"
+        : outcome === "copied"
+          ? "Link je kopiran!"
+          : outcome === "cancelled"
+            ? ""
+            : "Kopiraj kod i pošalji ga prijatelju.",
+      outcome === "cancelled" ? 0 : 2000,
+    );
   }
 
   function validName(playerName: string): boolean {
@@ -380,9 +447,27 @@ export function createLobbyScreen(callbacks: LobbyCallbacks): LobbyScreen {
       void navigator.clipboard?.writeText(currentRoomId);
       showMessage("Kod je kopiran!", 1500);
     });
-    codeBox.append(copy);
+
+    // A link beats the bare code: one tap in the chat app the invite is already
+    // in, instead of "find the site, find the join form, type these 6 letters".
+    const share = el("button", "lobby-btn lobby-btn--small", "🔗 Pošalji link");
+    share.type = "button";
+    share.addEventListener("click", () => {
+      if (!currentRoomId) return;
+      void handleShareLink(currentRoomId);
+    });
+
+    codeBox.append(copy, share);
     side.append(codeBox);
-    side.append(el("p", "lobby-hint", "Podijeli ovaj kod sa prijateljima!"));
+
+    // Something to do while the room fills. Rebuilt with the rest of the body on
+    // every render, so the handler always points at the live modal instance.
+    side.append(
+      createLoungeButton(() => {
+        if (!lounge) lounge = createLoungeModal();
+        lounge.open();
+      }),
+    );
 
     // --- host controls ---
     const isHost = lastPlayers.some(
@@ -883,6 +968,8 @@ export function createLobbyScreen(callbacks: LobbyCallbacks): LobbyScreen {
     // events (ROOM_UPDATED / GAME_STATE_UPDATE) that can land after the player
     // already pressed "Nazad", and it used to open the game over the menu.
     if (!root || transitioning || !networkManager) return;
+    // The table is taking over; the overlay must not survive the handoff.
+    lounge?.close();
     transitioning = true;
     handedOff = true;
 
@@ -940,8 +1027,9 @@ export function createLobbyScreen(callbacks: LobbyCallbacks): LobbyScreen {
   return {
     isOpen: (): boolean => root !== null,
 
-    open(existingManager?: NetworkManager): void {
+    open(existingManager?: NetworkManager, joinRoomCode?: string | null): void {
       if (root) return;
+      pendingRoomCode = joinRoomCode ?? null;
       savedName = getCachedDisplayName();
       root = buildChrome();
       document.body.append(root);
@@ -976,6 +1064,14 @@ export function createLobbyScreen(callbacks: LobbyCallbacks): LobbyScreen {
         restoreSession(networkManager);
       }
 
+      // A shared link wins over the main menu: open the join form with the code
+      // in place. It is not auto-joined, because the server needs a name and the
+      // player should see which room they are entering.
+      if (pendingRoomCode) {
+        prefillJoin(pendingRoomCode);
+        pendingRoomCode = null;
+      }
+
       window.addEventListener("keydown", onKeyDown);
 
       // Refine the name from the account when the request lands. The field is
@@ -1001,6 +1097,8 @@ export function createLobbyScreen(callbacks: LobbyCallbacks): LobbyScreen {
       restoreGeneration++;
       clearSessionRestoreTimer();
       unmountWaitingChat();
+      lounge?.destroy();
+      lounge = null;
       chatMessages?.destroy();
       chatMessages = null;
 
