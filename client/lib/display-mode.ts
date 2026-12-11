@@ -58,11 +58,14 @@ export function detectDisplayEnv(
 }
 
 type FullscreenDocument = Document & {
+  fullscreenEnabled?: boolean;
+  webkitFullscreenEnabled?: boolean;
   webkitFullscreenElement?: Element | null;
   webkitExitFullscreen?: () => Promise<void> | void;
 };
 
 type FullscreenElement = HTMLElement & {
+  requestFullscreen?: (options?: FullscreenOptions) => Promise<void> | void;
   webkitRequestFullscreen?: () => Promise<void> | void;
 };
 
@@ -128,6 +131,23 @@ export function isFullscreenDisplay(): boolean {
   return matchesDisplayMode("fullscreen");
 }
 
+function hasFullscreenApiSupport(): boolean {
+  if (typeof document === "undefined") return false;
+  const doc = document as FullscreenDocument;
+  const el = doc.documentElement as FullscreenElement | undefined;
+  const hasRequest =
+    typeof el?.requestFullscreen === "function" ||
+    typeof el?.webkitRequestFullscreen === "function";
+  if (!hasRequest) return false;
+  if (
+    doc.fullscreenEnabled === false ||
+    doc.webkitFullscreenEnabled === false
+  ) {
+    return false;
+  }
+  return true;
+}
+
 /** Detect the runtime environment, including iOS-standalone and the API check. */
 export function readDisplayEnvironment(input?: DetectionInput): DisplayEnv {
   const hasWindow = typeof window !== "undefined";
@@ -143,9 +163,7 @@ export function readDisplayEnvironment(input?: DetectionInput): DisplayEnv {
     },
   );
   return detectDisplayEnv(install, {
-    hasFullscreenApi:
-      typeof document !== "undefined" &&
-      typeof document.documentElement?.requestFullscreen === "function",
+    hasFullscreenApi: hasFullscreenApiSupport(),
   });
 }
 
@@ -181,6 +199,41 @@ function lockLandscape(): void {
  * Returns true when a request was issued. False means the platform is not
  * mobile, offered no Fullscreen API (iOS), or the call threw synchronously.
  */
+function requestElementFullscreen(lockMobileLandscape: boolean): boolean {
+  if (typeof document === "undefined") return false;
+  const el = document.documentElement as FullscreenElement;
+  const stdRequest = el.requestFullscreen?.bind(el);
+  const webkitRequest = el.webkitRequestFullscreen?.bind(el);
+  if (!stdRequest && !webkitRequest) return false;
+
+  const afterEnter = lockMobileLandscape ? lockLandscape : () => {};
+
+  const invoke = (): Promise<void> | void => {
+    if (stdRequest) {
+      try {
+        return stdRequest({ navigationUI: "hide" });
+      } catch {
+        return stdRequest();
+      }
+    }
+    return webkitRequest!();
+  };
+
+  try {
+    const result = invoke();
+    if (result && typeof result.then === "function") {
+      void result.then(afterEnter).catch(() => {
+        /* denied (e.g. no gesture) — the button stays available */
+      });
+    } else {
+      afterEnter();
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function enterImmersive(): boolean {
   if (typeof document === "undefined") return false;
   if (!readDisplayEnvironment().isMobile) return false;
@@ -192,24 +245,26 @@ export function enterImmersive(): boolean {
     return true;
   }
 
-  const el = document.documentElement as FullscreenElement;
-  const request =
-    el.requestFullscreen?.bind(el) ?? el.webkitRequestFullscreen?.bind(el);
-  if (!request) return false;
+  return requestElementFullscreen(true);
+}
 
-  try {
-    const result = request();
-    if (result && typeof result.then === "function") {
-      void result.then(lockLandscape).catch(() => {
-        /* denied (e.g. no gesture) — the button stays available */
-      });
-    } else {
-      lockLandscape();
-    }
+/**
+ * Toggle fullscreen on any platform that supports the Fullscreen API (desktop
+ * or mobile). Must be called synchronously from a user gesture.
+ */
+export function toggleFullscreen(): boolean {
+  if (typeof document === "undefined") return false;
+  if (isFullscreen()) {
+    exitImmersive();
     return true;
-  } catch {
-    return false;
   }
+  const env = readDisplayEnvironment();
+  if (!env.canFullscreen) return false;
+  if (isFullscreenDisplay()) {
+    if (env.isMobile) lockLandscape();
+    return true;
+  }
+  return requestElementFullscreen(env.isMobile);
 }
 
 /** Leave fullscreen, if we are in it. */
@@ -231,14 +286,25 @@ export function exitImmersive(): void {
  */
 export function onDisplayChange(handler: () => void): () => void {
   if (typeof window === "undefined") return () => {};
+  const doc = typeof document !== "undefined" ? document : null;
   window.addEventListener("resize", handler, { passive: true });
   window.addEventListener("orientationchange", handler, { passive: true });
   window.addEventListener("fullscreenchange", handler);
   window.addEventListener("webkitfullscreenchange", handler as EventListener);
-  let media: MediaQueryList | null = null;
+  doc?.addEventListener?.("fullscreenchange", handler);
+  doc?.addEventListener?.("webkitfullscreenchange", handler as EventListener);
+  const vv = window.visualViewport;
+  vv?.addEventListener?.("resize", handler);
+
+  const mediaQueries: MediaQueryList[] = [];
   if (typeof window.matchMedia === "function") {
-    media = window.matchMedia("(display-mode: standalone)");
-    media.addEventListener("change", handler);
+    for (const mode of ["standalone", "fullscreen"]) {
+      const m = window.matchMedia(`(display-mode: ${mode})`);
+      if (typeof m?.addEventListener === "function") {
+        m.addEventListener("change", handler);
+        mediaQueries.push(m);
+      }
+    }
   }
   return () => {
     window.removeEventListener("resize", handler);
@@ -248,6 +314,14 @@ export function onDisplayChange(handler: () => void): () => void {
       "webkitfullscreenchange",
       handler as EventListener,
     );
-    media?.removeEventListener("change", handler);
+    doc?.removeEventListener?.("fullscreenchange", handler);
+    doc?.removeEventListener?.(
+      "webkitfullscreenchange",
+      handler as EventListener,
+    );
+    vv?.removeEventListener?.("resize", handler);
+    for (const m of mediaQueries) {
+      m.removeEventListener("change", handler);
+    }
   };
 }

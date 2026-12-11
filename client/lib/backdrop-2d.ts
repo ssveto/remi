@@ -25,7 +25,7 @@ import {
   rgbaCss,
 } from "./palette";
 import { themeIdentity, type Ambience } from "./theme-identity";
-import { decorBudgetFactor } from "./utils";
+import { decorBudgetFactor, devicePerfTier } from "./utils";
 import type { Pt } from "./pen";
 
 /**
@@ -158,7 +158,7 @@ export function createBackdrop2D(
   // First child: Phaser appends its canvas after this, so it paints on top.
   host.prepend(canvas);
 
-  const ctx = canvas.getContext("2d");
+  const ctx = canvas.getContext("2d", { alpha: false });
   if (!ctx) throw new Error("2D canvas unavailable");
 
   const reducedMotion =
@@ -192,6 +192,67 @@ export function createBackdrop2D(
   let lastFrame = 0;
   let destroyed = false;
   let running = false;
+  let visible = true;
+  let wantedRunning = false;
+
+  // Cached per-theme / per-size painting state so paintFrame avoids allocating
+  // gradients, colour strings, and DOM style mutations every frame.
+  let baseGradient: CanvasGradient | null = null;
+  let starColorCss = hex(mix(0xffffff, accent, 0.3));
+  let moodColorCss = hex(accent);
+  let glowSprite: OffscreenCanvas | null = null;
+  let glowSpriteAccent = -1;
+
+  function rebuildThemeCaches(): void {
+    starColorCss = hex(mix(0xffffff, accent, 0.3));
+    moodColorCss = hex(moodSpecColor);
+    canvas.style.backgroundColor = hex(mix(palette.base, accent, 0.07));
+    rebuildBaseGradient();
+    rebuildGlowSprite();
+  }
+
+  function rebuildBaseGradient(): void {
+    if (width <= 0 || height <= 0) {
+      baseGradient = null;
+      return;
+    }
+    const gradient = ctx!.createLinearGradient(0, 0, 0, height);
+    gradient.addColorStop(0, hex(mix(palette.base, accent, 0.1)));
+    gradient.addColorStop(0.55, hex(mix(palette.base, accent, 0.32)));
+    gradient.addColorStop(1, hex(mix(palette.base, accent, 0.06)));
+    baseGradient = gradient;
+  }
+
+  function rebuildGlowSprite(): void {
+    if (typeof OffscreenCanvas === "undefined") {
+      glowSprite = null;
+      return;
+    }
+    if (glowSprite && glowSpriteAccent === accent) return;
+    const size = 256;
+    const offscreen = new OffscreenCanvas(size, size);
+    const octx = offscreen.getContext("2d");
+    if (!octx) {
+      glowSprite = null;
+      return;
+    }
+    const radius = size / 2;
+    const glow = octx.createRadialGradient(
+      radius,
+      radius,
+      0,
+      radius,
+      radius,
+      radius,
+    );
+    glow.addColorStop(0, rgbaCss(accent, 0.45));
+    glow.addColorStop(0.45, rgbaCss(accent, 0.14));
+    glow.addColorStop(1, "rgba(0, 0, 0, 0)");
+    octx.fillStyle = glow;
+    octx.fillRect(0, 0, size, size);
+    glowSprite = offscreen;
+    glowSpriteAccent = accent;
+  }
 
   // ── Scene construction ────────────────────────────────────────────────────
 
@@ -279,17 +340,17 @@ export function createBackdrop2D(
   // ── Painting ──────────────────────────────────────────────────────────────
 
   function paintBase(): void {
-    // Vertical gradient: dark at the edges, accent-tinted through the middle.
-    const gradient = ctx!.createLinearGradient(0, 0, 0, height);
-    gradient.addColorStop(0, hex(mix(palette.base, accent, 0.1)));
-    gradient.addColorStop(0.55, hex(mix(palette.base, accent, 0.32)));
-    gradient.addColorStop(1, hex(mix(palette.base, accent, 0.06)));
-    ctx!.fillStyle = gradient;
+    if (!baseGradient) rebuildBaseGradient();
+    if (baseGradient) {
+      ctx!.fillStyle = baseGradient;
+    } else {
+      const gradient = ctx!.createLinearGradient(0, 0, 0, height);
+      gradient.addColorStop(0, hex(mix(palette.base, accent, 0.1)));
+      gradient.addColorStop(0.55, hex(mix(palette.base, accent, 0.32)));
+      gradient.addColorStop(1, hex(mix(palette.base, accent, 0.06)));
+      ctx!.fillStyle = gradient;
+    }
     ctx!.fillRect(0, 0, width, height);
-
-    // The page behind the canvas matches the darkest stop, so any area the
-    // canvas does not cover never flashes a different colour.
-    canvas.style.backgroundColor = hex(mix(palette.base, accent, 0.07));
   }
 
   function paintGlow(t: number): void {
@@ -304,6 +365,13 @@ export function createBackdrop2D(
     const cy = height * 0.42;
     const radius = size / 2;
 
+    if (glowSprite) {
+      ctx!.globalAlpha = alpha;
+      ctx!.drawImage(glowSprite, cx - radius, cy - radius, size, size);
+      ctx!.globalAlpha = 1;
+      return;
+    }
+
     const glow = ctx!.createRadialGradient(cx, cy, 0, cx, cy, radius);
     glow.addColorStop(0, rgbaCss(accent, 0.45 * alpha));
     glow.addColorStop(0.45, rgbaCss(accent, 0.14 * alpha));
@@ -313,9 +381,9 @@ export function createBackdrop2D(
   }
 
   function paintStars(t: number): void {
-    const starColor = mix(0xffffff, accent, 0.3);
     // Fade the field out as the backdrop goes light, so it doesn't wash out.
     const layerAlpha = 1 - lightAmount * 0.9;
+    ctx!.fillStyle = starColorCss;
 
     for (const s of stars) {
       const twinkle = 0.5 - 0.5 * Math.cos(t * s.twinkleSpeed + s.twinklePhase);
@@ -333,7 +401,6 @@ export function createBackdrop2D(
         parallax.y * BACKDROP_MOTION.starParallax * s.depth;
 
       ctx!.globalAlpha = alpha * layerAlpha;
-      ctx!.fillStyle = hex(starColor);
       ctx!.beginPath();
       ctx!.arc(x, y, s.radius, 0, Math.PI * 2);
       ctx!.fill();
@@ -342,6 +409,10 @@ export function createBackdrop2D(
   }
 
   function paintParticles(dt: number, t: number): void {
+    ctx!.fillStyle = moodColorCss;
+    ctx!.strokeStyle = moodColorCss;
+    ctx!.lineWidth = 1.5;
+
     for (const p of particles) {
       p.nx = (((p.nx + p.vx * dt) % 1) + 1) % 1;
       if (p.wrap === "xy") {
@@ -375,12 +446,9 @@ export function createBackdrop2D(
       }
 
       ctx!.globalAlpha = alpha;
-      ctx!.fillStyle = hex(moodSpecColor);
 
       switch (p.shape) {
         case "ring":
-          ctx!.strokeStyle = hex(moodSpecColor);
-          ctx!.lineWidth = 1.5;
           ctx!.beginPath();
           ctx!.arc(x, y, p.radius, 0, Math.PI * 2);
           ctx!.stroke();
@@ -413,7 +481,6 @@ export function createBackdrop2D(
 
   function paintFrame(t: number, dt: number, now: number): void {
     ctx!.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx!.clearRect(0, 0, width, height);
     paintBase();
     paintGlow(t);
     paintStars(t);
@@ -427,6 +494,11 @@ export function createBackdrop2D(
 
   function loop(now: number): void {
     if (destroyed || !running) return;
+    // Cap decorative rendering around 60fps on 120/144Hz displays.
+    if (lastFrame > 0 && now - lastFrame < 14.5) {
+      raf = requestAnimationFrame(loop);
+      return;
+    }
     const dt = lastFrame ? Math.min((now - lastFrame) / 1000, 0.05) : 0.016;
     lastFrame = now;
     elapsed += dt;
@@ -442,7 +514,7 @@ export function createBackdrop2D(
   }
 
   function start(): void {
-    if (destroyed || running) return;
+    if (destroyed || running || !visible) return;
     running = true;
     lastFrame = 0;
     if (reducedMotion) {
@@ -464,22 +536,26 @@ export function createBackdrop2D(
 
   const onVisibility = (): void => {
     if (document.hidden) stop();
-    else if (!destroyed) start();
+    else if (!destroyed && visible && wantedRunning) start();
   };
   document.addEventListener("visibilitychange", onVisibility);
 
   // ── Public API ────────────────────────────────────────────────────────────
 
   function applySize(): void {
-    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const tier = devicePerfTier();
+    const maxDpr = tier === "low" ? 1 : tier === "mid" ? 1.5 : 2;
+    dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
     canvas.width = Math.max(1, Math.round(width * dpr));
     canvas.height = Math.max(1, Math.round(height * dpr));
+    rebuildBaseGradient();
     overlay?.resize?.(width, height);
     paintFrame(elapsed, 0, performance.now());
   }
 
   buildStars();
   buildParticles();
+  rebuildThemeCaches();
   width = window.innerWidth;
   height = window.innerHeight;
   applySize();
@@ -497,6 +573,7 @@ export function createBackdrop2D(
       lightAmount = getLightModeAmount();
       // Recipes depend on the theme's ambience and accent, so rebuild them.
       buildParticles();
+      rebuildThemeCaches();
       paintFrame(elapsed, 0, performance.now());
     },
 
@@ -509,16 +586,19 @@ export function createBackdrop2D(
     },
 
     setRunning(next: boolean): void {
+      wantedRunning = next;
       if (next) start();
       else stop();
     },
 
-    setVisible(visible: boolean): void {
-      canvas.style.display = visible ? "block" : "none";
-      if (!visible) {
+    setVisible(nextVisible: boolean): void {
+      visible = nextVisible;
+      canvas.style.display = nextVisible ? "block" : "none";
+      if (!nextVisible) {
         stop();
         return;
       }
+      wantedRunning = true;
       start();
       // Paint one frame now instead of waiting for the next rAF: the menu chrome
       // fades back in immediately after a match, and without this the canvas

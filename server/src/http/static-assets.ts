@@ -52,17 +52,20 @@ const PRECOMPRESSIBLE_EXTS = new Set([
   ".xml",
 ]);
 
+const NO_CACHE_FILES = new Set(["index.html", "sw.js", "manifest.json"]);
+
 /**
  * Cache policy for the built client.
  *
  * `/build/*` filenames are content-hashed by Vite, so they can be immutable.
- * Everything else (public/ images, fonts, audio) keeps a fixed path and must
- * revalidate — a cheap 304 rather than a stale asset.
+ * `index.html`, `sw.js`, and `manifest.json` must not be cached stale, and
+ * everything else (public/ images, fonts, audio) keeps a fixed path and
+ * revalidates — a cheap 304 rather than a stale asset.
  */
 export function setClientCacheHeaders(res: Response, filePath: string): void {
   if (filePath.includes(`${path.sep}build${path.sep}`)) {
     res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
-  } else if (filePath.endsWith("index.html")) {
+  } else if (NO_CACHE_FILES.has(path.basename(filePath))) {
     res.setHeader("Cache-Control", "no-cache");
   } else {
     res.setHeader("Cache-Control", "public, max-age=86400, must-revalidate");

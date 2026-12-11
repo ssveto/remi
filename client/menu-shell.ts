@@ -45,6 +45,8 @@ export interface MenuShellActions {
   google: () => void;
   devLogin: () => void;
   logout: () => void;
+  /** Install prompt or iOS install guide. */
+  install?: () => void;
 }
 
 export interface TitleRect {
@@ -80,6 +82,8 @@ export interface MenuShell {
   setVisitStreak(streak: number | null): void;
   /** Reveals the theme control; disables nothing (clicks are queued). */
   setGameReady(ready: boolean): void;
+  /** Show or hide the bottom-right PWA install pill. */
+  setInstallVisible(visible: boolean): void;
   /** Clear the "waiting" state painted on a clicked button. */
   clearPending(): void;
   /** Title bounding box in CSS px, for aligning the Phaser face. */
@@ -160,6 +164,7 @@ interface Elements {
   settingsBadge: HTMLElement;
   rules: HTMLButtonElement;
   theme: HTMLButtonElement;
+  install: HTMLButtonElement;
   avatarImg: HTMLImageElement;
   avatarDefault: HTMLImageElement;
   avatarInitial: HTMLElement;
@@ -234,7 +239,8 @@ export function createMenuShell(): MenuShell {
     const flow = Array.from(root.children).filter(
       (child): child is HTMLElement =>
         child instanceof HTMLElement &&
-        !child.classList.contains("shell-theme"),
+        !child.classList.contains("shell-theme") &&
+        !child.classList.contains("shell-install"),
     );
     const first = flow[0];
     const last = flow[flow.length - 1];
@@ -247,26 +253,40 @@ export function createMenuShell(): MenuShell {
       paddingTop +
       currentLift;
 
-    // The theme button is pinned to the bottom-left. Only lift when a control
-    // actually collides with it: rows are full-width containers and the two
-    // button columns sit at different heights, so a bounding-box union reports
-    // collisions that are not there and shoves a centred stack to the top.
+    // The theme and install buttons are pinned to the bottom corners. Only lift
+    // when a flow control actually collides with them.
     const theme = els.theme.getBoundingClientRect();
+    const installRect = !els.install.hidden
+      ? els.install.getBoundingClientRect()
+      : null;
     const collides = Array.from(root.querySelectorAll("button")).some((btn) => {
-      if (btn.classList.contains("shell-theme")) return false;
+      if (
+        btn.classList.contains("shell-theme") ||
+        btn.classList.contains("shell-install")
+      ) {
+        return false;
+      }
       const r = btn.getBoundingClientRect();
       if (r.width === 0) return false;
       const top = r.top + currentLift;
       const bottom = r.bottom + currentLift;
-      return (
+      const hitsTheme =
         r.right > theme.left &&
         r.left < theme.right &&
         bottom > theme.top &&
-        top < theme.bottom
-      );
+        top < theme.bottom;
+      const hitsInstall =
+        installRect !== null &&
+        r.right > installRect.left &&
+        r.left < installRect.right &&
+        bottom > installRect.top &&
+        top < installRect.bottom;
+      return hitsTheme || hitsInstall;
     });
+    const obstacleTop =
+      installRect && installRect.top < theme.top ? installRect.top : theme.top;
     const bottomNeed = collides
-      ? last.getBoundingClientRect().bottom + currentLift - (theme.top - 8)
+      ? last.getBoundingClientRect().bottom + currentLift - (obstacleTop - 8)
       : 0;
 
     // Short landscape: height is the scarce dimension, so centre instead.
@@ -446,8 +466,24 @@ export function createMenuShell(): MenuShell {
       const themeBtn = createShellButton("🎨 Tema", "shell-theme", () =>
         actions?.theme(),
       );
+      const installBtn = createShellButton(
+        "📲 Instaliraj",
+        "shell-install",
+        () => actions?.install?.(),
+      );
+      installBtn.setAttribute("aria-label", "Instaliraj aplikaciju");
+      installBtn.hidden = true;
 
-      host.append(title, subtitle, rule, eyeGap, grid, secondary, themeBtn);
+      host.append(
+        title,
+        subtitle,
+        rule,
+        eyeGap,
+        grid,
+        secondary,
+        themeBtn,
+        installBtn,
+      );
       host.hidden = false;
       // Seed from the stored token before the first paint. A player who logged
       // in on an earlier visit is signed in from this frame on, so the avatar
@@ -476,6 +512,7 @@ export function createMenuShell(): MenuShell {
         settingsBadge,
         rules: rulesBtn,
         theme: themeBtn,
+        install: installBtn,
         avatarImg,
         avatarDefault,
         avatarInitial,
@@ -580,6 +617,12 @@ export function createMenuShell(): MenuShell {
       gameReady = ready;
       if (!els) return;
       els.root.dataset.gameReady = ready ? "1" : "0";
+    },
+
+    setInstallVisible(visible: boolean): void {
+      if (!els) return;
+      els.install.hidden = !visible;
+      scheduleLift();
     },
 
     clearPending(): void {

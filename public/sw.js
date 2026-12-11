@@ -29,6 +29,7 @@ const SHELL_URLS = [
   "/manifest.json",
   "/assets/icons/icon-192.png",
   "/assets/icons/icon-512.png",
+  "/assets/icons/icon-512-maskable.png",
   "/assets/icons/apple-touch-icon.png",
   // The three weights the menu paints with. The others load on demand.
   "/assets/fonts/Outfit-400.woff2",
@@ -97,6 +98,36 @@ self.addEventListener("activate", (event) => {
  */
 const CACHE_ENGINE_MESSAGE = "remi:cache-engine";
 
+/**
+ * Remove stale hashed siblings of a newly cached `/build/<prefix>-<hash>.<ext>`
+ * asset so repeated deploys do not accumulate old chunks in ASSET_CACHE.
+ */
+async function pruneSupersededBuildEntries(cache, pathname) {
+  const match = /^\/build\/(.+)-[A-Za-z0-9_-]+\.([a-z0-9]+)$/.exec(pathname);
+  if (!match) return;
+  const [, prefix, ext] = match;
+  const keys = await cache.keys();
+  const prefixPath = `/build/${prefix}-`;
+  const suffix = `.${ext}`;
+  await Promise.all(
+    keys.map((req) => {
+      try {
+        const keyPath = new URL(req.url).pathname;
+        if (
+          keyPath !== pathname &&
+          keyPath.startsWith(prefixPath) &&
+          keyPath.endsWith(suffix)
+        ) {
+          return cache.delete(req);
+        }
+      } catch {
+        /* ignore malformed request url */
+      }
+      return null;
+    }),
+  );
+}
+
 self.addEventListener("message", (event) => {
   const data = event.data;
   if (!data || data.type !== CACHE_ENGINE_MESSAGE) return;
@@ -115,6 +146,9 @@ self.addEventListener("message", (event) => {
             // was just downloaded".
             if (await cache.match(url)) return;
             await cache.add(url);
+            if (url.startsWith("/build/")) {
+              await pruneSupersededBuildEntries(cache, url);
+            }
           } catch {
             /* one asset failing must not abort the batch */
           }
@@ -146,22 +180,30 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
+  if (url.pathname === "/manifest.json") {
+    event.respondWith(staleWhileRevalidate(request, SHELL_CACHE, event));
+    return;
+  }
+
   if (isImmutableAsset(url)) {
-    event.respondWith(cacheFirst(request, ASSET_CACHE));
+    event.respondWith(cacheFirst(request, ASSET_CACHE, url.pathname));
     return;
   }
 
   if (isMutableAsset(url)) {
-    event.respondWith(staleWhileRevalidate(request, ASSET_CACHE));
+    event.respondWith(staleWhileRevalidate(request, ASSET_CACHE, event));
   }
 });
 
 async function handleNavigation(request) {
   try {
     const response = await fetch(request);
-    // Keep the newest shell so the next offline open uses it.
-    const cache = await caches.open(SHELL_CACHE);
-    cache.put("/", response.clone());
+    // Only cache healthy HTML responses so an upstream 502/503 never
+    // overwrites the working offline shell.
+    if (response.ok) {
+      const cache = await caches.open(SHELL_CACHE);
+      await cache.put("/", response.clone());
+    }
     return response;
   } catch {
     const cached = await caches.match("/", { cacheName: SHELL_CACHE });
@@ -176,28 +218,35 @@ async function handleNavigation(request) {
   }
 }
 
-async function cacheFirst(request, cacheName) {
+async function cacheFirst(request, cacheName, pathname) {
   const cached = await caches.match(request, { cacheName });
   if (cached) return cached;
 
   const response = await fetch(request);
   if (response.ok) {
     const cache = await caches.open(cacheName);
-    cache.put(request, response.clone());
+    await cache.put(request, response.clone());
+    if (pathname && pathname.startsWith("/build/")) {
+      await pruneSupersededBuildEntries(cache, pathname);
+    }
   }
   return response;
 }
 
-async function staleWhileRevalidate(request, cacheName) {
+async function staleWhileRevalidate(request, cacheName, event) {
   const cache = await caches.open(cacheName);
   const cached = await cache.match(request);
 
   const network = fetch(request)
-    .then((response) => {
-      if (response.ok) cache.put(request, response.clone());
+    .then(async (response) => {
+      if (response.ok) await cache.put(request, response.clone());
       return response;
     })
     .catch(() => null);
+
+  if (event && typeof event.waitUntil === "function") {
+    event.waitUntil(network);
+  }
 
   // Serve immediately if we have anything; the refresh lands for next time.
   return cached ?? (await network) ?? Response.error();

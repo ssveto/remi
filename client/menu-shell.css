@@ -547,6 +547,46 @@
   background: color-mix(in srgb, var(--btn) 30%, rgba(0, 0, 0, 0.8));
 }
 
+.shell-install {
+  --btn: var(--shell-secondary);
+
+  position: absolute;
+  right: calc(env(safe-area-inset-right, 0px) + 18px);
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 24px);
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  width: auto;
+  min-height: 46px;
+  padding: 0 18px;
+
+  border: 3px solid color-mix(in srgb, var(--btn) 90%, transparent);
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.8);
+  color: #ffffff;
+  font: inherit;
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-shadow: 0 2px 4px rgba(0, 0, 0, 0.5);
+  cursor: pointer;
+  box-shadow:
+    0 0 0 2px color-mix(in srgb, var(--btn) 20%, transparent),
+    0 0 0 4px color-mix(in srgb, var(--btn) 10%, transparent),
+    0 0 18px color-mix(in srgb, var(--btn) 16%, transparent),
+    0 6px 18px rgba(0, 0, 0, 0.45);
+  transition:
+    transform 120ms ease,
+    background-color 140ms ease;
+}
+
+.shell-install:hover {
+  transform: scale(1.05);
+  background: color-mix(in srgb, var(--btn) 30%, rgba(0, 0, 0, 0.8));
+}
+
 /* --- narrow screens ------------------------------------------------------- */
 
 @media (max-width: 720px) {
@@ -600,11 +640,13 @@
   #menu-shell,
   .shell-btn,
   .shell-theme,
+  .shell-install,
   .shell-avatar {
     transition: none;
   }
   .shell-btn:hover:not(:disabled),
-  .shell-theme:hover {
+  .shell-theme:hover,
+  .shell-install:hover {
     transform: none;
   }
   .shell-avatar:hover {

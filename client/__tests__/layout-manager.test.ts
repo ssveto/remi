@@ -217,4 +217,69 @@ describe("LayoutManager", () => {
     expect(slots.totalWidth).toBe(cardWidth + 13 * handGap);
     expect(slots.totalWidth).toBeLessThanOrEqual(safeZone.width);
   });
+
+  it("handles 20:9 phone, 4:3 tablet, 4K, and short browser-bar viewports cleanly", () => {
+    installBrowserGlobals(
+      "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Mobile Safari/537.36",
+      5,
+    );
+    const phone = new LayoutManager(844, 390, 0.4396).getMetrics();
+    expect(phone.isMobile).toBe(true);
+    expect(phone.isTouchLayout).toBe(true);
+    expect(phone.safeZone.width).toBeGreaterThan(0);
+    expect(phone.safeZone.height).toBeGreaterThan(0);
+
+    const shortPhone = new LayoutManager(844, 310, 0.4396).getMetrics();
+    expect(shortPhone.cardHeight).toBeLessThan(phone.cardHeight);
+    expect(shortPhone.safeZone.top).toBeLessThan(shortPhone.safeZone.bottom);
+
+    installBrowserGlobals(
+      "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Safari/605.1.15",
+      5,
+    );
+    const ipadSplit = new LayoutManager(600, 768).getMetrics();
+    expect(ipadSplit.isMobile).toBe(true);
+    expect(ipadSplit.isTouchLayout).toBe(true);
+
+    installBrowserGlobals("Mozilla/5.0 (X11; Linux x86_64)");
+    const uhd = new LayoutManager(3840, 2160, 2).getMetrics();
+    expect(uhd.isMobile).toBe(false);
+    expect(uhd.cardWidth).toBe(110);
+  });
+
+  it("reads safe-area insets via padding and converts CSS px to design space", () => {
+    const appended: unknown[] = [];
+    const div = { style: {} as Record<string, string> };
+    g.window = { ontouchstart: () => {} };
+    g.navigator = {
+      userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)",
+      maxTouchPoints: 5,
+    };
+    g.CSS = { supports: () => true };
+    (g as { document?: unknown }).document = {
+      createElement: () => div,
+      body: {
+        appendChild: (el: unknown) => appended.push(el),
+        removeChild: () => {},
+      },
+    };
+    (g as { getComputedStyle?: unknown }).getComputedStyle = () => ({
+      paddingTop: "44px",
+      paddingRight: "0px",
+      paddingBottom: "34px",
+      paddingLeft: "44px",
+    });
+
+    try {
+      const manager = new LayoutManager(844, 390, 0.5);
+      const m = manager.resize(844, 390, 0.5);
+      expect(appended).toHaveLength(1);
+      expect(div.style.paddingTop).toContain("safe-area-inset-top");
+      // 44 CSS px at displayScale 0.5 = 88 design px.
+      expect(m.safeZone.left - m.visibleArea.left).toBeGreaterThanOrEqual(88);
+    } finally {
+      delete (g as { document?: unknown }).document;
+      delete (g as { getComputedStyle?: unknown }).getComputedStyle;
+    }
+  });
 });

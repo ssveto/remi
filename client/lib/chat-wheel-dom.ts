@@ -250,12 +250,15 @@ export function createChatWheel(
     setOpen(!open);
   });
 
+  const onPointerCancel = (): void => setOpen(false);
+  const onBlur = (): void => setOpen(false);
+
   window.addEventListener("pointerdown", onPointerDown);
   window.addEventListener("pointermove", onPointerMove);
   window.addEventListener("pointerup", onPointerUp);
   // A cancelled gesture (scroll, system gesture) must not leave the wheel stuck.
-  window.addEventListener("pointercancel", () => setOpen(false));
-  window.addEventListener("blur", () => setOpen(false));
+  window.addEventListener("pointercancel", onPointerCancel);
+  window.addEventListener("blur", onBlur);
 
   /**
    * The wheel sits outside `.lobby-screen`, so it does not inherit that
@@ -280,6 +283,8 @@ export function createChatWheel(
       window.removeEventListener("pointerdown", onPointerDown);
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("pointercancel", onPointerCancel);
+      window.removeEventListener("blur", onBlur);
       window.removeEventListener("resize", place);
       window.removeEventListener("orientationchange", place);
       root.removeEventListener("contextmenu", onContextMenu);

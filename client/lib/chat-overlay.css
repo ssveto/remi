@@ -264,8 +264,8 @@
  */
 @media (max-width: 720px) {
   .lobby-wheel {
-    left: 14px;
-    bottom: 14px;
+    left: calc(env(safe-area-inset-left, 0px) + 14px);
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 14px);
   }
 
   /*

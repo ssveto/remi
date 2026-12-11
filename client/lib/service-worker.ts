@@ -29,6 +29,8 @@ export interface RegisterOptions {
   scriptUrl?: string;
 }
 
+const UPDATE_CHECK_INTERVAL_MS = 30 * 60 * 1000;
+
 /**
  * Register `/sw.js`. Resolves to the registration, or null when the environment
  * cannot support one.
@@ -48,6 +50,21 @@ export async function registerServiceWorker(
         updateViaCache: "none",
       },
     );
+
+    if (
+      typeof document !== "undefined" &&
+      typeof registration?.update === "function"
+    ) {
+      let lastCheck = Date.now();
+      document.addEventListener("visibilitychange", () => {
+        if (document.hidden) return;
+        const now = Date.now();
+        if (now - lastCheck < UPDATE_CHECK_INTERVAL_MS) return;
+        lastCheck = now;
+        void registration.update().catch(() => {});
+      });
+    }
+
     return registration;
   } catch {
     // Unsupported, blocked, or not a secure context. The app works regardless.

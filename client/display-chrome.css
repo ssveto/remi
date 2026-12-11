@@ -23,11 +23,6 @@
   -webkit-tap-highlight-color: transparent;
 }
 
-/* The chrome is mobile-only; desktop never sees it. */
-.dc[data-mobile="0"] {
-  display: none;
-}
-
 .dc [hidden] {
   display: none !important;
 }
@@ -101,6 +96,34 @@
   outline: 2px solid
     color-mix(in srgb, var(--dc-gold, #f0b429) 70%, transparent);
   outline-offset: 4px;
+}
+
+.dc-fullscreen--desktop {
+  top: calc(env(safe-area-inset-top, 0px) + 14px);
+  right: calc(env(safe-area-inset-right, 0px) + 14px);
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  justify-content: center;
+  border-width: 1.5px;
+  border-color: color-mix(in srgb, var(--dc-gold, #f0b429) 55%, transparent);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--dc-panel, #1f1f28) 72%, transparent);
+  font-size: 14px;
+  opacity: 0.72;
+  animation: none;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+  transition:
+    opacity 140ms ease,
+    background-color 140ms ease,
+    border-color 140ms ease;
+}
+
+.dc-fullscreen--desktop:hover,
+.dc-fullscreen--desktop:focus-visible {
+  opacity: 1;
+  border-color: var(--dc-gold, #f0b429);
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.45);
 }
 
 @keyframes dc-breathe {
@@ -264,7 +287,10 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 16px;
+  padding: max(16px, env(safe-area-inset-top, 0px))
+    max(16px, env(safe-area-inset-right, 0px))
+    max(16px, env(safe-area-inset-bottom, 0px))
+    max(16px, env(safe-area-inset-left, 0px));
   background: rgba(0, 0, 0, 0.85);
   backdrop-filter: blur(5px);
   -webkit-backdrop-filter: blur(5px);

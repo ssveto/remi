@@ -56,11 +56,15 @@ describe("setClientCacheHeaders", () => {
     ).toContain("immutable");
   });
 
-  it("revalidates unhashed assets and the SPA shell", () => {
+  it("revalidates unhashed assets and disables caching on shell/manifest/sw", () => {
     expect(
       headers(path.join("/x", "assets", "a.png"))["Cache-Control"],
     ).toContain("must-revalidate");
     expect(headers(path.join("/x", "index.html"))["Cache-Control"]).toBe(
+      "no-cache",
+    );
+    expect(headers(path.join("/x", "sw.js"))["Cache-Control"]).toBe("no-cache");
+    expect(headers(path.join("/x", "manifest.json"))["Cache-Control"]).toBe(
       "no-cache",
     );
   });

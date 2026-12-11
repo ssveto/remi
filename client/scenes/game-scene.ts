@@ -255,10 +255,11 @@ export class GameScene extends Phaser.Scene {
   }
 
   create(): void {
+    const viewport = this.viewportSize();
     this.layoutManager = new LayoutManager(
-      this.scale.width,
-      this.scale.height,
-      this.displayScale(),
+      viewport.width,
+      viewport.height,
+      this.cssPerDesignScale(),
     );
     this.currentMetrics = this.layoutManager.getMetrics();
 
@@ -549,16 +550,42 @@ export class GameScene extends Phaser.Scene {
   }
 
   /**
-   * CSS pixels per design pixel, as the ENVELOP scaler sees them.
+   * Real viewport dimensions in CSS pixels. Under ENVELOP `scale.width/height`
+   * stay fixed at 1920x1080, so LayoutManager needs the parent/window size to
+   * compute the actual visibleArea crop on non-16:9 screens.
+   */
+  private viewportSize(): { width: number; height: number } {
+    const parentW = this.scale.parentSize?.width;
+    const parentH = this.scale.parentSize?.height;
+    if (
+      typeof parentW === "number" &&
+      parentW > 0 &&
+      typeof parentH === "number" &&
+      parentH > 0
+    ) {
+      return { width: parentW, height: parentH };
+    }
+    if (
+      typeof window !== "undefined" &&
+      window.innerWidth > 0 &&
+      window.innerHeight > 0
+    ) {
+      return { width: window.innerWidth, height: window.innerHeight };
+    }
+    return { width: this.scale.width, height: this.scale.height };
+  }
+
+  /**
+   * CSS pixels per design pixel, as the ENVELOP scaler draws them.
    *
-   * `scale.width/height` stay at the 1920x1080 design size under ENVELOP, so
-   * they cannot tell us how large a design pixel actually is on screen. Safe
-   * area insets arrive in CSS pixels and have to be divided by this to land in
+   * Phaser's `scale.displayScale` stores `baseSize / canvasBounds` (design px
+   * per CSS px), so its reciprocal is CSS px per design px. Safe area insets
+   * arrive in CSS pixels and are divided by this in `LayoutManager` to land in
    * design space.
    */
-  private displayScale(): number {
+  private cssPerDesignScale(): number {
     const scale = this.scale.displayScale?.x;
-    return typeof scale === "number" && scale > 0 ? scale : 1;
+    return typeof scale === "number" && scale > 0 ? 1 / scale : 1;
   }
 
   // ==========================================================================
@@ -567,10 +594,11 @@ export class GameScene extends Phaser.Scene {
 
   updateLayout(gameSize: Phaser.Structs.Size | Phaser.Scale.ScaleManager) {
     if (!this.sys.displayList) return;
+    const viewport = this.viewportSize();
     this.currentMetrics = this.layoutManager.resize(
-      this.scale.width,
-      this.scale.height,
-      this.displayScale(),
+      viewport.width,
+      viewport.height,
+      this.cssPerDesignScale(),
     );
     const safeZone = this.currentMetrics.safeZone;
     const layout = computeGameLayout(this.currentMetrics);
@@ -618,10 +646,12 @@ export class GameScene extends Phaser.Scene {
       );
     }
 
-    // 2b. Update Discard Drop Zone (We need to create a helper in DragDropManager)
-    this.dragDropManager.moveDiscardDropZone(
+    // 2b. Update Discard Drop Zone (both position and size track card metrics)
+    this.dragDropManager.updateDropZones(
       layout.discardPile.x,
       layout.discardPile.y,
+      cardWidth + 120,
+      cardHeight + 90,
     );
 
     // 3. Update Finishing Card
@@ -635,13 +665,19 @@ export class GameScene extends Phaser.Scene {
 
     if (this.phaseText) {
       this.phaseText
-        .setPosition(safeZone.centerX, safeZone.centerY - 145)
+        .setPosition(
+          safeZone.centerX,
+          safeZone.centerY - safeZone.height * 0.17,
+        )
         .setFontSize(this.currentMetrics.fontSize.small);
     }
 
     if (this.turnIndicator) {
       this.turnIndicator
-        .setPosition(safeZone.centerX, safeZone.centerY - 170)
+        .setPosition(
+          safeZone.centerX,
+          safeZone.centerY - safeZone.height * 0.21,
+        )
         .setFontSize(this.currentMetrics.fontSize.small);
     }
 
@@ -1172,7 +1208,7 @@ export class GameScene extends Phaser.Scene {
     if (!this.loungeLauncher) return;
 
     // CSS pixels per design pixel.
-    const scale = 1 / this.displayScale();
+    const scale = this.cssPerDesignScale();
     const gap = 14;
     const point = designToCss(buttonX + MENU_BUTTON_WIDTH / 2 + gap, buttonY);
 
@@ -2134,6 +2170,10 @@ export class GameScene extends Phaser.Scene {
         fontSize: "70px",
         color: "#ffd700",
         fontStyle: "bold",
+        align: "center",
+        wordWrap: {
+          width: Math.round(this.currentMetrics.safeZone.width * 0.9),
+        },
         stroke: "#000000",
         strokeThickness: 16,
         shadow: {

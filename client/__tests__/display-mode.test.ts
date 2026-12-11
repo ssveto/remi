@@ -18,7 +18,9 @@ import {
   isFullscreenDisplay,
   isInstalledDisplay,
   isPortrait,
+  onDisplayChange,
   readDisplayEnvironment,
+  toggleFullscreen,
 } from "../lib/display-mode";
 import {
   detectInstallEnvironment,
@@ -103,11 +105,27 @@ describe("detectDisplayEnv", () => {
     expect(iosStandalone.isIOS).toBe(true);
   });
 
-  it("reports no Fullscreen API when the document lacks it", () => {
+  it("reports no Fullscreen API when the document lacks it or disables it", () => {
     g.document = { documentElement: {} };
     expect(readDisplayEnvironment({ userAgent: IPHONE_UA }).canFullscreen).toBe(
       false,
     );
+
+    g.document = {
+      fullscreenEnabled: false,
+      documentElement: { requestFullscreen: () => {} },
+    };
+    expect(
+      readDisplayEnvironment({ userAgent: ANDROID_UA }).canFullscreen,
+    ).toBe(false);
+
+    g.document = {
+      webkitFullscreenEnabled: true,
+      documentElement: { webkitRequestFullscreen: () => {} },
+    };
+    expect(
+      readDisplayEnvironment({ userAgent: ANDROID_UA }).canFullscreen,
+    ).toBe(true);
   });
 });
 
@@ -249,5 +267,82 @@ describe("enterImmersive", () => {
     g.document = { documentElement: {}, fullscreenElement: null };
 
     expect(enterImmersive()).toBe(false);
+  });
+});
+
+describe("toggleFullscreen", () => {
+  it("enters and exits fullscreen on desktop as well as mobile", () => {
+    const request = jest.fn((_opts?: FullscreenOptions) => Promise.resolve());
+    const exit = jest.fn();
+    g.navigator = { userAgent: DESKTOP_UA, maxTouchPoints: 0 };
+    g.document = {
+      documentElement: { requestFullscreen: request },
+      fullscreenElement: null,
+      exitFullscreen: exit,
+    };
+
+    expect(toggleFullscreen()).toBe(true);
+    expect(request).toHaveBeenCalledWith({ navigationUI: "hide" });
+
+    (g.document as { fullscreenElement: unknown }).fullscreenElement = {};
+    expect(toggleFullscreen()).toBe(true);
+    expect(exit).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("onDisplayChange", () => {
+  it("subscribes to visualViewport and fullscreen display-mode queries", () => {
+    const winHandlers: Record<string, () => void> = {};
+    const docHandlers: Record<string, () => void> = {};
+    const vvHandlers: Record<string, () => void> = {};
+    const mediaQueries: string[] = [];
+
+    g.window = {
+      innerWidth: 844,
+      innerHeight: 390,
+      addEventListener: (t: string, h: () => void) => {
+        winHandlers[t] = h;
+      },
+      removeEventListener: (t: string) => {
+        delete winHandlers[t];
+      },
+      visualViewport: {
+        addEventListener: (t: string, h: () => void) => {
+          vvHandlers[t] = h;
+        },
+        removeEventListener: (t: string) => {
+          delete vvHandlers[t];
+        },
+      },
+      matchMedia: (q: string) => {
+        mediaQueries.push(q);
+        return {
+          matches: false,
+          addEventListener: () => {},
+          removeEventListener: () => {},
+        };
+      },
+    };
+    g.document = {
+      addEventListener: (t: string, h: () => void) => {
+        docHandlers[t] = h;
+      },
+      removeEventListener: (t: string) => {
+        delete docHandlers[t];
+      },
+    };
+
+    const handler = jest.fn();
+    const unsub = onDisplayChange(handler);
+
+    expect(mediaQueries).toContain("(display-mode: standalone)");
+    expect(mediaQueries).toContain("(display-mode: fullscreen)");
+    vvHandlers.resize?.();
+    docHandlers.fullscreenchange?.();
+    expect(handler).toHaveBeenCalledTimes(2);
+
+    unsub();
+    expect(vvHandlers.resize).toBeUndefined();
+    expect(docHandlers.fullscreenchange).toBeUndefined();
   });
 });

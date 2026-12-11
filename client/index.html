@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta
       name="viewport"
-      content="width=device-width, initial-scale=1.0, maximum-scale=5.0, user-scalable=no, viewport-fit=cover"
+      content="width=device-width, initial-scale=1.0, maximum-scale=5.0, viewport-fit=cover"
     />
     <title>Remi - Igra sa kartama</title>
     <meta
@@ -211,12 +211,19 @@
         justify-content: center;
         z-index: 9998;
         opacity: 1;
-        transition: opacity 0.25s ease;
+        visibility: visible;
+        transition:
+          opacity 0.25s ease,
+          visibility 0s;
       }
 
       #rules-overlay.hidden {
         opacity: 0;
+        visibility: hidden;
         pointer-events: none;
+        transition:
+          opacity 0.25s ease,
+          visibility 0s 0.25s;
       }
 
       #rules-modal {
@@ -225,7 +232,13 @@
         border: 2px solid #4caf50;
         border-radius: 16px;
         width: min(720px, 90vw);
-        max-height: min(700px, 80vh);
+        max-height: min(
+          700px,
+          calc(
+            100dvh - env(safe-area-inset-top, 0px) -
+              env(safe-area-inset-bottom, 0px) - 24px
+          )
+        );
         display: flex;
         flex-direction: column;
         box-shadow: 0 16px 48px rgba(0, 0, 0, 0.5);
@@ -350,6 +363,27 @@
       #rules-scroll::-webkit-scrollbar-thumb:hover {
         background: rgba(255, 255, 255, 0.2);
       }
+
+      @media (max-width: 720px), (max-height: 480px) {
+        #rules-scroll {
+          padding: 24px 20px 28px;
+        }
+        #rules-scroll h1 {
+          font-size: 22px;
+          margin-bottom: 14px;
+        }
+        #rules-scroll h2 {
+          font-size: 18px;
+          margin: 18px 0 8px;
+        }
+        #rules-scroll h3 {
+          font-size: 16px;
+        }
+        #rules-scroll p,
+        #rules-scroll li {
+          font-size: 14px;
+        }
+      }
     </style>
   </head>
   <body>
@@ -432,7 +466,8 @@
             </ul>
             <img
               class="guide-img"
-              src="/assets/images/guide/spil.png"
+              data-src="/assets/images/guide/spil.png"
+              decoding="async"
               alt="Primjer spila da vuces kartu, izbacis kartu i u sredini remi karta"
             />
 
@@ -466,12 +501,14 @@
             <p><em>Primjer: 3♥ 3♠ 3♣ ili Q♦ 🃏 Q♣</em></p>
             <img
               class="guide-img"
-              src="/assets/images/guide/set.png"
+              data-src="/assets/images/guide/set.png"
+              decoding="async"
               alt="Primjer seta: tri sedmice u različitim znakovima"
             />
             <img
               class="guide-img"
-              src="/assets/images/guide/joker.png"
+              data-src="/assets/images/guide/joker.png"
+              decoding="async"
               alt="Primjer seta: 2 dame i dzoker"
             />
 
@@ -484,7 +521,8 @@
             <p><em>Primjer: J♣ Q♣ K♣ ili 3♣ 4♣ 🃏 6♣</em></p>
             <img
               class="guide-img"
-              src="/assets/images/guide/niz.png"
+              data-src="/assets/images/guide/niz.png"
+              decoding="async"
               alt="Primjer niza: zandar, dama i kralj"
             />
 
@@ -504,7 +542,8 @@
             </ul>
             <img
               class="guide-img"
-              src="/assets/images/guide/otvaranje.png"
+              data-src="/assets/images/guide/otvaranje.png"
+              decoding="async"
               alt="Primjer kako se otvara"
             />
             <p>
@@ -551,7 +590,8 @@
             </ul>
             <img
               class="guide-img"
-              src="/assets/images/guide/drugi-igraci.png"
+              data-src="/assets/images/guide/drugi-igraci.png"
+              decoding="async"
               alt="Kako vidjeti tudje karte"
             />
             <hr />

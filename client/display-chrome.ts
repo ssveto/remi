@@ -34,8 +34,13 @@ import {
   isPortrait,
   onDisplayChange,
   readDisplayEnvironment,
+  toggleFullscreen,
   type DisplayEnv,
 } from "./lib/display-mode";
+import {
+  createWakeLockController,
+  type WakeLockController,
+} from "./lib/wake-lock";
 import {
   bilingualLines,
   detectInstallEnvironment,
@@ -116,6 +121,16 @@ const EXPAND_ICON = `
   <path d="M20 15v5h-5"></path>
 </svg>`;
 
+/** Four inward corner brackets for exiting desktop fullscreen. */
+const COMPRESS_ICON = `
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
+     stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+  <path d="M9 4v5H4"></path>
+  <path d="M15 4v5h5"></path>
+  <path d="M9 20v-5H4"></path>
+  <path d="M15 20v-5h5"></path>
+</svg>`;
+
 /** Curved arrow pointing at the fullscreen button, as `createCornerArrow` drew. */
 const CORNER_ARROW = `
 <svg viewBox="-100 -100 200 200" aria-hidden="true">
@@ -126,6 +141,8 @@ const CORNER_ARROW = `
 </svg>`;
 
 const FULLSCREEN_LABEL = "CIJELI EKRAN";
+const DESKTOP_ENTER_LABEL = "Cijeli ekran";
+const DESKTOP_EXIT_LABEL = "Izađi iz cijelog ekrana";
 const HINT_TEXT = "Pritisni dugme CIJELI EKRAN u gornjem desnom uglu";
 const ROTATE_TEXT = "OKRENI UREDJAJ!";
 
@@ -134,10 +151,13 @@ export function createDisplayChrome(): DisplayChrome {
   let env: DisplayEnv | null = null;
   let gameActive = false;
   let installed: (() => void) | null = null;
+  let wakeLock: WakeLockController | null = null;
 
   let hint: HTMLElement | null = null;
   let arrow: HTMLElement | null = null;
   let button: HTMLButtonElement | null = null;
+  let buttonIcon: HTMLElement | null = null;
+  let buttonLabel: HTMLElement | null = null;
   let rotate: HTMLElement | null = null;
   let install: HTMLElement | null = null;
 
@@ -148,9 +168,16 @@ export function createDisplayChrome(): DisplayChrome {
     const icon = el("span", "dc-fullscreen__icon");
     icon.innerHTML = EXPAND_ICON;
     const label = el("span", "dc-fullscreen__label", FULLSCREEN_LABEL);
+    buttonIcon = icon;
+    buttonLabel = label;
     node.append(icon, label);
     node.addEventListener("click", () => {
       if (!env) return;
+      if (!env.isMobile) {
+        toggleFullscreen();
+        refresh();
+        return;
+      }
       // iOS has no Fullscreen API on iPhone; the guide is the only honest
       // answer, exactly as the old scene did.
       if (env.isIOS && !env.isStandalone) {
@@ -272,11 +299,32 @@ export function createDisplayChrome(): DisplayChrome {
     if (!root || !env) return;
 
     if (!env.isMobile) {
-      for (const node of [hint, arrow, button, rotate]) {
+      for (const node of [hint, arrow, rotate]) {
         if (node) node.hidden = true;
+      }
+      if (button) {
+        const showDesktopToggle = env.canFullscreen && !isFullscreenDisplay();
+        button.hidden = !showDesktopToggle;
+        button.classList.add("dc-fullscreen--desktop");
+        if (buttonLabel) buttonLabel.hidden = true;
+        const active = isFullscreen();
+        if (buttonIcon) {
+          buttonIcon.innerHTML = active ? COMPRESS_ICON : EXPAND_ICON;
+        }
+        const label = active ? DESKTOP_EXIT_LABEL : DESKTOP_ENTER_LABEL;
+        button.setAttribute("aria-label", label);
+        button.title = label;
       }
       applyPaused(false);
       return;
+    }
+
+    if (button) {
+      button.classList.remove("dc-fullscreen--desktop");
+      if (buttonLabel) buttonLabel.hidden = false;
+      if (buttonIcon) buttonIcon.innerHTML = EXPAND_ICON;
+      button.setAttribute("aria-label", FULLSCREEN_LABEL);
+      button.removeAttribute("title");
     }
 
     const portrait = isPortrait();
@@ -350,6 +398,7 @@ export function createDisplayChrome(): DisplayChrome {
       document.body.append(root);
 
       applyTheme();
+      wakeLock = createWakeLockController();
       installed = onDisplayChange(refresh);
 
       // iOS fires no resize when the user rotates past the lockscreen, so this
@@ -359,6 +408,7 @@ export function createDisplayChrome(): DisplayChrome {
 
     setGameActive(active: boolean): void {
       gameActive = active;
+      wakeLock?.setActive(active);
       if (!active) applyPaused(false);
       refresh();
     },
@@ -377,12 +427,16 @@ export function createDisplayChrome(): DisplayChrome {
     destroy(): void {
       installed?.();
       installed = null;
+      wakeLock?.destroy();
+      wakeLock = null;
       closeInstallGuide();
       root?.remove();
       root = null;
       hint = null;
       arrow = null;
       button = null;
+      buttonIcon = null;
+      buttonLabel = null;
       rotate = null;
       applyPaused(false);
       env = null;

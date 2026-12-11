@@ -17,14 +17,18 @@ import {
   signOutToShell,
   type MenuShell,
 } from "./menu-shell";
-import { ensureTheme } from "./lib/palette";
+import { ensureTheme, getActivePalette, hex, mix } from "./lib/palette";
 import { preloadCardAtlas } from "./lib/resource-hints";
 import { roomCodeFromSearch, stripRoomParam } from "./lib/room-link";
 import {
   canRegisterServiceWorker,
   registerServiceWorker,
 } from "./lib/service-worker";
-import { cacheEngineForOffline } from "./lib/offline-cache";
+import {
+  cacheEngineForOffline,
+  cacheShellForOffline,
+} from "./lib/offline-cache";
+import { createPwaInstallController } from "./lib/pwa-install";
 import {
   queuePreferencesSave,
   syncPreferencesFromServer,
@@ -62,6 +66,18 @@ consumeAccessTokenFromHash();
 ensureTheme();
 refreshColors();
 
+/** Sync `<meta name="theme-color">` and body background with the active palette. */
+function syncDocumentThemeColor(): void {
+  const p = getActivePalette();
+  const color = hex(mix(p.base, p.primary, 0.07));
+  document.body.style.backgroundColor = color;
+  const meta = document.querySelector<HTMLMetaElement>(
+    'meta[name="theme-color"]',
+  );
+  if (meta) meta.content = color;
+}
+syncDocumentThemeColor();
+
 // ---------------------------------------------------------------------------
 // Backdrop first: the gradient, glow, stars and ambience are plain 2D work, so
 // they no longer wait for the engine. Phaser covers this canvas when the menu
@@ -88,10 +104,19 @@ if (gameContainer) {
     backdrop?.pointer(event.clientX, event.clientY);
   window.addEventListener("pointermove", onPointer, { passive: true });
   window.addEventListener("pointerdown", onPointer, { passive: true });
-  const onResize = (): void =>
+  const onResize = (): void => {
+    const activeEl = document.activeElement;
+    const isTyping =
+      activeEl &&
+      (activeEl.tagName === "INPUT" || activeEl.tagName === "TEXTAREA");
+    if (isTyping) return;
     backdrop?.resize(window.innerWidth, window.innerHeight);
+  };
   window.addEventListener("resize", onResize);
   window.addEventListener("orientationchange", onResize);
+  document.addEventListener("fullscreenchange", onResize);
+  document.addEventListener("webkitfullscreenchange", onResize);
+  window.visualViewport?.addEventListener("resize", onResize);
 }
 
 const shell: MenuShell = getMenuShell();
@@ -107,9 +132,23 @@ displayChrome.mount();
 let game: PhaserNS.Game | null = null;
 
 // ── Rules overlay (pure DOM, works before Phaser) ────────────────────────────
+function hydrateRulesImages(): void {
+  const imgs = document.querySelectorAll<HTMLImageElement>(
+    "#rules-scroll img[data-src]",
+  );
+  for (const img of imgs) {
+    const src = img.dataset.src;
+    if (src) {
+      img.src = src;
+      delete img.dataset.src;
+    }
+  }
+}
+
 function setRulesVisible(visible: boolean): void {
   const overlay = document.getElementById("rules-overlay");
   if (!overlay) return;
+  if (visible) hydrateRulesImages();
   overlay.classList.toggle("hidden", !visible);
   const scroll = document.getElementById("rules-scroll");
   if (scroll) scroll.scrollTop = 0;
@@ -239,6 +278,8 @@ installGameBridge({
   },
 });
 
+const pwaInstall = createPwaInstallController();
+
 shell.mount({
   // Solo opens a DOM screen, so it needs no engine. Only "Start Game" does.
   solo: () => openSetup(),
@@ -263,8 +304,15 @@ shell.mount({
   logout: () => {
     void signOutToShell(shell);
   },
+  install: () => {
+    const action = pwaInstall.getAction();
+    if (action === "native") void pwaInstall.triggerInstall();
+    else if (action === "ios-guide") displayChrome.showInstallGuide();
+  },
 });
 shell.applyTheme();
+shell.setInstallVisible(pwaInstall.getAction() !== "hidden");
+pwaInstall.onChange((action) => shell.setInstallVisible(action !== "hidden"));
 
 // ── Theme panel (pure DOM) ───────────────────────────────────────────────────
 // Palette / module changes repaint everything that reads the palette: the
@@ -335,6 +383,7 @@ function reloadCardAtlas(): void {
 
 function applyThemeChange(): void {
   refreshColors();
+  syncDocumentThemeColor();
   creatures.refresh();
   backdrop?.refresh();
   shell.applyTheme();
@@ -588,6 +637,17 @@ const inviteRoomCode = roomCodeFromSearch(window.location.search);
 if (inviteRoomCode) {
   window.history.replaceState({}, "", stripRoomParam(window.location.href));
   openLobby(undefined, inviteRoomCode);
+} else {
+  const launchParams = new URLSearchParams(window.location.search);
+  const shortcutMode = launchParams.get("mode");
+  if (shortcutMode === "solo" || shortcutMode === "online") {
+    launchParams.delete("mode");
+    const nextUrl = new URL(window.location.href);
+    nextUrl.search = launchParams.toString();
+    window.history.replaceState({}, "", nextUrl.toString());
+    if (shortcutMode === "solo") openSetup();
+    else openLobby();
+  }
 }
 
 // Offline support for the installed app. Production only: in development a
@@ -601,7 +661,9 @@ if (
     isSecure: window.isSecureContext,
   })
 ) {
-  void registerServiceWorker();
+  void registerServiceWorker().then((reg) => {
+    if (reg) void cacheShellForOffline();
+  });
 }
 
 // ── Loading overlay ──────────────────────────────────────────────────────────
@@ -776,6 +838,29 @@ function setupResize(instance: PhaserNS.Game): void {
   };
 
   window.addEventListener("orientationchange", handleOrientationChange);
+
+  const handleFullscreenResize = (): void => {
+    setTimeout(() => {
+      lastInnerWidth = window.innerWidth;
+      resizeGame();
+    }, 100);
+  };
+  document.addEventListener("fullscreenchange", handleFullscreenResize);
+  document.addEventListener(
+    "webkitfullscreenchange",
+    handleFullscreenResize as EventListener,
+  );
+
+  window.visualViewport?.addEventListener("resize", () => {
+    const activeEl = document.activeElement;
+    const isTyping =
+      activeEl &&
+      (activeEl.tagName === "INPUT" || activeEl.tagName === "TEXTAREA");
+    if (isTyping) return;
+    const vv = window.visualViewport;
+    if (vv && vv.height < window.innerHeight * 0.85) return;
+    resizeGame();
+  });
 
   try {
     screen.orientation?.addEventListener("change", handleOrientationChange);

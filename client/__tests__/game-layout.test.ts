@@ -156,4 +156,29 @@ describe("computeGameLayout", () => {
         metrics.safeZone.height * MELD_LAYOUT.OPPONENT_ROW_Y,
     );
   });
+
+  it("keeps hand, melds, meld button, and icons clear on varied screens", () => {
+    const cases: Array<[string, number, number]> = [
+      [IPHONE, 844, 390],
+      [IPHONE, 844, 310],
+      [IPHONE, 1024, 768],
+      ["Mozilla/5.0 (X11; Linux x86_64)", 1920, 1080],
+    ];
+    for (const [ua, w, h] of cases) {
+      installBrowserGlobals(ua);
+      const ds = Math.max(w / 1920, h / 1080);
+      const metrics = new LayoutManager(w, h, ds).getMetrics();
+      const layout = computeGameLayout(metrics);
+
+      expect(layout.hand.top).toBeGreaterThan(metrics.safeZone.top);
+      expect(layout.hand.bottom).toBeLessThanOrEqual(metrics.safeZone.bottom);
+      expect(layout.hand.top - 10).toBeGreaterThan(layout.meldButton.bottom);
+      expect(layout.myMelds.baseY + layout.card.height / 2).toBeLessThanOrEqual(
+        layout.hand.top,
+      );
+      expect(
+        layout.opponentMelds.baseY - layout.card.height / 2,
+      ).toBeGreaterThanOrEqual(metrics.visibleArea.top);
+    }
+  });
 });

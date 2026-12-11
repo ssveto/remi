@@ -153,8 +153,7 @@ export class UIHelpers {
     // Redraw closure for the Graphics variant (undefined for circles). Held as a
     // typed local instead of a `_draw` property hung off the object.
     let redrawBackground:
-      | ((fill: number, alpha: number, border: number) => void)
-      | null = null;
+      ((fill: number, alpha: number, border: number) => void) | null = null;
     if (options?.circle) {
       bg = scene.add.circle(
         0,
@@ -879,7 +878,37 @@ export class UIHelpers {
 
     // Modal background
     const modalWidth = Math.min(600, width * 0.9);
-    const modalHeight = Math.min(400, height * 0.7);
+
+    // Title
+    const titleText = scene.add
+      .text(width / 2, 0, title, {
+        fontSize: "36px",
+        fontFamily: FONT_FAMILIES.heading,
+        color: "#ffffff",
+        fontStyle: "bold",
+        align: "center",
+        wordWrap: { width: modalWidth - 48 },
+      })
+      .setOrigin(0.5);
+
+    // Message
+    const messageText = scene.add
+      .text(width / 2, 0, message, {
+        fontSize: "24px",
+        fontFamily: FONT_FAMILIES.data,
+        color: "#c7ccd6",
+        align: "center",
+        wordWrap: { width: modalWidth - 48 },
+      })
+      .setOrigin(0.5);
+
+    const modalHeight = Math.min(
+      height * 0.85,
+      Math.max(400, titleText.height + messageText.height + 200),
+    );
+    const modalTop = height / 2 - modalHeight / 2;
+    const modalBottom = height / 2 + modalHeight / 2;
+
     const modal = scene.add.rectangle(
       width / 2,
       height / 2,
@@ -889,42 +918,30 @@ export class UIHelpers {
     );
     modal.setStrokeStyle(3, COLORS.PRIMARY);
 
-    // Title
-    const titleText = scene.add
-      .text(width / 2, height / 2 - modalHeight / 3, title, {
-        fontSize: "36px",
-        fontFamily: FONT_FAMILIES.heading,
-        color: "#ffffff",
-        fontStyle: "bold",
-      })
-      .setOrigin(0.5);
-
-    // Message
-    const messageText = scene.add
-      .text(width / 2, height / 2, message, {
-        fontSize: "24px",
-        fontFamily: FONT_FAMILIES.data,
-        color: "#c7ccd6",
-        align: "center",
-        wordWrap: { width: modalWidth - 40 },
-      })
-      .setOrigin(0.5);
+    titleText.y = modalTop + 54;
+    const titleBottom = modalTop + 54 + titleText.height / 2;
+    const buttonBandTop = modalBottom - 98;
+    messageText.y = (titleBottom + buttonBandTop) / 2;
 
     container.add([overlay, modal, titleText, messageText]);
 
     // Buttons
-    const buttonY = height / 2 + modalHeight / 3.5;
-    const buttonSpacing = modalWidth / (buttons.length + 1);
+    const buttonY = modalBottom - 58;
+    const btnWidth = Math.min(
+      200,
+      Math.floor((modalWidth - 60) / Math.max(1, buttons.length)) - 16,
+    );
+    const btnStep = btnWidth + 28;
 
     buttons.forEach((btn, index) => {
-      const x = width / 2 - 150 + index * 300;
+      const x = width / 2 + (index - (buttons.length - 1) / 2) * btnStep;
       const button = this.createButton(
         scene,
         x,
         buttonY,
         btn.text,
         btn.color || COLORS.PRIMARY,
-        200,
+        btnWidth,
         60,
       );
 

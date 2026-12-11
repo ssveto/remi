@@ -357,6 +357,11 @@ export function createThemeBackground(
   const parallax = { x: 0, y: 0 };
   const parallaxTarget = { x: 0, y: 0 };
 
+  const reducedMotion =
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
   const onPointerMove = (pointer: Phaser.Input.Pointer): void => {
     const cam = scene.cameras.main;
     if (cam.width <= 0 || cam.height <= 0) return;
@@ -430,8 +435,10 @@ export function createThemeBackground(
     }
   };
 
-  scene.input.on(Phaser.Input.Events.POINTER_MOVE, onPointerMove);
-  scene.events.on(Phaser.Scenes.Events.UPDATE, update);
+  if (!reducedMotion) {
+    scene.input.on(Phaser.Input.Events.POINTER_MOVE, onPointerMove);
+    scene.events.on(Phaser.Scenes.Events.UPDATE, update);
+  }
 
   const resize = (next: ThemeArea): void => {
     area.current = next;
@@ -444,6 +451,20 @@ export function createThemeBackground(
         .setPosition(next.centerX, next.top + next.height * 0.42)
         .setDisplaySize(glowSize, glowSize);
     }
+    if (reducedMotion) {
+      for (const s of stars) {
+        s.star.setPosition(
+          next.left + s.nx * next.width,
+          next.top + s.ny * next.height,
+        );
+      }
+      for (const p of moodParticles) {
+        (p.obj as Phaser.GameObjects.Arc).setPosition(
+          next.left + p.nx * next.width,
+          next.top + p.ny * next.height,
+        );
+      }
+    }
   };
 
   let destroyed = false;
@@ -452,8 +473,10 @@ export function createThemeBackground(
     // have torn the previous backdrop down.
     if (destroyed) return;
     destroyed = true;
-    scene.input.off(Phaser.Input.Events.POINTER_MOVE, onPointerMove);
-    scene.events.off(Phaser.Scenes.Events.UPDATE, update);
+    if (!reducedMotion) {
+      scene.input.off(Phaser.Input.Events.POINTER_MOVE, onPointerMove);
+      scene.events.off(Phaser.Scenes.Events.UPDATE, update);
+    }
     base.destroy();
     glow?.destroy();
     starLayer.destroy();

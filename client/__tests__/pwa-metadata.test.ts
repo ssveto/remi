@@ -22,9 +22,11 @@ interface ManifestIcon {
   src: string;
   sizes: string;
   type?: string;
+  purpose?: string;
 }
 
 interface Manifest {
+  id?: string;
   name?: string;
   short_name?: string;
   start_url?: string;
@@ -84,15 +86,21 @@ describe("public/manifest.json", () => {
   });
 
   it("has the required identity fields", () => {
+    expect(MANIFEST.id).toBe("/");
     expect(MANIFEST.name?.trim().length).toBeGreaterThan(0);
     expect(MANIFEST.short_name?.trim().length).toBeGreaterThan(0);
     expect(MANIFEST.start_url).toBe("/");
   });
 
-  it("declares 192 and 512 PNG icons", () => {
+  it("declares 192, 512, and maskable 512 PNG icons", () => {
     const sizes = (MANIFEST.icons ?? []).map((icon) => icon.sizes);
     expect(sizes).toContain("192x192");
     expect(sizes).toContain("512x512");
+    expect(
+      (MANIFEST.icons ?? []).some(
+        (icon) => icon.sizes === "512x512" && icon.purpose === "maskable",
+      ),
+    ).toBe(true);
     for (const icon of MANIFEST.icons ?? []) {
       expect(icon.type).toBe("image/png");
     }
@@ -132,10 +140,15 @@ describe("service worker", () => {
     expect(SW).toMatch(/startsWith\("\/socket\.io\/"\)/);
   });
 
-  it("serves navigations network-first so a deploy is picked up", () => {
+  it("serves navigations network-first and only caches ok responses", () => {
     // Cache-first HTML would pin players to the build they first opened.
     expect(SW).toMatch(/request\.mode === "navigate"/);
     expect(SW).toMatch(/handleNavigation/);
+    expect(SW).toMatch(/if\s*\(response\.ok\)\s*\{[\s\S]*cache\.put\("\/"/);
+  });
+
+  it("caches manifest.json with stale-while-revalidate for offline boot", () => {
+    expect(SW).toMatch(/url\.pathname === "\/manifest\.json"/);
   });
 
   it("treats content-hashed build output as immutable", () => {

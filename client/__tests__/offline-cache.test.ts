@@ -8,7 +8,9 @@ import { describe, expect, it, jest } from "@jest/globals";
 import {
   CACHE_ENGINE_MESSAGE,
   cacheEngineForOffline,
+  cacheShellForOffline,
   selectEngineAssets,
+  selectShellAssets,
   type ServiceWorkerLike,
 } from "../lib/offline-cache";
 
@@ -99,6 +101,39 @@ describe("selectEngineAssets", () => {
 
   it("survives an unparseable entry", () => {
     expect(selectEngineAssets([{ name: "::not a url::" }], ORIGIN)).toEqual([]);
+  });
+});
+
+describe("selectShellAssets and cacheShellForOffline", () => {
+  it("selects entry index JS and CSS chunks and ignores others", () => {
+    const picked = selectShellAssets(
+      [
+        entry("/build/index-BE9cXBSg.js"),
+        entry("/build/index-Bs4D91yM.css"),
+        entry("/build/phaser-DFK5Ua9d.js"),
+        entry("/assets/fonts/Outfit-400.woff2"),
+      ],
+      ORIGIN,
+    );
+    expect(picked).toEqual([
+      "/build/index-BE9cXBSg.js",
+      "/build/index-Bs4D91yM.css",
+    ]);
+  });
+
+  it("posts shell assets to the service worker", async () => {
+    const postMessage = jest.fn();
+    const container: ServiceWorkerLike = { controller: { postMessage } };
+    const count = await cacheShellForOffline(
+      container,
+      [entry("/build/index-abc.js"), entry("/build/index-def.css")],
+      ORIGIN,
+    );
+    expect(count).toBe(2);
+    expect(postMessage).toHaveBeenCalledWith({
+      type: CACHE_ENGINE_MESSAGE,
+      urls: ["/build/index-abc.js", "/build/index-def.css"],
+    });
   });
 });
 

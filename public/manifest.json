@@ -1,5 +1,5 @@
 {
-  "_todo": "Icons are square crops generated from preview.png as a stopgap. Replace apple-touch-icon.png / icon-192.png / icon-512.png (and optionally add a maskable 512) with real artwork.",
+  "id": "/",
   "name": "Remi - Igra sa kartama",
   "short_name": "Remi",
   "description": "Igraj klasičnu remi igru sa prijateljima online",
@@ -7,11 +7,11 @@
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "_display_note": "display_override asks Android for a real fullscreen launch (no status/navigation bars). standalone is only 'no browser chrome' — it keeps both system bars, which left the bottom controls off-screen. Safari ignores display_override and falls back to display; iOS cannot hide its status bar at all.",
   "display_override": ["fullscreen", "standalone"],
   "orientation": "landscape",
   "background_color": "#0a0a0a",
   "theme_color": "#0a0a0a",
+  "categories": ["games", "entertainment"],
   "icons": [
     {
       "src": "/assets/icons/icon-192.png",
@@ -24,6 +24,38 @@
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any"
+    },
+    {
+      "src": "/assets/icons/icon-512-maskable.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Solo igra",
+      "short_name": "Solo",
+      "url": "/?mode=solo",
+      "icons": [
+        {
+          "src": "/assets/icons/icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "Online igra",
+      "short_name": "Online",
+      "url": "/?mode=online",
+      "icons": [
+        {
+          "src": "/assets/icons/icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
     }
   ]
 }

@@ -131,24 +131,32 @@ export class LayoutManager {
     const insets = { top: 0, right: 0, bottom: 0, left: 0 };
 
     // Check if safe-area-inset-* is supported
-    if (CSS.supports("top", "env(safe-area-inset-top)")) {
-      // Create a temporary element to read computed style
+    if (
+      CSS.supports("padding-top", "env(safe-area-inset-top)") ||
+      CSS.supports("top", "env(safe-area-inset-top)")
+    ) {
+      // Probe via padding on a zero-size fixed box rather than setting all four
+      // inset offsets at once (an over-constrained box resolves right/bottom via
+      // the viewport width/height instead of the inset values).
       const div = document.createElement("div");
       div.style.position = "fixed";
-      div.style.top = "env(safe-area-inset-top)";
-      div.style.right = "env(safe-area-inset-right)";
-      div.style.bottom = "env(safe-area-inset-bottom)";
-      div.style.left = "env(safe-area-inset-left)";
-      div.style.width = "1px";
-      div.style.height = "1px";
+      div.style.top = "0";
+      div.style.left = "0";
+      div.style.paddingTop = "env(safe-area-inset-top, 0px)";
+      div.style.paddingRight = "env(safe-area-inset-right, 0px)";
+      div.style.paddingBottom = "env(safe-area-inset-bottom, 0px)";
+      div.style.paddingLeft = "env(safe-area-inset-left, 0px)";
+      div.style.width = "0";
+      div.style.height = "0";
       div.style.visibility = "hidden";
+      div.style.pointerEvents = "none";
       document.body.appendChild(div);
 
       const computed = getComputedStyle(div);
-      insets.top = parseFloat(computed.top) || 0;
-      insets.right = parseFloat(computed.right) || 0;
-      insets.bottom = parseFloat(computed.bottom) || 0;
-      insets.left = parseFloat(computed.left) || 0;
+      insets.top = parseFloat(computed.paddingTop) || 0;
+      insets.right = parseFloat(computed.paddingRight) || 0;
+      insets.bottom = parseFloat(computed.paddingBottom) || 0;
+      insets.left = parseFloat(computed.paddingLeft) || 0;
 
       document.body.removeChild(div);
     }
@@ -210,19 +218,26 @@ export class LayoutManager {
     // For mobile we add a larger fallback padding if the browser didn't report insets
     const isTouchDevice =
       "ontouchstart" in window || navigator.maxTouchPoints > 0;
+    const isTouchMac = isTouchDevice && /Macintosh/i.test(navigator.userAgent);
     const isMobile =
-      /Mobi|Android/i.test(navigator.userAgent) || this.gameWidth < 1300;
+      /Mobi|Android|iPhone|iPod|iPad/i.test(navigator.userAgent) ||
+      isTouchMac ||
+      this.gameWidth < 1300;
     const isTablet = isTouchDevice && this.gameWidth >= 1024;
 
     const minDim = Math.min(visibleWidth, visibleHeight);
-    const fallbackHorizPercent = isMobile ? 0.06 : 0.06;
-    const fallbackVertPercent = isMobile ? 0.12 : 0.1; // tune this (0.10–0.15)
+    const baseHoriz = minDim * 0.06;
+    const baseVert = minDim * (isMobile ? 0.12 : 0.1);
+    // When ENVELOP already crops an axis, subtract that crop so the safe zone
+    // is not double-margined, while keeping enough room for edge chrome.
+    const fallbackHoriz = Math.max(minDim * 0.045, baseHoriz - visibleX);
+    const fallbackVert = Math.max(minDim * 0.03, baseVert - visibleY);
 
     const padding = {
-      top: Math.max(safeTop, minDim * fallbackVertPercent),
-      right: Math.max(safeRight, minDim * fallbackHorizPercent),
-      bottom: Math.max(safeBottom, minDim * fallbackVertPercent),
-      left: Math.max(safeLeft, minDim * fallbackHorizPercent),
+      top: Math.max(safeTop, fallbackVert),
+      right: Math.max(safeRight, fallbackHoriz),
+      bottom: Math.max(safeBottom, fallbackVert),
+      left: Math.max(safeLeft, fallbackHoriz),
     };
 
     const safeZone = {
@@ -236,17 +251,19 @@ export class LayoutManager {
       centerY: visibleArea.centerY,
     };
 
-    // 4. UI scaling (unchanged)
+    // 4. UI scaling (unchanged at 16:9, scaled down cleanly on short viewports)
     const isTouchLayout = isTablet || isMobile;
     const uiScale = isTouchLayout ? 1 : 0.9;
+    const heightFit = Math.max(0.72, Math.min(1, safeZone.height / 760));
     // Card size comes from the active deck. Rounded so the sprite still lands
     // on whole pixels; a pixel-art deck keeps `touchScale` at 1 so this stays a
     // whole-number multiple of its frame.
     const cardAtlas = getCardAtlasLayout();
     const cardProfile = getCardRenderProfile();
-    const cardScale = isTouchLayout
+    const baseCardScale = isTouchLayout
       ? cardProfile.touchScale
       : cardProfile.baseScale;
+    const cardScale = baseCardScale * heightFit;
     const cardWidth = Math.round(cardAtlas.frameWidth * cardScale);
     const cardHeight = Math.round(cardAtlas.frameHeight * cardScale);
     // Hand spacing is the step between card origins: the drawn card width plus
@@ -262,15 +279,15 @@ export class LayoutManager {
     const handGap = cardWidth + handGapDesign;
     const gap = Math.round(50 * uiScale);
     const fontSize = {
-      tiny: Math.round(22 * uiScale),
-      small: Math.round(28 * uiScale),
-      normal: Math.round(36 * uiScale),
-      large: Math.round(52 * uiScale),
-      score: Math.round(32 * uiScale),
+      tiny: Math.round(22 * uiScale * heightFit),
+      small: Math.round(28 * uiScale * heightFit),
+      normal: Math.round(36 * uiScale * heightFit),
+      large: Math.round(52 * uiScale * heightFit),
+      score: Math.round(32 * uiScale * heightFit),
     };
     const button = {
       width: Math.round(400 * uiScale),
-      height: Math.round(80 * uiScale),
+      height: Math.round(80 * uiScale * heightFit),
     };
 
     return {

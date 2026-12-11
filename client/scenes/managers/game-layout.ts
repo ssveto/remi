@@ -142,11 +142,18 @@ function meldBand(metrics: LayoutMetrics, yFraction: number): MeldBand {
 
 export function computeGameLayout(metrics: LayoutMetrics): GameLayout {
   const { safeZone, cardWidth, cardHeight, handGap } = metrics;
+  const handTop = safeZone.bottom - cardHeight;
+  const meldButtonCenterY = Math.min(
+    safeZone.bottom - safeZone.height * MELD_LAYOUT.BUTTON_Y,
+    handTop - 14 - metrics.button.height / 2,
+  );
+  const myMelds = meldBand(metrics, MELD_LAYOUT.MY_ROW_Y);
+  myMelds.baseY = Math.min(myMelds.baseY, handTop - cardHeight / 2 - 8);
 
   return {
     card: { width: cardWidth, height: cardHeight },
     hand: {
-      top: safeZone.bottom - cardHeight,
+      top: handTop,
       bottom: safeZone.bottom,
       height: cardHeight,
       centerX: safeZone.centerX,
@@ -155,11 +162,11 @@ export function computeGameLayout(metrics: LayoutMetrics): GameLayout {
     },
     meldButton: rect(
       safeZone.centerX,
-      safeZone.bottom - safeZone.height * MELD_LAYOUT.BUTTON_Y,
+      meldButtonCenterY,
       metrics.button.width,
       metrics.button.height,
     ),
-    myMelds: meldBand(metrics, MELD_LAYOUT.MY_ROW_Y),
+    myMelds,
     opponentMelds: meldBand(metrics, MELD_LAYOUT.OPPONENT_ROW_Y),
     drawPile: {
       x: safeZone.centerX - safeZone.width * 0.2,

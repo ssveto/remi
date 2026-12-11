@@ -225,8 +225,19 @@ export function createThemePanel(callbacks: ThemePanelCallbacks): ThemePanel {
   }
 
   /** Show one tab and hide the other. */
+  function ensureCardsPane(): void {
+    if (cardsPane || !root) return;
+    cardsPane = buildCardsPane();
+    const close = root.querySelector(".theme-close");
+    if (close) root.insertBefore(cardsPane, close);
+    else root.append(cardsPane);
+    refreshBackSelection();
+    refreshDeckSelection();
+  }
+
   function selectTab(next: "theme" | "cards"): void {
     tab = next;
+    if (tab === "cards") ensureCardsPane();
     for (const t of tabButtons) {
       const on = t.id === tab;
       t.node.setAttribute("aria-selected", String(on));
@@ -564,14 +575,12 @@ export function createThemePanel(callbacks: ThemePanelCallbacks): ThemePanel {
       lightLabel,
       slider,
     );
-    cardsPane = buildCardsPane();
 
-    panel.append(tabs, themePane, cardsPane, close);
+    panel.append(tabs, themePane, close);
 
-    // Both panes are built; show the one the panel is currently on.
+    // Lazily build the Cards pane on first tab selection so opening "Tema"
+    // does not eagerly fetch all deck atlases and card backs.
     selectTab(tab);
-    refreshBackSelection();
-    refreshDeckSelection();
 
     return panel;
   }
@@ -595,6 +604,7 @@ export function createThemePanel(callbacks: ThemePanelCallbacks): ThemePanel {
     place(lastAnchor);
 
     window.addEventListener("resize", onResize);
+    window.addEventListener("orientationchange", onResize);
     window.addEventListener("keydown", onKeyDown);
     // Focus the first control so the panel is reachable without a mouse.
     swatches[0]?.node.focus({ preventScroll: true });
@@ -609,6 +619,7 @@ export function createThemePanel(callbacks: ThemePanelCallbacks): ThemePanel {
 
   function unmount(): void {
     window.removeEventListener("resize", onResize);
+    window.removeEventListener("orientationchange", onResize);
     window.removeEventListener("keydown", onKeyDown);
     root?.remove();
     root = null;
@@ -624,6 +635,8 @@ export function createThemePanel(callbacks: ThemePanelCallbacks): ThemePanel {
   function onResize(): void {
     if (!root) return;
     root.style.transform = `scale(${scaleFor()})`;
+    const liveBtn = document.querySelector<HTMLElement>(".shell-theme");
+    lastAnchor = liveBtn ? liveBtn.getBoundingClientRect() : lastAnchor;
     place(lastAnchor);
   }
 

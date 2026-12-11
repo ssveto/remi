@@ -38,11 +38,14 @@ let nextId: number;
 let cancelled: number[];
 let fillCalls: number;
 
+let visibilityHandlers: Array<() => void>;
+
 beforeEach(() => {
   frames = [];
   cancelled = [];
   nextId = 0;
   fillCalls = 0;
+  visibilityHandlers = [];
 
   const ctx = createContextStub();
   const canvas = {
@@ -79,7 +82,9 @@ beforeEach(() => {
   };
   g.document = {
     createElement: () => canvas,
-    addEventListener: () => {},
+    addEventListener: (type: string, cb: () => void) => {
+      if (type === "visibilitychange") visibilityHandlers.push(cb);
+    },
     removeEventListener: () => {},
     hidden: false,
   };
@@ -153,6 +158,23 @@ describe("Backdrop2D lifecycle", () => {
     backdrop.setVisible(false);
     frames.shift()?.cb(32);
     expect(paint).not.toHaveBeenCalled();
+  });
+
+  it("does not resume the loop on visibilitychange while hidden during a match", async () => {
+    const { createBackdrop2D } = await loadBackdrop();
+    const host = { prepend: () => {} } as unknown as HTMLElement;
+
+    const backdrop = createBackdrop2D(host);
+    backdrop.setRunning(true);
+    frames.length = 0;
+
+    backdrop.setVisible(false);
+    (g.document as { hidden: boolean }).hidden = true;
+    for (const cb of visibilityHandlers) cb();
+    (g.document as { hidden: boolean }).hidden = false;
+    for (const cb of visibilityHandlers) cb();
+
+    expect(frames).toHaveLength(0);
   });
 });
 
