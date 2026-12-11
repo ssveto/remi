@@ -11,11 +11,17 @@ jest.unstable_mockModule("../menu-shell.css", () => ({}));
 let createGate: typeof import("../menu-shell").createGate;
 let sessionViewFrom: typeof import("../menu-shell").sessionViewFrom;
 let initialFor: typeof import("../menu-shell").initialFor;
+let canOpenAccount: typeof import("../menu-shell").canOpenAccount;
 let hydrateMenuSession: typeof import("../menu-shell").hydrateMenuSession;
 
 beforeAll(async () => {
-  ({ createGate, sessionViewFrom, initialFor, hydrateMenuSession } =
-    await import("../menu-shell"));
+  ({
+    createGate,
+    sessionViewFrom,
+    initialFor,
+    canOpenAccount,
+    hydrateMenuSession,
+  } = await import("../menu-shell"));
 });
 
 describe("createGate", () => {
@@ -72,6 +78,13 @@ describe("sessionViewFrom", () => {
     expect(sessionViewFrom(null)).toBeNull();
     expect(sessionViewFrom({})).toBeNull();
     expect(sessionViewFrom({ displayName: "" })).toBeNull();
+  });
+});
+
+describe("canOpenAccount", () => {
+  it("allows the account screen only for a signed-in session", () => {
+    expect(canOpenAccount({ displayName: "Ti" })).toBe(true);
+    expect(canOpenAccount(null)).toBe(false);
   });
 });
 

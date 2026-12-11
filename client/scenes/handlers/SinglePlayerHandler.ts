@@ -753,28 +753,18 @@ export class SinglePlayerHandler {
         nonJokers.length > 0 &&
         nonJokers.every((c: Card) => c.suit === nonJokers[0].suit);
 
-      sortedMeldData.sort((a: Card, b: Card) => {
-        // Handle Jokers: If comparing Joker vs Non-Joker, we need a strategy.
-        // Strategy: Treat Joker as having a value that fits the sequence?
-        // For simplicity in the View Layer: Sort non-jokers, then append/prepend jokers?
-        // BETTER: Try to sort naturally, but if one is Joker, we handle it specially.
-
-        const aIsJoker = a.suit.includes("JOKER");
-        const bIsJoker = b.suit.includes("JOKER");
-
-        // If both are Jokers, sort by suit/color
-        if (aIsJoker && bIsJoker) return a.suit.localeCompare(b.suit);
-
-        // If only one is Joker
-        if (aIsJoker && !bIsJoker) return 1; // Push Jokers to end
-        if (!aIsJoker && bIsJoker) return -1;
-
-        // Normal Card Comparison
-        if (isRun) {
-          // RUN: Sort by Value (Ascending)
-          return a.value - b.value;
-        } else {
-          // SET: Sort by Suit (Bridge Order), then Value
+      if (isRun) {
+        // The logic layer's order is authoritative: it decides whether a
+        // joker extends the low or the high end (based on the hand), and the
+        // stored descending/ascending direction. Sorting here moved every
+        // joker to the end and misrepresented the meld. Only tidy up runs
+        // that have no joker to preserve.
+        if (nonJokers.length === sortedMeldData.length) {
+          sortedMeldData.sort((a: Card, b: Card) => a.value - b.value);
+        }
+      } else {
+        // SET: order does not affect validity, so group by suit for display.
+        sortedMeldData.sort((a: Card, b: Card) => {
           const suitOrder: Record<string, number> = {
             CLUB: 0,
             DIAMOND: 1,
@@ -787,8 +777,8 @@ export class SinglePlayerHandler {
           if (suitDiff !== 0) return suitDiff;
 
           return a.value - b.value;
-        }
-      });
+        });
+      }
     }
 
     if (playerIndex === 0) {

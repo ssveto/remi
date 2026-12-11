@@ -395,6 +395,43 @@ describe("MeldValidator - getAddPosition joker placement", () => {
       "end",
     );
   });
+
+  test("ascending run: an Ace in hand extends past the joker as the high Ace", () => {
+    // 10-J-Q + Joker; the Joker represents K and the Ace follows it.
+    const meld = [card("SPADE", 10), card("SPADE", 11), card("SPADE", 12)];
+    const joker = { ...jokerRed, id: "jr-asc-hand-ace" };
+    expect(MeldValidator.getAddPosition(joker, meld, [card("SPADE", 1)])).toBe(
+      "end",
+    );
+  });
+
+  test("descending run: an Ace in hand extends past the joker as the high Ace", () => {
+    // Q-J-10 + Joker; the Joker represents K, and the Ace goes before it.
+    const meld = [card("SPADE", 12), card("SPADE", 11), card("SPADE", 10)];
+    const joker = { ...jokerRed, id: "jr-desc-hand-ace" };
+    expect(MeldValidator.getAddPosition(joker, meld, [card("SPADE", 1)])).toBe(
+      "start",
+    );
+  });
+
+  test("when both ends have a hand extension, the low end wins", () => {
+    const meld = [card("HEART", 6), card("HEART", 7), card("HEART", 8)];
+    const joker = { ...jokerRed, id: "jr-both" };
+    expect(
+      MeldValidator.getAddPosition(joker, meld, [
+        card("HEART", 4),
+        card("HEART", 10),
+      ]),
+    ).toBe("start");
+  });
+
+  test("cards of another suit do not influence the chosen side", () => {
+    const meld = [card("HEART", 6), card("HEART", 7), card("HEART", 8)];
+    const joker = { ...jokerRed, id: "jr-other-suit" };
+    expect(MeldValidator.getAddPosition(joker, meld, [card("SPADE", 10)])).toBe(
+      "end",
+    );
+  });
 });
 
 describe("MeldValidator.sortRunCards — surplus joker placement", () => {

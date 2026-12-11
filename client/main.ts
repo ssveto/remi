@@ -30,7 +30,11 @@ import {
   syncPreferencesFromServer,
 } from "./lib/preferences-sync";
 import { refreshColors, ASSET_KEYS, SCENE_KEYS } from "./scenes/common";
-import { signInWithGoogle, consumeAccessTokenFromHash } from "./lib/auth";
+import {
+  signInWithGoogle,
+  consumeAccessTokenFromHash,
+  getCachedSession,
+} from "./lib/auth";
 import { createBackdrop2D, type Backdrop2D } from "./lib/backdrop-2d";
 import { getMenuCreatures } from "./lib/menu-creatures-2d";
 import { getThemePanel } from "./theme-panel";
@@ -386,6 +390,10 @@ function loadSettingsModule(): Promise<SettingsScreenModule> {
 }
 
 function openSettings(): void {
+  // The menu disables the button when signed out; this is the guard behind it
+  // (keyboard activation, a stale click, or an avatar handler).
+  if (!getCachedSession()) return;
+
   const nav = beginNavigation();
   dismissMenuOverlays();
   // Show the frame immediately, then fill it in — opening is never blocked on

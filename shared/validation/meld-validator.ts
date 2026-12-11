@@ -309,24 +309,6 @@ export class MeldValidator {
     }, 0);
   }
 
-  private static getRunDirection(
-    meld: CardData[],
-  ): "ascending" | "descending" | null {
-    const regularCards = meld.filter((c) => !isJoker(c));
-    if (regularCards.length < 2) return null;
-
-    const sortedValues = regularCards.map((c) => c.value).sort((a, b) => a - b);
-    const useHighAce =
-      sortedValues[0] === 1 && sortedValues[sortedValues.length - 1] > 10;
-
-    const v1 = regularCards[0].value;
-    const v2 = regularCards[1].value;
-    const v1Adj = useHighAce && v1 === 1 ? 14 : v1;
-    const v2Adj = useHighAce && v2 === 1 ? 14 : v2;
-
-    return v1Adj < v2Adj ? "ascending" : "descending";
-  }
-
   /**
    * Get the point value of a joker within a specific meld
    */
@@ -715,9 +697,12 @@ export class MeldValidator {
     // Neither valid
     if (!endValid && !startValid) return null;
 
-    // Both valid. If it's a joker and we have hand context,
-    // scan hand to see if the joker should go at start or end
-    // to enable a future card addition.
+    // Both valid. If it's a joker and we have hand context, scan the hand to
+    // see which side lets a card be attached *beyond* the joker afterwards:
+    // placing the joker at the start makes it the low end (append-high only),
+    // placing it at the end makes it the high end. This is rank-agnostic on
+    // purpose: isValidRun already handles aces (low/high), face cards and the
+    // stored direction, which a raw `minVal - 2` comparison got wrong.
     if (
       isJoker(card) &&
       hand &&
@@ -727,31 +712,20 @@ export class MeldValidator {
       const regulars = meld.filter((c) => !isJoker(c));
       if (regulars.length > 0) {
         const suit = regulars[0].suit;
-        const hasHighCards = regulars.some((c) => c.value >= 11);
-        const values = regulars.map((c) =>
-          c.value === 1 && hasHighCards ? 14 : c.value,
-        );
-        const minVal = Math.min(...values);
-        const maxVal = Math.max(...values);
+        const playable = hand.filter((c) => !isJoker(c) && c.suit === suit);
 
-        const hasLowExtension = hand.some(
-          (c) => c.suit === suit && c.value === minVal - 2,
+        // Joker physically first: the free slot is beyond it, at the start.
+        const canExtendStart = playable.some((c) =>
+          this.isValidRun([c, card, ...meld]),
         );
-        const hasHighExtension = hand.some(
-          (c) => c.suit === suit && c.value === maxVal + 2,
+        // Joker physically last: the free slot is beyond it, at the end.
+        const canExtendEnd = playable.some((c) =>
+          this.isValidRun([...meld, card, c]),
         );
 
-        const direction = this.getRunDirection(meld);
-
-        if (direction === "descending") {
-          // In a descending run, "start" is the high side and "end" is the low side.
-          if (hasLowExtension) return "end";
-          if (hasHighExtension) return "start";
-        } else {
-          // Ascending run (or direction ambiguous): "start" is low, "end" is high.
-          if (hasLowExtension) return "start";
-          if (hasHighExtension) return "end";
-        }
+        if (canExtendStart && !canExtendEnd) return "start";
+        if (canExtendEnd && !canExtendStart) return "end";
+        if (canExtendStart) return "start"; // both work: keep the old preference
       }
     }
 

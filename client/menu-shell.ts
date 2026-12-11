@@ -140,6 +140,14 @@ export function initialFor(name: string): string {
   return Array.from(trimmed)[0].toUpperCase();
 }
 
+/**
+ * The account/settings screen needs a real session: without it every fetch
+ * fails and the screen only shows stale cache. Guests use the Google button.
+ */
+export function canOpenAccount(session: SessionView | null): boolean {
+  return session !== null;
+}
+
 interface Elements {
   root: HTMLElement;
   title: HTMLElement;
@@ -298,6 +306,17 @@ export function createMenuShell(): MenuShell {
     els.google.hidden = signedIn;
     els.dev.hidden = !devEnabled;
     els.dev.textContent = signedIn ? "🚪 Odjava" : "🧪 Dev";
+
+    // Settings belong to an account: profile, stats, match history and the
+    // chat wheel all need the token. A guest gets the greyed-out button and
+    // signs in through the Google button instead of landing on a half-empty
+    // screen built from stale cache.
+    els.settings.disabled = !canOpenAccount(session);
+    els.settings.setAttribute(
+      "aria-disabled",
+      els.settings.disabled ? "true" : "false",
+    );
+    els.settings.title = signedIn ? "" : "Prijavi se da otvoriš svoj nalog";
 
     // Signing out drops the streak: it belongs to the account, and a guest has
     // no row to count against. Placed before the avatar branches below, which

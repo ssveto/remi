@@ -1058,6 +1058,46 @@ describe("ServerGameState", () => {
       expect(result.success).toBe(false);
       expect(result.error?.code).toBe(ErrorCode.CARD_NOT_IN_HAND);
     });
+
+    it("puts an added joker at the end when the hand extends past it", () => {
+      const game = new ServerGameState(playerIds, playerNames);
+      completeFirstCycle(game);
+      game.drawCard(playerIds[0]);
+
+      const run = [card("HEART", 6), card("HEART", 7), card("HEART", 8)];
+      const joker = card("JOKER_RED", 14);
+      // The 10 is playable right after a joker representing the 9.
+      setHand(game, playerIds[0], [joker, card("HEART", 10), card("CLUB", 2)]);
+      (game as any).playersOpened.add(playerIds[0]);
+      (game as any).getPlayerMelds(playerIds[0]).push([...run]);
+
+      const result = game.addToMeld(playerIds[0], joker.id, playerIds[0], 0);
+
+      expect(result.success).toBe(true);
+      expect(
+        (game as any).getPlayerMelds(playerIds[0])[0].map((c: any) => c.id),
+      ).toEqual([...run.map((c) => c.id), joker.id]);
+    });
+
+    it("puts an added joker at the start when the hand extends below it", () => {
+      const game = new ServerGameState(playerIds, playerNames);
+      completeFirstCycle(game);
+      game.drawCard(playerIds[0]);
+
+      const run = [card("HEART", 6), card("HEART", 7), card("HEART", 8)];
+      const joker = card("JOKER_RED", 14);
+      // The 4 is playable right before a joker representing the 5.
+      setHand(game, playerIds[0], [joker, card("HEART", 4), card("CLUB", 2)]);
+      (game as any).playersOpened.add(playerIds[0]);
+      (game as any).getPlayerMelds(playerIds[0]).push([...run]);
+
+      const result = game.addToMeld(playerIds[0], joker.id, playerIds[0], 0);
+
+      expect(result.success).toBe(true);
+      expect(
+        (game as any).getPlayerMelds(playerIds[0])[0].map((c: any) => c.id),
+      ).toEqual([joker.id, ...run.map((c) => c.id)]);
+    });
   });
 
   describe("undoSpecialDraw", () => {
