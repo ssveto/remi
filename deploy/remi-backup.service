@@ -1,0 +1,11 @@
+[Unit]
+Description=Remi Postgres backup
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+# Root-owned, mode 600. Contains BACKUP_DIR, RETENTION_DAYS, PG_CONTAINER,
+# PG_USER and PG_DB (see deploy/README.md).
+EnvironmentFile=/etc/remi-backup.env
+ExecStart=/usr/local/bin/remi-backup-postgres.sh

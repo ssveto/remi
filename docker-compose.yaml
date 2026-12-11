@@ -15,6 +15,8 @@ services:
       - "5432:5432"
     volumes:
       - remi_pgdata:/var/lib/postgresql/data
+    # Production compose files must match POSTGRES_DB in the -d argument
+    # below; otherwise pg_isready checks the wrong database.
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U remi -d remi_dev"]
       interval: 5s

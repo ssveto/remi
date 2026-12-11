@@ -63,6 +63,14 @@ Production environment checklist:
 Terminate TLS at your reverse proxy and forward WebSocket upgrades to the
 server for `/socket.io`.
 
+### Hardening checklist
+
+Example systemd, nginx and backup files live in [`deploy/`](../deploy/README.md),
+together with install steps and the manual server checklist. In particular,
+when nginx runs on the same host, set `HOST=127.0.0.1` in `server/.env` so the
+app does not listen on `0.0.0.0`; keep `TRUST_PROXY_HOPS=1` paired with the
+nginx config, which overwrites `X-Forwarded-For`.
+
 ## 4. Deploy the client
 
 The client builds to `client/dist`. It can be served as static files by the

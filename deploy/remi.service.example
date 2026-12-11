@@ -1,0 +1,52 @@
+[Unit]
+Description=Remi game server
+After=network.target docker.service
+Requires=docker.service
+
+[Service]
+Type=simple
+User=remi
+WorkingDirectory=/home/remi/remi
+ExecStart=/usr/bin/node /home/remi/remi/server/dist/server/src/index.js
+Restart=always
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=remi
+
+# ── Hardening ───────────────────────────────────────────────────────────
+# Copy this file to /etc/systemd/system/remi.service, then reload:
+#   systemctl daemon-reload && systemctl restart remi
+#
+# Check the result and the app's own logs:
+#   systemd-analyze security remi
+#   journalctl -u remi -f
+#
+# If the app fails to start, loosen only the directive that broke it (a
+# common culprit is a log path missing from ReadWritePaths).
+#
+# Note: ProtectHome=tmpfs hides /home, so BindPaths below re-exposes only
+# the repo the server runs from. Do not use ProtectHome=true here, and do
+# not use ProtectSystem=strict without the ReadWritePaths entries: the
+# server writes LOG_FILE_PATH (logs/app.log in server/.env.example), which
+# resolves to /home/remi/remi/server/logs.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=tmpfs
+BindPaths=/home/remi/remi
+ReadWritePaths=/home/remi/remi/server/logs
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictNamespaces=true
+LockPersonality=true
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallFilter=@system-service
+# The box has about 3.8 GB of RAM. Tune this if the workload changes.
+MemoryMax=2G
+
+[Install]
+WantedBy=multi-user.target
