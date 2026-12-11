@@ -433,17 +433,18 @@ describe("hasPhantomTopBar & recovery", () => {
     expect(request).toHaveBeenCalledTimes(1);
 
     const stop = installPhantomBarRecovery();
-    docHandlers.pointerdown?.();
+    docHandlers.pointerup?.();
     expect(request).toHaveBeenCalledTimes(2);
 
     // Once healthy (390px height), the recovery handler is a no-op.
     (g.window as { innerHeight: number }).innerHeight = 390;
     expect(isEffectivelyFullscreen()).toBe(true);
-    docHandlers.pointerdown?.();
+    docHandlers.pointerup?.();
     expect(request).toHaveBeenCalledTimes(2);
 
     stop();
-    expect(docHandlers.pointerdown).toBeUndefined();
+    expect(docHandlers.pointerup).toBeUndefined();
+    expect(docHandlers.click).toBeUndefined();
   });
 });
 

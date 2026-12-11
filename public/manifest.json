@@ -7,7 +7,6 @@
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "display_override": ["fullscreen", "standalone"],
   "background_color": "#0a0a0a",
   "theme_color": "#0a0a0a",
   "categories": ["games", "entertainment"],

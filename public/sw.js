@@ -19,7 +19,7 @@
 // for a normal deploy (network-first navigation already picks up new hashes),
 // only to recover from a bad cache or to change the caching strategy itself.
 
-const CACHE_VERSION = "v1";
+const CACHE_VERSION = "v2";
 const SHELL_CACHE = `remi-shell-${CACHE_VERSION}`;
 const ASSET_CACHE = `remi-assets-${CACHE_VERSION}`;
 
@@ -65,7 +65,7 @@ self.addEventListener("install", (event) => {
     caches.open(SHELL_CACHE).then((cache) =>
       Promise.all(
         SHELL_URLS.map((url) =>
-          cache.add(url).catch(() => {
+          cache.add(new Request(url, { cache: "no-cache" })).catch(() => {
             /* optional shell entry — ignore */
           }),
         ),
@@ -181,7 +181,7 @@ self.addEventListener("fetch", (event) => {
   }
 
   if (url.pathname === "/manifest.json") {
-    event.respondWith(staleWhileRevalidate(request, SHELL_CACHE, event));
+    event.respondWith(networkFirst(request, SHELL_CACHE));
     return;
   }
 
@@ -215,6 +215,20 @@ async function handleNavigation(request) {
         "<p>Nema veze sa internetom.</p>",
       { headers: { "Content-Type": "text/html; charset=utf-8" }, status: 503 },
     );
+  }
+}
+
+async function networkFirst(request, cacheName) {
+  try {
+    const response = await fetch(request, { cache: "no-cache" });
+    if (response.ok) {
+      const cache = await caches.open(cacheName);
+      await cache.put(request, response.clone());
+    }
+    return response;
+  } catch {
+    const cached = await caches.match(request, { cacheName });
+    return cached ?? Response.error();
   }
 }
 

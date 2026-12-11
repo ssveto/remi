@@ -12,11 +12,12 @@
 // Behaviour is carried over from `UIScene` deliberately:
 //
 //   - Mobile only. Desktop is left alone.
-//   - "Installed" is not "fullscreen". Android's `standalone` display mode (the
-//     manifest fallback) still draws the status and navigation bars, so an
-//     installed app keeps the CIJELI EKRAN button until it is truly immersive.
+//   - "Installed" is not "fullscreen". Android's `standalone` display mode still
+//     draws the status and navigation bars, so an installed app enters true
+//     immersive fullscreen via the Fullscreen API when starting a match, and
+//     keeps the CIJELI EKRAN button during a match until it is truly immersive.
 //     The button is dropped once the app is fullscreen by either route — the
-//     Fullscreen API or the installed `fullscreen` display mode.
+//     Fullscreen API or an installed `fullscreen` display mode.
 //   - Portrait shows the rotating-phone overlay and pauses the match; the old
 //     scene paused `GameScene` the same way.
 //   - Landscape without fullscreen keeps the "CIJELI EKRAN" button. During a
@@ -223,8 +224,8 @@ export function createDisplayChrome(): DisplayChrome {
       userAgent: navigator.userAgent,
       maxTouchPoints: navigator.maxTouchPoints,
       standalone: (navigator as { standalone?: boolean }).standalone,
-      // Any installed display mode counts, not just `standalone`: Android
-      // launches `fullscreen` now that the manifest asks for it.
+      // Any installed display mode counts, not just `standalone` (e.g. if an
+      // older WebAPK install or browser still reports `fullscreen`).
       displayModeStandalone: isInstalledDisplay(),
     });
     const guide = getInstallGuide(state);
@@ -425,7 +426,10 @@ export function createDisplayChrome(): DisplayChrome {
       wakeLock?.setActive(active);
       if (!active) {
         applyPaused(false);
-        if (wasActive) unlockOrientation();
+        if (wasActive) {
+          unlockOrientation();
+          if (env?.isMobile) exitImmersive();
+        }
       }
       refresh();
     },
@@ -448,7 +452,10 @@ export function createDisplayChrome(): DisplayChrome {
       phantomRecovery = null;
       wakeLock?.destroy();
       wakeLock = null;
-      if (gameActive) unlockOrientation();
+      if (gameActive) {
+        unlockOrientation();
+        if (env?.isMobile) exitImmersive();
+      }
       closeInstallGuide();
       root?.remove();
       root = null;

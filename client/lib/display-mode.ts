@@ -338,7 +338,7 @@ export function installPhantomBarRecovery(): () => void {
     requestElementFullscreen(true);
   };
 
-  document.addEventListener("pointerdown", onGesture, {
+  document.addEventListener("pointerup", onGesture, {
     capture: true,
     passive: true,
   });
@@ -348,7 +348,7 @@ export function installPhantomBarRecovery(): () => void {
   });
 
   return () => {
-    document.removeEventListener("pointerdown", onGesture, { capture: true });
+    document.removeEventListener("pointerup", onGesture, { capture: true });
     document.removeEventListener("click", onGesture, { capture: true });
   };
 }

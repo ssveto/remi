@@ -71,14 +71,13 @@ describe("public/manifest.json", () => {
     expect(["standalone", "fullscreen"]).toContain(MANIFEST.display);
   });
 
-  it("asks for a true fullscreen launch, with standalone as the fallback", () => {
-    // `standalone` only removes browser chrome: Android still draws the status
-    // and navigation bars, which is what pushed the bottom controls off screen.
-    // `display_override` is how an installed app gets the whole screen; Safari
-    // ignores it and falls back to `display`.
+  it("launches in standalone display mode without display_override fullscreen", () => {
+    // WebAPK `display_override: ["fullscreen"]` triggers Android Chromium's
+    // intermittent black status-bar inset bug at cold launch. Launching in
+    // `standalone` keeps portrait navigation clean and enters true edge-to-edge
+    // fullscreen via the Fullscreen API when a match starts.
     expect(MANIFEST.display).toBe("standalone");
-    expect(MANIFEST.display_override?.[0]).toBe("fullscreen");
-    expect(MANIFEST.display_override).toContain("standalone");
+    expect(MANIFEST.display_override).toBeUndefined();
   });
 
   it("leaves manifest orientation unlocked so non-game screens can stay portrait", () => {
@@ -147,8 +146,11 @@ describe("service worker", () => {
     expect(SW).toMatch(/if\s*\(response\.ok\)\s*\{[\s\S]*cache\.put\("\/"/);
   });
 
-  it("caches manifest.json with stale-while-revalidate for offline boot", () => {
-    expect(SW).toMatch(/url\.pathname === "\/manifest\.json"/);
+  it("serves manifest.json network-first and bumps cache version to purge stale shells", () => {
+    expect(SW).toMatch(/const CACHE_VERSION = "v2"/);
+    expect(SW).toMatch(
+      /url\.pathname === "\/manifest\.json"[\s\S]*?networkFirst\(request,\s*SHELL_CACHE\)/,
+    );
   });
 
   it("treats content-hashed build output as immutable", () => {

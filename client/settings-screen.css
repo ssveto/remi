@@ -298,7 +298,9 @@
   border-radius: 50%;
   border: 4px solid #2196f3;
   background: #d7dee3;
-  overflow: hidden;
+  /* The remove button straddles the rim, so it must not be clipped by the
+     circle. The image clips itself with its own border-radius instead. */
+  overflow: visible;
   box-shadow:
     0 0 0 6px rgba(33, 150, 243, 0.14),
     0 10px 30px rgba(0, 0, 0, 0.5);
@@ -309,12 +311,15 @@
   height: 100%;
   object-fit: cover;
   display: block;
+  border-radius: 50%;
 }
 
 .settings-avatar__remove {
   position: absolute;
-  top: 2%;
-  right: 2%;
+  /* Centres the button on the circle's top-right rim. */
+  top: 6%;
+  right: 6%;
+  z-index: 1;
 
   display: flex;
   align-items: center;

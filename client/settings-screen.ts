@@ -96,6 +96,27 @@ function writeCachedIdentity(identity: Partial<CachedIdentity>): void {
   if (next.avatarUrl) localStorage.setItem(CACHE_AVATAR_URL, next.avatarUrl);
 }
 
+/**
+ * Forget the cached avatar URL. `writeCachedIdentity` can only add or replace
+ * fields, so deletion needs its own path: leaving the URL inside
+ * `remi.identity` made the next open paint the deleted photo again (and show
+ * the remove button with it).
+ */
+function clearCachedAvatar(): void {
+  localStorage.removeItem(CACHE_AVATAR_URL);
+  const raw = localStorage.getItem(CACHE_IDENTITY);
+  if (!raw) return;
+  try {
+    const parsed = JSON.parse(raw) as Partial<CachedIdentity>;
+    if (!parsed || typeof parsed !== "object") return;
+    delete parsed.avatarUrl;
+    localStorage.setItem(CACHE_IDENTITY, JSON.stringify(parsed));
+  } catch {
+    /* corrupt cache — drop it rather than keep a stale avatar around */
+    localStorage.removeItem(CACHE_IDENTITY);
+  }
+}
+
 function readCachedStats(): CachedStats | null {
   const raw = localStorage.getItem(CACHE_STATS);
   if (!raw) return null;
@@ -351,8 +372,7 @@ export function createSettingsScreen(
 
     const img = el("img", "settings-avatar__img");
     img.alt = "";
-    const fallback = previewUrl ?? avatarSrcFor(cached.avatarUrl);
-    if (fallback) img.src = fallback;
+    img.src = previewUrl ?? avatarSrcFor(cached.avatarUrl);
     frame.append(img);
 
     const remove = el("button", "settings-avatar__remove", "✕");
@@ -360,7 +380,7 @@ export function createSettingsScreen(
     remove.setAttribute("aria-label", "Obriši avatar");
     remove.hidden = !cached.avatarUrl && !previewUrl;
     remove.addEventListener("click", () => {
-      void handleDeleteAvatar(img, remove, choose, fallback);
+      void handleDeleteAvatar(img, remove, choose);
     });
     frame.append(remove);
 
@@ -434,6 +454,13 @@ export function createSettingsScreen(
           remove.hidden = false;
           choose.hidden = true;
         }
+      } else if (!previewUrl) {
+        // The server has no avatar for this account, so any locally cached URL
+        // is stale (e.g. deleted in another tab or on another device).
+        clearCachedAvatar();
+        img.src = humanAvatarDataUrl();
+        remove.hidden = true;
+        choose.hidden = false;
       }
       if (!nameInput.dataset.dirty) nameInput.value = user.displayName;
       idText.textContent = formatAccountId(user.accountId);
@@ -481,16 +508,17 @@ export function createSettingsScreen(
     img: HTMLImageElement,
     remove: HTMLButtonElement,
     choose: HTMLButtonElement,
-    fallback: string | undefined,
   ): Promise<void> {
     const ok = await deleteAvatar();
     if (!ok) {
       showMessage("Greška pri brisanju");
       return;
     }
-    localStorage.removeItem(CACHE_AVATAR_URL);
+    clearCachedAvatar();
     previewUrl = null;
-    img.src = fallback ?? humanAvatarDataUrl();
+    // Fall back to the generated human avatar — never to the URL captured when
+    // the screen was built, which is the photo the server just deleted.
+    img.src = humanAvatarDataUrl();
     remove.hidden = true;
     choose.hidden = false;
     showMessage("Avatar obrisan");
