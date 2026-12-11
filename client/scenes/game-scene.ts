@@ -110,6 +110,13 @@ export type GameSceneLaunchData =
 const MENU_BUTTON_WIDTH = 140;
 const MENU_BUTTON_HEIGHT = 70;
 
+/**
+ * The in-match mini-games launcher is drawn at half the menu button's scale.
+ * At full size it dominated the table while an opponent was thinking, which is
+ * exactly when it is shown.
+ */
+const LOUNGE_BUTTON_SCALE = 0.5;
+
 export class GameScene extends Phaser.Scene {
   // -------------------------------------------------------------------------
   // Mode Configuration
@@ -1156,31 +1163,35 @@ export class GameScene extends Phaser.Scene {
    * on the menu button (`translateY(-50%)` in CSS), so the two line up at every
    * viewport without hardcoded offsets.
    *
-   * Its size is derived from the same scale, so it does not look oversized
-   * beside a button that shrinks on a phone.
+   * Its size is derived from the same rendered scale as the menu button, so it
+   * stays proportionate beside a button that shrinks on a phone. Note that
+   * Phaser's `displayScale` is design pixels per CSS pixel, so the conversion
+   * to CSS is a division, not a multiplication.
    */
   private positionLoungeLauncher(buttonX: number, buttonY: number): void {
     if (!this.loungeLauncher) return;
 
-    const scale = this.displayScale();
+    // CSS pixels per design pixel.
+    const scale = 1 / this.displayScale();
     const gap = 14;
     const point = designToCss(buttonX + MENU_BUTTON_WIDTH / 2 + gap, buttonY);
 
     this.loungeLauncher.style.left = `${Math.round(point.x)}px`;
     this.loungeLauncher.style.top = `${Math.round(point.y)}px`;
-    // The menu button's own label is `height * 0.4` (see UIHelpers.createButton),
-    // so matching that ratio keeps the two buttons visually consistent.
+    // A compact chip beside the menu button: only an idle-time shortcut, so it
+    // is deliberately much smaller than the buttons that matter.
+    const height = MENU_BUTTON_HEIGHT * scale * LOUNGE_BUTTON_SCALE;
     this.loungeLauncher.style.setProperty(
       "--lounge-btn-h",
-      `${Math.round(MENU_BUTTON_HEIGHT * scale)}px`,
+      `${Math.round(height)}px`,
     );
     this.loungeLauncher.style.setProperty(
       "--lounge-btn-font",
-      `${Math.round(MENU_BUTTON_HEIGHT * 0.4 * scale)}px`,
+      `${Math.round(height * 0.5)}px`,
     );
     this.loungeLauncher.style.setProperty(
       "--lounge-btn-pad",
-      `${Math.round(20 * scale)}px`,
+      `${Math.round(height * 0.5)}px`,
     );
   }
 

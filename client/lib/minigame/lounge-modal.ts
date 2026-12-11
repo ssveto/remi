@@ -400,7 +400,11 @@ export function createLoungeButton(onClick: () => void): HTMLButtonElement {
   const button = document.createElement("button");
   button.type = "button";
   button.className = "lounge-launcher";
-  button.innerHTML = '<span aria-hidden="true">🎮</span> Mini Igre';
+  // The label is split so the in-match variant can stack the two words and stay
+  // narrow; beside the player list the default inline layout reads as before.
+  button.innerHTML =
+    '<span class="lounge-launcher__icon" aria-hidden="true">🎮</span>' +
+    '<span class="lounge-launcher__label"><span>Mini</span> <span>Igre</span></span>';
   button.setAttribute("aria-label", "Otvori mini igre");
   button.addEventListener("click", (event) => {
     event.preventDefault();

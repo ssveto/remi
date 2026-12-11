@@ -45,6 +45,21 @@
   display: none;
 }
 
+/* The two label words are plain inline text by default (one line, as in the
+ * lobby). */
+.lounge-launcher__label {
+  display: inline;
+}
+
+/* In a match the pill is a compact chip beside the menu button, so the two
+ * words stack and it takes barely more width than the gamepad icon. */
+.lounge-launcher--ingame .lounge-launcher__label {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  line-height: 1.15;
+}
+
 /* In a match: beside the menu button, not in a screen corner.
  *
  * The scene sets `left`/`top` from the projected menu-button position (see
@@ -55,8 +70,10 @@
   position: fixed;
   left: 0;
   top: 0;
-  height: var(--lounge-btn-h, 34px);
-  padding: 0 var(--lounge-btn-pad, 14px);
+  /* The stacked label sets the height; the var is the minimum for the
+   * single-line case. */
+  min-height: var(--lounge-btn-h, 34px);
+  padding: 2px var(--lounge-btn-pad, 14px);
   font-size: var(--lounge-btn-font, 14px);
   transform: translateY(-50%);
   transform-origin: left center;
