@@ -169,13 +169,13 @@ describe("match lifecycle wiring", () => {
 
   it("hides the menu backdrop and detaches its overlay when a match starts", () => {
     expect(launchGame).toBeDefined();
-    expect(launchGame).toMatch(/backdrop\?\.setVisible\(false\)/);
+    expect(launchGame).toMatch(/setBackdropVisible\(false\)/);
     expect(launchGame).toMatch(/backdrop\?\.setOverlay\(null\)/);
   });
 
   it("brings the backdrop and creatures back on the menu", () => {
     expect(showMenu).toBeDefined();
-    expect(showMenu).toMatch(/backdrop\?\.setVisible\(true\)/);
+    expect(showMenu).toMatch(/setBackdropVisible\(true\)/);
     expect(showMenu).toMatch(/backdrop\?\.setOverlay\(creatures\)/);
   });
 });

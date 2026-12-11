@@ -36,6 +36,7 @@ import {
   getCachedSession,
 } from "./lib/auth";
 import { createBackdrop2D, type Backdrop2D } from "./lib/backdrop-2d";
+import { installBackdropBfcache } from "./lib/backdrop-bfcache";
 import { getMenuCreatures } from "./lib/menu-creatures-2d";
 import { getThemePanel } from "./theme-panel";
 import { getDisplayChrome } from "./display-chrome";
@@ -68,6 +69,15 @@ refreshColors();
 // ---------------------------------------------------------------------------
 const gameContainer = document.getElementById("game-container");
 let backdrop: Backdrop2D | null = null;
+/** Whether the backdrop canvas should be visible when the page resumes. */
+let backdropVisible = true;
+
+/** Show/hide the backdrop and remember the state for bfcache restores. */
+function setBackdropVisible(visible: boolean): void {
+  backdropVisible = visible;
+  backdrop?.setVisible(visible);
+}
+
 if (gameContainer) {
   backdrop = createBackdrop2D(gameContainer);
   backdrop.setRunning(true);
@@ -82,9 +92,6 @@ if (gameContainer) {
     backdrop?.resize(window.innerWidth, window.innerHeight);
   window.addEventListener("resize", onResize);
   window.addEventListener("orientationchange", onResize);
-  window.addEventListener("pagehide", () => backdrop?.destroy(), {
-    once: true,
-  });
 }
 
 const shell: MenuShell = getMenuShell();
@@ -168,7 +175,7 @@ async function launchGame(options: GameLaunchOptions): Promise<void> {
   // under the transparent WebGL canvas — all of it invisible. Stop it for the
   // duration of the match; `showMenu` restarts it.
   backdrop?.setOverlay(null);
-  backdrop?.setVisible(false);
+  setBackdropVisible(false);
 
   displayChrome.setGameActive(true);
   // Phaser queues the scene start until its next step, so the pause-on-portrait
@@ -199,7 +206,7 @@ function showMenu(): void {
   }
 
   try {
-    backdrop?.setVisible(true);
+    setBackdropVisible(true);
     backdrop?.setOverlay(creatures);
   } catch (err) {
     console.error("Failed to restore the menu backdrop", err);
@@ -475,7 +482,7 @@ function openLobby(
   // match mode. Drop the fullscreen hint / pause-on-portrait and put the menu
   // backdrop back under the lobby (it was hidden for the match).
   displayChrome.setGameActive(false);
-  backdrop?.setVisible(true);
+  setBackdropVisible(true);
   shell.hide();
   backdrop?.setOverlay(null);
 
@@ -540,6 +547,28 @@ const anchorCreatures = (): void => {
 anchorCreatures();
 creatures.resize(window.innerWidth, window.innerHeight);
 backdrop?.setOverlay(creatures);
+
+// ── Back/forward cache ───────────────────────────────────────────────────────
+// `pagehide` used to destroy the backdrop unconditionally. When the browser
+// keeps the page in the back/forward cache (visiting /health and pressing Back,
+// for example), the restored document never re-runs this module, so the theme
+// canvas stayed gone and only a refresh brought it back.
+if (gameContainer) {
+  installBackdropBfcache(
+    {
+      getBackdrop: () => backdrop,
+      setBackdrop: (next) => {
+        backdrop = next;
+      },
+      createBackdrop: () => createBackdrop2D(gameContainer),
+      isVisible: () => backdropVisible,
+      setVisible: setBackdropVisible,
+      onRestore: (next) => next.setOverlay(creatures),
+    },
+    window,
+  );
+}
+
 window.addEventListener("resize", anchorCreatures, { passive: true });
 window.addEventListener("orientationchange", anchorCreatures, {
   passive: true,
