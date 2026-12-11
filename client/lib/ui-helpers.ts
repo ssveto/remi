@@ -929,8 +929,19 @@ export class UIHelpers {
       );
 
       button.on("pointerup", () => {
-        btn.callback();
+        // Tear the modal down before the action: actions usually stop the
+        // scene, and the scene shutdown destroys this container. Running the
+        // callback first meant the handler then called destroy() on an object
+        // the scene had already torn down (or skipped it entirely when the
+        // async action rejected), leaving a dead screen behind the dialog.
         container.destroy();
+        try {
+          void Promise.resolve(btn.callback()).catch((err) =>
+            console.error("Modal action failed", err),
+          );
+        } catch (err) {
+          console.error("Modal action failed", err);
+        }
       });
 
       container.add(button);

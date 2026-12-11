@@ -178,21 +178,40 @@ async function launchGame(options: GameLaunchOptions): Promise<void> {
 
 /** Leave the match: tear the scene down and reveal the menu chrome again. */
 function showMenu(): void {
-  // Anything still in flight (a screen import, a queued match start) belongs
-  // to the match we are leaving.
+  // The menu must come back even if Phaser's teardown throws (a handler that
+  // dies mid-shutdown, a manager already destroyed by a network event). A
+  // failed stop used to leave the DOM shell hidden behind a dead canvas, and
+  // the only way out was a page refresh.
   cancelPendingNavigation();
-  const instance = game;
-  if (instance) {
-    const running = instance.scene.getScene(SCENE_KEYS.GAME);
-    if (running) instance.scene.stop(SCENE_KEYS.GAME);
+  try {
+    const instance = game;
+    if (instance) {
+      const running = instance.scene.getScene(SCENE_KEYS.GAME);
+      if (running) instance.scene.stop(SCENE_KEYS.GAME);
+    }
+    // No match any more: the fullscreen hint and pause-on-portrait do not apply.
+    displayChrome.setGameActive(false);
+  } catch (err) {
+    console.error(
+      "Failed to stop the match cleanly; showing the menu anyway",
+      err,
+    );
   }
-  // No match any more: the fullscreen hint and pause-on-portrait do not apply.
-  displayChrome.setGameActive(false);
-  backdrop?.setVisible(true);
-  backdrop?.setOverlay(creatures);
+
+  try {
+    backdrop?.setVisible(true);
+    backdrop?.setOverlay(creatures);
+  } catch (err) {
+    console.error("Failed to restore the menu backdrop", err);
+  }
+
   shell.show();
   // The shell is visible again, so the face has a measured anchor to sit on.
-  anchorCreatures();
+  try {
+    anchorCreatures();
+  } catch {
+    /* purely decorative */
+  }
   refreshSession();
 }
 

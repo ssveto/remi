@@ -1874,15 +1874,38 @@ export class GameScene extends Phaser.Scene {
       { text: "Ostani", callback: () => {}, color: COLORS.SECONDARY },
       {
         text: "Napusti",
-        callback: async () => {
-          await this.multiplayerHandler?.leaveRoom();
-          this.multiplayerHandler?.disconnect();
-          this.scene.stop(SCENE_KEYS.GAME);
-          requestMenu();
-        },
+        callback: () => this.exitToMenu(),
         color: COLORS.ERROR,
       },
     ]);
+  }
+
+  /**
+   * Leave the match for the menu.
+   *
+   * Navigation happens first and synchronously: the menu must appear even if
+   * the socket is already gone or the room cleanup fails. Leaving the room is
+   * best-effort in the background (the game scene's shutdown detaches the
+   * handlers, so failures there must not strand the player on a dead board).
+   */
+  private exitToMenu(): void {
+    const handler = this.multiplayerHandler;
+    const networkManager = this.networkManager;
+
+    requestMenu();
+
+    if (handler) {
+      void handler
+        .leaveRoom()
+        .catch((err) => console.error("Failed to leave room", err))
+        .finally(() => {
+          try {
+            networkManager?.disconnect();
+          } catch (err) {
+            console.error("Failed to disconnect while leaving the match", err);
+          }
+        });
+    }
   }
 
   // Add these methods to the GameScene class
@@ -1955,14 +1978,7 @@ export class GameScene extends Phaser.Scene {
     UIHelpers.createModal(this, "Igra zavrsena!", message, [
       {
         text: "Izadji",
-        callback: async () => {
-          if (this.isMultiplayer) {
-            await this.multiplayerHandler?.leaveRoom();
-            this.multiplayerHandler?.disconnect();
-          }
-          this.scene.stop(SCENE_KEYS.GAME);
-          requestMenu();
-        },
+        callback: () => this.exitToMenu(),
         color: COLORS.PRIMARY,
       },
       {

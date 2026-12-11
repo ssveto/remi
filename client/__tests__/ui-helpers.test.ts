@@ -143,6 +143,11 @@ function makeContainer() {
     handlers[ev] = cb;
     return c;
   };
+  c.setDepth = () => c;
+  c.destroy = () => {
+    c.destroyed = true;
+    return c;
+  };
   return c;
 }
 
@@ -150,6 +155,7 @@ function makeScene() {
   const textures = new Map<string, unknown>();
   const tweens = { add: jest.fn() };
   const scene = {
+    scale: { width: 800, height: 600 },
     tweens,
     textures: {
       exists: (k: string) => textures.has(k),
@@ -170,6 +176,8 @@ function makeScene() {
       rectangle: () => {
         const r: Record<string, unknown> = {};
         r.setStrokeStyle = () => r;
+        r.setInteractive = () => r;
+        r.destroy = () => r;
         return r;
       },
       zone: () => {
@@ -212,8 +220,9 @@ describe("UIHelpers.createButton", () => {
   it("redraws the background on hover for solid buttons", () => {
     const { scene, tweens } = makeScene();
     const button = UIHelpers.createButton(scene as never, 0, 0, "Play");
-    const handlers = (button as unknown as { handlers: Record<string, () => void> })
-      .handlers;
+    const handlers = (
+      button as unknown as { handlers: Record<string, () => void> }
+    ).handlers;
     const background = button.background as unknown as {
       calls: Array<[string, ...unknown[]]>;
     };
@@ -229,9 +238,18 @@ describe("UIHelpers.createButton", () => {
 
   it("attaches setBorderGradient only for gradient-ring buttons", () => {
     const { scene, textures } = makeScene();
-    const button = UIHelpers.createButton(scene as never, 0, 0, "Theme", 0xffffff, 200, 50, {
-      borderGradient: [0x000000, 0xffffff],
-    });
+    const button = UIHelpers.createButton(
+      scene as never,
+      0,
+      0,
+      "Theme",
+      0xffffff,
+      200,
+      50,
+      {
+        borderGradient: [0x000000, 0xffffff],
+      },
+    );
 
     expect(typeof button.setBorderGradient).toBe("function");
     expect(textures.size).toBeGreaterThan(0);
@@ -244,6 +262,62 @@ describe("UIHelpers.createButton", () => {
 
     button.setBorderGradient!([0xff0000, 0x00ff00]);
     expect(ring!.applied.length).toBeGreaterThan(before);
+  });
+});
+
+describe("UIHelpers.createModal", () => {
+  it("destroys the dialog before running its action", () => {
+    const { scene } = makeScene();
+    let modal: ReturnType<typeof UIHelpers.createModal> | null = null;
+    let destroyedWhenActionRan: boolean | undefined;
+
+    modal = UIHelpers.createModal(scene as never, "Kraj", "Rezultat", [
+      {
+        text: "Izadji",
+        callback: () => {
+          destroyedWhenActionRan = Boolean(
+            (modal as unknown as { destroyed?: boolean })?.destroyed,
+          );
+        },
+      },
+    ]);
+
+    const button = (
+      modal as unknown as {
+        children: Array<{ handlers?: Record<string, () => void> }>;
+      }
+    ).children.find((child) => child.handlers?.pointerup);
+    expect(button?.handlers?.pointerup).toBeDefined();
+
+    button?.handlers?.pointerup?.();
+
+    expect(destroyedWhenActionRan).toBe(true);
+  });
+
+  it("logs a throwing action instead of letting it escape the input handler", () => {
+    const { scene } = makeScene();
+    const errorSpy = jest.spyOn(console, "error").mockImplementation(() => {});
+    const modal = UIHelpers.createModal(scene as never, "Kraj", "Rezultat", [
+      {
+        text: "Izadji",
+        callback: () => {
+          throw new Error("teardown failed");
+        },
+      },
+    ]);
+
+    const button = (
+      modal as unknown as {
+        children: Array<{ handlers?: Record<string, () => void> }>;
+      }
+    ).children.find((child) => child.handlers?.pointerup);
+
+    expect(() => button?.handlers?.pointerup?.()).not.toThrow();
+    expect(errorSpy).toHaveBeenCalledWith(
+      "Modal action failed",
+      expect.any(Error),
+    );
+    errorSpy.mockRestore();
   });
 });
 

@@ -1498,9 +1498,13 @@ export class MultiplayerHandler {
 
     if (error.code === ErrorCode.PLAYER_NOT_FOUND) {
       this.networkManager.disconnect();
-      // No MenuScene exists; the shell owns the menu now.
-      (this.gameScene as unknown as Phaser.Scene).scene.stop(SCENE_KEYS.GAME);
-      requestMenu();
+      // No MenuScene exists; the shell owns the menu now. Reveal it even if
+      // stopping the scene throws, or the player is stranded on a dead board.
+      try {
+        (this.gameScene as unknown as Phaser.Scene).scene.stop(SCENE_KEYS.GAME);
+      } finally {
+        requestMenu();
+      }
       return;
     }
 
