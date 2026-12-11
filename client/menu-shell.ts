@@ -218,6 +218,7 @@ export function createMenuShell(): MenuShell {
   let devEnabled = false;
   let gameReady = false;
   let liftFrame = 0;
+  let hostObserver: ResizeObserver | null = null;
   /** Last applied lift, in px; measured against layout excluding the translate. */
   let currentLift = 0;
 
@@ -526,6 +527,13 @@ export function createMenuShell(): MenuShell {
       window.addEventListener("orientationchange", scheduleLift, {
         passive: true,
       });
+      window.visualViewport?.addEventListener("resize", scheduleLift);
+      document.addEventListener("fullscreenchange", scheduleLift);
+      document.addEventListener("webkitfullscreenchange", scheduleLift);
+      if (typeof ResizeObserver !== "undefined") {
+        hostObserver = new ResizeObserver(scheduleLift);
+        hostObserver.observe(host);
+      }
       // A late webfont changes the title's height, and with it the free space.
       void (document.fonts?.ready ?? Promise.resolve()).then(scheduleLift);
     },
@@ -551,6 +559,11 @@ export function createMenuShell(): MenuShell {
       cancelAnimationFrame(liftFrame);
       window.removeEventListener("resize", scheduleLift);
       window.removeEventListener("orientationchange", scheduleLift);
+      window.visualViewport?.removeEventListener("resize", scheduleLift);
+      document.removeEventListener("fullscreenchange", scheduleLift);
+      document.removeEventListener("webkitfullscreenchange", scheduleLift);
+      hostObserver?.disconnect();
+      hostObserver = null;
       if (!els) return;
       els.root.innerHTML = "";
       els = null;

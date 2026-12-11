@@ -1,5 +1,8 @@
 {
   "$schema": "../node_modules/wrangler/config-schema.json",
   "name": "remi-client",
-  "compatibility_date": "2026-07-08"
+  "compatibility_date": "2026-07-08",
+  "assets": {
+    "not_found_handling": "single-page-application"
+  }
 }

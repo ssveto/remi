@@ -81,8 +81,8 @@ describe("public/manifest.json", () => {
     expect(MANIFEST.display_override).toContain("standalone");
   });
 
-  it("locks a landscape launch for installed apps", () => {
-    expect(MANIFEST.orientation).toBe("landscape");
+  it("leaves manifest orientation unlocked so non-game screens can stay portrait", () => {
+    expect(MANIFEST.orientation).toBeUndefined();
   });
 
   it("has the required identity fields", () => {

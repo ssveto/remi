@@ -206,6 +206,8 @@ export class GameScene extends Phaser.Scene {
   private predictWinContainer: Phaser.GameObjects.Container | null = null;
   private predictionUIClosed: boolean = false;
   private predictionRevealed: boolean = false;
+  /** True while the "Napusti igru?" dialog is up, so it cannot stack. */
+  private leavePromptOpen = false;
 
   /** Shared themed backdrop. */
   private themeBg!: ThemeBackground;
@@ -363,6 +365,7 @@ export class GameScene extends Phaser.Scene {
     this.totalScores.clear();
     this.currentRound = 1;
     this.isMyTurn = false;
+    this.leavePromptOpen = false;
     this.currentPhase = GamePhase.DRAW;
     this.hideConnectionOverlay();
   }
@@ -1917,14 +1920,39 @@ export class GameScene extends Phaser.Scene {
   }
 
   private handleBackToMenu(): void {
+    // Both the in-game back button and browser/OS Back can land here. Tearing
+    // down the match is destructive (a multiplayer seat is released), so the
+    // dialog must not stack when either one is pressed twice.
+    if (this.leavePromptOpen) return;
+    this.leavePromptOpen = true;
     UIHelpers.createModal(this, "Napusti igru?", "Jesi siguran?", [
-      { text: "Ostani", callback: () => {}, color: COLORS.SECONDARY },
+      {
+        text: "Ostani",
+        callback: () => {
+          this.leavePromptOpen = false;
+        },
+        color: COLORS.SECONDARY,
+      },
       {
         text: "Napusti",
-        callback: () => this.exitToMenu(),
+        callback: () => {
+          this.leavePromptOpen = false;
+          this.exitToMenu();
+        },
         color: COLORS.ERROR,
       },
     ]);
+  }
+
+  /**
+   * Show the leave confirmation from outside the scene.
+   *
+   * The history layer calls this when Back is pressed during a match. Going
+   * straight to the menu would skip `exitToMenu`'s room cleanup, and doing
+   * nothing would trap the player; the existing confirmation is the right exit.
+   */
+  public promptLeaveMatch(): void {
+    this.handleBackToMenu();
   }
 
   /**

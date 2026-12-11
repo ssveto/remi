@@ -19,7 +19,7 @@ import {
 } from "./menu-shell";
 import { ensureTheme, getActivePalette, hex, mix } from "./lib/palette";
 import { preloadCardAtlas } from "./lib/resource-hints";
-import { roomCodeFromSearch, stripRoomParam } from "./lib/room-link";
+import { roomCodeFromSearch } from "./lib/room-link";
 import {
   canRegisterServiceWorker,
   registerServiceWorker,
@@ -44,13 +44,27 @@ import { installBackdropBfcache } from "./lib/backdrop-bfcache";
 import { getMenuCreatures } from "./lib/menu-creatures-2d";
 import { getThemePanel } from "./theme-panel";
 import { getDisplayChrome } from "./display-chrome";
+import {
+  installViewportSettle,
+  isFullscreenDisplay,
+  lockLandscape,
+} from "./lib/display-mode";
 import type { NetworkManager } from "./lib/network-manager";
 import { setReturnToLobbyHandler } from "./lib/lobby-bridge";
 import {
   installGameBridge,
   requestGameStart,
+  requestLeaveMatch,
   type GameLaunchOptions,
 } from "./lib/game-bridge";
+import {
+  historyStateFor,
+  pathForScreen,
+  screenFromHistoryState,
+  screenFromPath,
+  type AppScreen,
+  type RoutedScreen,
+} from "./lib/app-screen";
 import {
   createSetupScreen,
   type SinglePlayerConfig,
@@ -66,15 +80,23 @@ consumeAccessTokenFromHash();
 ensureTheme();
 refreshColors();
 
-/** Sync `<meta name="theme-color">` and body background with the active palette. */
+const gameContainer = document.getElementById("game-container");
+
+/** Sync root backgrounds (and `<meta name="theme-color">` outside fullscreen) with the active palette. */
 function syncDocumentThemeColor(): void {
   const p = getActivePalette();
   const color = hex(mix(p.base, p.primary, 0.07));
+  document.documentElement.style.backgroundColor = color;
   document.body.style.backgroundColor = color;
-  const meta = document.querySelector<HTMLMetaElement>(
-    'meta[name="theme-color"]',
-  );
-  if (meta) meta.content = color;
+  if (gameContainer) gameContainer.style.backgroundColor = color;
+  // Avoid poking Chrome's status-bar theme controller during Android
+  // `display-mode: fullscreen` cold launches, which can trigger bar glitches.
+  if (!isFullscreenDisplay()) {
+    const meta = document.querySelector<HTMLMetaElement>(
+      'meta[name="theme-color"]',
+    );
+    if (meta) meta.content = color;
+  }
 }
 syncDocumentThemeColor();
 
@@ -83,7 +105,6 @@ syncDocumentThemeColor();
 // they no longer wait for the engine. Phaser covers this canvas when the menu
 // hands over to a game scene (each of those draws its own backdrop).
 // ---------------------------------------------------------------------------
-const gameContainer = document.getElementById("game-container");
 let backdrop: Backdrop2D | null = null;
 /** Whether the backdrop canvas should be visible when the page resumes. */
 let backdropVisible = true;
@@ -130,6 +151,14 @@ const displayChrome = getDisplayChrome();
 displayChrome.mount();
 
 let game: PhaserNS.Game | null = null;
+/**
+ * Whether the engine has started loading.
+ *
+ * Declared before the boot-time deep-link handling below: opening `/online` or
+ * `/solo` warms the engine while this module is still evaluating, and a `let`
+ * next to `startEngine` would still be in its temporal dead zone at that point.
+ */
+let bootStarted = false;
 
 // ── Rules overlay (pure DOM, works before Phaser) ────────────────────────────
 function hydrateRulesImages(): void {
@@ -179,6 +208,69 @@ function cancelPendingNavigation(): void {
   navigation++;
 }
 
+// ── Browser history ─────────────────────────────────────────────────────────
+// The app is one document, but it is not one screen. Each screen gets its own
+// history entry, with the menu as the entry underneath, so Back closes the
+// screen it came from instead of leaving remi.ba. `history.state` marks the
+// entries we own; a foreign entry (the page the player arrived from) has no
+// marker and is never treated as one of ours.
+let currentScreen: AppScreen = "menu";
+
+/** Record a screen in history. `push` adds an entry; `replace` rewrites ours. */
+function writeScreenHistory(
+  screen: RoutedScreen,
+  mode: "push" | "replace",
+): void {
+  const state = historyStateFor(screen);
+  const url = pathForScreen(screen);
+  if (mode === "push") window.history.pushState(state, "", url);
+  else window.history.replaceState(state, "", url);
+  currentScreen = screen;
+}
+
+/**
+ * A match takes over the entry of the screen that launched it.
+ *
+ * The URL is deliberately left alone: `/online` still means "the lobby", so a
+ * refresh lands there (and the lobby can restore the room) instead of on a dead
+ * board. Popping this entry therefore returns to the menu.
+ */
+function enterMatchHistory(): void {
+  if (currentScreen === "game") return;
+  window.history.replaceState(
+    historyStateFor("game"),
+    "",
+    window.location.href,
+  );
+  currentScreen = "game";
+}
+
+/**
+ * Return from a screen to the menu entry.
+ *
+ * Called by the screen's own "← Nazad" and by a match ending. The UI has
+ * already moved on, so `currentScreen` is updated before popping: the popstate
+ * that follows then sees the menu and does nothing instead of closing twice.
+ */
+function leaveScreenHistory(screen: AppScreen): void {
+  if (currentScreen !== screen) return;
+  currentScreen = "menu";
+  if (screenFromHistoryState(window.history.state) === screen) {
+    // The entry below is the menu; popping it also restores the URL.
+    window.history.back();
+  } else {
+    // No entry of ours (a defensive fallback): at least leave a menu URL.
+    window.history.replaceState(historyStateFor("menu"), "", "/");
+  }
+}
+
+/** Rewrite the current entry to the menu, without adding history. */
+function normalizeToMenu(): void {
+  currentScreen = "menu";
+  window.history.replaceState(historyStateFor("menu"), "", "/");
+  showMenuScreen();
+}
+
 // ── Shell actions ────────────────────────────────────────────────────────────
 // `gate.run` queues the ones that need the engine, so a click during the first
 // second still lands once Phaser is up instead of being ignored.
@@ -207,6 +299,11 @@ async function launchGame(options: GameLaunchOptions): Promise<void> {
   instance.scene.add(SCENE_KEYS.GAME, GameScene);
   instance.scene.start(SCENE_KEYS.GAME, options);
 
+  // The match replaces Setup/the lobby in the history stack. Back now returns
+  // to the menu (through the leave confirmation) instead of reopening the
+  // screen the player already left.
+  enterMatchHistory();
+
   // The match paints its own opaque backdrop, so the menu's 2D layer is
   // completely hidden underneath it. Leaving it running means a second rAF
   // loop repainting a full-viewport canvas (gradient, stars, particles, the
@@ -217,32 +314,71 @@ async function launchGame(options: GameLaunchOptions): Promise<void> {
   setBackdropVisible(false);
 
   displayChrome.setGameActive(true);
+  lockLandscape();
   // Phaser queues the scene start until its next step, so the pause-on-portrait
   // check has to run again once the scene is actually active.
   requestAnimationFrame(() => displayChrome.refresh());
 }
 
+/**
+ * Close every DOM screen that may still be mounted.
+ *
+ * Back/forward can land on the menu without the screen's own "← Nazad" running,
+ * and each screen appends a fixed overlay to `document.body`. Without this the
+ * menu would come back underneath a stale setup/lobby/settings panel. The
+ * screen `close` methods are idempotent and also handle their own teardown
+ * (socket disconnect, key listeners, overlay bookkeeping).
+ */
+function closeScreensForMenu(): void {
+  setupScreen.close();
+  settingsScreen?.close();
+  lobbyScreen?.close();
+}
+
 /** Leave the match: tear the scene down and reveal the menu chrome again. */
-function showMenu(): void {
+function showMenuScreen(): void {
   // The menu must come back even if Phaser's teardown throws (a handler that
   // dies mid-shutdown, a manager already destroyed by a network event). A
   // failed stop used to leave the DOM shell hidden behind a dead canvas, and
   // the only way out was a page refresh.
   cancelPendingNavigation();
+  // A failing overlay teardown must not stop the match teardown or the menu.
+  try {
+    closeScreensForMenu();
+  } catch (err) {
+    console.error(
+      "Failed to close a screen cleanly; showing the menu anyway",
+      err,
+    );
+  }
   try {
     const instance = game;
     if (instance) {
       const running = instance.scene.getScene(SCENE_KEYS.GAME);
-      if (running) instance.scene.stop(SCENE_KEYS.GAME);
+      if (running) {
+        instance.scene.stop(SCENE_KEYS.GAME);
+        // Stop alone leaves the scene registered in the SceneManager (with its
+        // managers and last state) behind the menu. Drop the instance; the next
+        // match adds a fresh `GameScene`, so nothing from the old board can be
+        // reached or drawn once the player is back on the menu.
+        instance.scene.remove(SCENE_KEYS.GAME);
+      }
+      // Sounds belong to the game's sound manager, not the scene, so stopping
+      // the scene does not silence one that was already playing.
+      (
+        instance.sound as PhaserNS.Sound.BaseSoundManager | undefined
+      )?.stopAll();
     }
-    // No match any more: the fullscreen hint and pause-on-portrait do not apply.
-    displayChrome.setGameActive(false);
   } catch (err) {
     console.error(
       "Failed to stop the match cleanly; showing the menu anyway",
       err,
     );
   }
+
+  // Runs even when Phaser's teardown threw: with no match there is no fullscreen
+  // hint or pause-on-portrait, and a stale one must not block the menu.
+  displayChrome.setGameActive(false);
 
   try {
     setBackdropVisible(true);
@@ -261,9 +397,33 @@ function showMenu(): void {
   refreshSession();
 }
 
+/** Leave the match from inside the app and replace its history entry. */
+function showMenu(): void {
+  showMenuScreen();
+  leaveScreenHistory("game");
+}
+
 installGameBridge({
   startGame: (options) => void launchGame(options),
   showMenu,
+  requestLeaveMatch: () => {
+    const instance = game;
+    if (!instance) return;
+    const scene = instance.scene.getScene(SCENE_KEYS.GAME) as
+      (PhaserNS.Scene & { promptLeaveMatch?: () => void }) | null;
+    if (
+      scene &&
+      (instance.scene.isActive(SCENE_KEYS.GAME) ||
+        instance.scene.isPaused(SCENE_KEYS.GAME))
+    ) {
+      scene.promptLeaveMatch?.();
+    } else {
+      // The scene has not finished booting or is already gone: there is nothing
+      // to confirm, so leave through the normal path rather than build a dialog
+      // on a half-initialised scene.
+      showMenu();
+    }
+  },
   setPaused: (paused) => {
     const instance = game;
     if (!instance) return;
@@ -282,12 +442,12 @@ const pwaInstall = createPwaInstallController();
 
 shell.mount({
   // Solo opens a DOM screen, so it needs no engine. Only "Start Game" does.
-  solo: () => openSetup(),
+  solo: () => showSetup(),
   // Online opens a DOM lobby that owns its own socket. Only starting a match
   // (or the server saying one began) needs the engine.
-  online: () => openLobby(),
+  online: () => showLobby(),
   // Nalog is a DOM screen too: profile, tables and the chat wheel need no engine.
-  settings: () => openSettings(),
+  settings: () => showSettings(),
   theme: () => {
     // Pure DOM now — no engine needed, so no gate.
     const button = document.querySelector<HTMLElement>(".shell-theme");
@@ -431,7 +591,7 @@ const setupScreen = createSetupScreen({
 });
 
 /** Hide the menu chrome and the face so the form sits on the bare backdrop. */
-function openSetup(): void {
+function openSetupScreen(): void {
   beginNavigation();
   dismissMenuOverlays();
   // They will press Start in a moment: warm the engine while they configure.
@@ -441,11 +601,18 @@ function openSetup(): void {
   setupScreen.open();
 }
 
+/** Open Solo setup and give it a history entry of its own. */
+function showSetup(): void {
+  if (currentScreen !== "solo") writeScreenHistory("solo", "push");
+  openSetupScreen();
+}
+
 function closeSetup(): void {
   cancelPendingNavigation();
   setupScreen.close();
   shell.show();
   backdrop?.setOverlay(creatures);
+  leaveScreenHistory("solo");
 }
 
 // ── Settings / "Opcije" (pure DOM, lazy) ────────────────────────────────────
@@ -464,7 +631,7 @@ function loadSettingsModule(): Promise<SettingsScreenModule> {
   return settingsModulePromise;
 }
 
-function openSettings(): void {
+function openSettingsScreen(): void {
   // The menu disables the button when signed out; this is the guard behind it
   // (keyboard activation, a stale click, or an avatar handler).
   if (!getCachedSession()) return;
@@ -495,12 +662,26 @@ function openSettings(): void {
   });
 }
 
+/**
+ * Open the account screen, with its own history entry.
+ *
+ * Signed-out visitors do not get an entry: the screen needs a session, and a
+ * `/settings` URL that immediately fell back to the menu would be a link that
+ * goes nowhere.
+ */
+function showSettings(): void {
+  if (!getCachedSession()) return;
+  if (currentScreen !== "settings") writeScreenHistory("settings", "push");
+  openSettingsScreen();
+}
+
 function closeSettings(): void {
   settingsScreen?.close();
   shell.show();
   backdrop?.setOverlay(creatures);
   // The session may have changed (logout), so refresh what the menu shows.
   refreshSession();
+  leaveScreenHistory("settings");
 }
 
 // ── Online lobby (pure DOM, lazy) ───────────────────────────────────────────
@@ -519,7 +700,7 @@ function loadLobbyModule(): Promise<LobbyModule> {
   return lobbyModulePromise;
 }
 
-function openLobby(
+function openLobbyScreen(
   existingManager?: NetworkManager,
   joinRoomCode?: string | null,
 ): void {
@@ -575,10 +756,27 @@ function closeLobby(): void {
   shell.show();
   backdrop?.setOverlay(creatures);
   refreshSession();
+  leaveScreenHistory("online");
+}
+
+/**
+ * Open the lobby with its own history entry.
+ *
+ * "Igraj opet" reaches here while the match still owns the entry (a match keeps
+ * the URL it was launched from); replacing it leaves the stack as menu → lobby
+ * rather than menu → lobby → lobby.
+ */
+function showLobby(
+  existingManager?: NetworkManager,
+  joinRoomCode?: string | null,
+): void {
+  if (currentScreen === "game") writeScreenHistory("online", "replace");
+  else if (currentScreen !== "online") writeScreenHistory("online", "push");
+  openLobbyScreen(existingManager, joinRoomCode);
 }
 
 // "Igraj opet" in a multiplayer match returns here with its live socket.
-setReturnToLobbyHandler((manager) => openLobby(manager));
+setReturnToLobbyHandler((manager) => showLobby(manager));
 
 // ── Menu creatures: crest, gaze wisp, face and companion ─────────────────────
 // They paint on the menu's 2D canvas, so the menu is complete without the
@@ -626,29 +824,122 @@ window.addEventListener("orientationchange", anchorCreatures, {
 // the eye gap, so re-anchor once the lift has been applied.
 window.addEventListener("menu-shell-layout", anchorCreatures);
 
+function syncViewportLayout(): void {
+  const rect = gameContainer?.getBoundingClientRect();
+  const width =
+    rect && rect.width > 0 ? Math.round(rect.width) : window.innerWidth;
+  const height =
+    rect && rect.height > 0 ? Math.round(rect.height) : window.innerHeight;
+  if (width > 0 && height > 0) {
+    backdrop?.resize(width, height);
+    creatures.resize(width, height);
+  }
+  anchorCreatures();
+  displayChrome.refresh();
+  if (game?.scale && window.innerWidth > 0 && window.innerHeight > 0) {
+    window.scrollTo(0, 0);
+    game.scale.refresh();
+  }
+}
+
+installViewportSettle(syncViewportLayout, { target: gameContainer });
+
 // Session + dev-auth availability: network only, never blocks first paint.
 refreshSession();
 
-// A shared invite (`?room=ABC123`) opens the lobby on the join form. Read from
-// the query, not the hash: the OAuth callback owns the hash. The parameter is
-// stripped afterwards so a refresh, or the browser's back button, cannot drag
-// the player back into a room they already left.
+// ── Deep links and browser Back ─────────────────────────────────────────────
+// The URL is part of the app state now: `/solo`, `/online` and `/settings` each
+// open their screen, so a refresh keeps the player where they were. The menu is
+// normalised into the entry the page was opened on, so even a deep link has a
+// menu entry underneath and Back always has somewhere to go.
+//
+// A shared invite (`?room=ABC123`) is read from the query, not the hash: the
+// OAuth callback owns the hash. It is stripped once used so a refresh or a back
+// navigation cannot drag the player back into a room they already left.
 const inviteRoomCode = roomCodeFromSearch(window.location.search);
-if (inviteRoomCode) {
-  window.history.replaceState({}, "", stripRoomParam(window.location.href));
-  openLobby(undefined, inviteRoomCode);
+const launchParams = new URLSearchParams(window.location.search);
+const shortcutMode = launchParams.get("mode");
+const bootScreen = screenFromPath(window.location.pathname);
+const launchingShortcut =
+  inviteRoomCode !== null ||
+  shortcutMode === "solo" ||
+  shortcutMode === "online" ||
+  bootScreen === "solo" ||
+  bootScreen === "online" ||
+  bootScreen === "settings";
+
+if (launchingShortcut) {
+  // The requested screen is pushed on top of this entry below.
+  window.history.replaceState(historyStateFor("menu"), "", "/");
+} else if (bootScreen !== "menu") {
+  // Unknown path: the server's SPA fallback served the app, but there is no
+  // such screen. Point the address bar at the menu it actually shows.
+  window.history.replaceState(historyStateFor("menu"), "", "/");
 } else {
-  const launchParams = new URLSearchParams(window.location.search);
-  const shortcutMode = launchParams.get("mode");
-  if (shortcutMode === "solo" || shortcutMode === "online") {
-    launchParams.delete("mode");
-    const nextUrl = new URL(window.location.href);
-    nextUrl.search = launchParams.toString();
-    window.history.replaceState({}, "", nextUrl.toString());
-    if (shortcutMode === "solo") openSetup();
-    else openLobby();
-  }
+  // Stamp the root entry so a previous document's state is never mistaken for
+  // ours. An empty URL keeps any query the player arrived with.
+  window.history.replaceState(historyStateFor("menu"), "");
 }
+
+if (inviteRoomCode) {
+  showLobby(undefined, inviteRoomCode);
+} else if (shortcutMode === "solo" || bootScreen === "solo") {
+  showSetup();
+} else if (shortcutMode === "online" || bootScreen === "online") {
+  showLobby();
+} else if (bootScreen === "settings") {
+  showSettings();
+}
+
+/**
+ * Reconcile the visible screen with the history entry the browser moved to.
+ *
+ * Back during a live match is special: no URL can rebuild the board, so the
+ * match entry is restored and the match's own "leave?" dialog is shown.
+ * Confirming leaves through the normal room-cleanup path; cancelling keeps the
+ * match exactly where it was, with the history stack unchanged.
+ */
+window.addEventListener("popstate", (event) => {
+  const target =
+    screenFromHistoryState(event.state) ??
+    screenFromPath(window.location.pathname) ??
+    "menu";
+
+  if (target === currentScreen) return;
+
+  if (currentScreen === "game" && target === "menu") {
+    window.history.forward();
+    requestLeaveMatch();
+    return;
+  }
+
+  // Forward into a match entry after leaving it: a match cannot be restored.
+  if (target === "game") {
+    normalizeToMenu();
+    return;
+  }
+
+  // Set this before opening/closing: the screen helpers consult it to decide
+  // whether they own the current entry.
+  currentScreen = target;
+  switch (target) {
+    case "menu":
+      showMenuScreen();
+      break;
+    case "solo":
+      openSetupScreen();
+      break;
+    case "online":
+      openLobbyScreen();
+      break;
+    case "settings":
+      // The account screen needs a session. A forward/back into a stale
+      // `/settings` entry while signed out lands on the menu instead.
+      if (getCachedSession()) openSettingsScreen();
+      else normalizeToMenu();
+      break;
+  }
+});
 
 // Offline support for the installed app. Production only: in development a
 // caching worker would serve stale modules and break HMR. Fire-and-forget, so a
@@ -883,7 +1174,6 @@ window.onGameAssetsLoaded = () => {
 // opening the lobby, and starting a match. The first two are prefetch — they
 // absorb the download while the player is choosing options — and the third is
 // the hard requirement, queued through `gate` until the engine is ready.
-let bootStarted = false;
 function startEngine(): void {
   if (bootStarted) return;
   bootStarted = true;

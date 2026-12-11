@@ -14,13 +14,19 @@ import {
 import {
   detectDisplayEnv,
   enterImmersive,
+  hasPhantomTopBar,
+  installPhantomBarRecovery,
+  installViewportSettle,
+  isEffectivelyFullscreen,
   isFullscreen,
   isFullscreenDisplay,
   isInstalledDisplay,
   isPortrait,
+  lockLandscape,
   onDisplayChange,
   readDisplayEnvironment,
   toggleFullscreen,
+  unlockOrientation,
 } from "../lib/display-mode";
 import {
   detectInstallEnvironment,
@@ -344,5 +350,206 @@ describe("onDisplayChange", () => {
     unsub();
     expect(vvHandlers.resize).toBeUndefined();
     expect(docHandlers.fullscreenchange).toBeUndefined();
+  });
+});
+
+describe("hasPhantomTopBar & recovery", () => {
+  it("detects an Android fullscreen phantom top bar in landscape", () => {
+    expect(
+      hasPhantomTopBar({
+        innerWidth: 844,
+        innerHeight: 356,
+        screenWidth: 844,
+        screenHeight: 390,
+        isAndroid: true,
+        isFullscreenDisplay: true,
+        isApiFullscreen: false,
+      }),
+    ).toBe(true);
+
+    // Also works when Android still reports portrait-ordered screen dims.
+    expect(
+      hasPhantomTopBar({
+        innerWidth: 844,
+        innerHeight: 356,
+        screenWidth: 390,
+        screenHeight: 844,
+        isAndroid: true,
+        isFullscreenDisplay: true,
+        isApiFullscreen: false,
+      }),
+    ).toBe(true);
+  });
+
+  it("ignores healthy fullscreen, API fullscreen, portrait, iOS/desktop, and split-screen", () => {
+    const base = {
+      innerWidth: 844,
+      innerHeight: 356,
+      screenWidth: 844,
+      screenHeight: 390,
+      isAndroid: true,
+      isFullscreenDisplay: true,
+      isApiFullscreen: false,
+    };
+
+    expect(hasPhantomTopBar({ ...base, innerHeight: 390 })).toBe(false);
+    expect(hasPhantomTopBar({ ...base, isApiFullscreen: true })).toBe(false);
+    expect(hasPhantomTopBar({ ...base, isAndroid: false })).toBe(false);
+    expect(hasPhantomTopBar({ ...base, isFullscreenDisplay: false })).toBe(
+      false,
+    );
+    expect(
+      hasPhantomTopBar({ ...base, innerWidth: 390, innerHeight: 800 }),
+    ).toBe(false);
+    // Split-screen (>25% smaller than physical height) is not a status-bar gap.
+    expect(hasPhantomTopBar({ ...base, innerHeight: 200 })).toBe(false);
+  });
+
+  it("enterImmersive and installPhantomBarRecovery force requestFullscreen when phantom bar exists", () => {
+    const request = jest.fn((_opts?: FullscreenOptions) => Promise.resolve());
+    const docHandlers: Record<string, () => void> = {};
+    g.window = {
+      innerWidth: 844,
+      innerHeight: 356,
+      screen: { width: 844, height: 390 },
+      matchMedia: (query: string) => ({
+        matches: query === "(display-mode: fullscreen)",
+      }),
+    };
+    g.navigator = { userAgent: ANDROID_UA, maxTouchPoints: 5 };
+    g.document = {
+      documentElement: { requestFullscreen: request },
+      fullscreenElement: null,
+      addEventListener: (t: string, h: () => void) => {
+        docHandlers[t] = h;
+      },
+      removeEventListener: (t: string) => {
+        delete docHandlers[t];
+      },
+    };
+
+    expect(isEffectivelyFullscreen()).toBe(false);
+    expect(enterImmersive()).toBe(true);
+    expect(request).toHaveBeenCalledTimes(1);
+
+    const stop = installPhantomBarRecovery();
+    docHandlers.pointerdown?.();
+    expect(request).toHaveBeenCalledTimes(2);
+
+    // Once healthy (390px height), the recovery handler is a no-op.
+    (g.window as { innerHeight: number }).innerHeight = 390;
+    expect(isEffectivelyFullscreen()).toBe(true);
+    docHandlers.pointerdown?.();
+    expect(request).toHaveBeenCalledTimes(2);
+
+    stop();
+    expect(docHandlers.pointerdown).toBeUndefined();
+  });
+});
+
+describe("installViewportSettle", () => {
+  it("runs onSettle when container dimensions change or settle timers fire", () => {
+    jest.useFakeTimers();
+    const gWithRo = globalThis as unknown as { ResizeObserver?: unknown };
+    const origRo = gWithRo.ResizeObserver;
+    const roCallbacks: Array<() => void> = [];
+    const disconnect = jest.fn();
+
+    gWithRo.ResizeObserver = class {
+      constructor(cb: () => void) {
+        roCallbacks.push(cb);
+      }
+      observe() {}
+      disconnect = disconnect;
+    };
+
+    let rect = { width: 844, height: 356 };
+    const target = { getBoundingClientRect: () => rect } as unknown as Element;
+    const winHandlers: Record<string, () => void> = {};
+    const docHandlers: Record<string, () => void> = {};
+
+    g.window = {
+      innerWidth: 844,
+      innerHeight: 356,
+      scrollX: 0,
+      scrollY: 0,
+      scrollTo: jest.fn(),
+      setTimeout: globalThis.setTimeout.bind(globalThis),
+      addEventListener: (t: string, h: () => void) => {
+        winHandlers[t] = h;
+      },
+      removeEventListener: (t: string) => {
+        delete winHandlers[t];
+      },
+    };
+    g.document = {
+      hidden: false,
+      activeElement: null,
+      documentElement: { clientWidth: 844, clientHeight: 356 },
+      addEventListener: (t: string, h: () => void) => {
+        docHandlers[t] = h;
+      },
+      removeEventListener: (t: string) => {
+        delete docHandlers[t];
+      },
+    };
+
+    try {
+      const onSettle = jest.fn();
+      const unsub = installViewportSettle(onSettle, { target });
+
+      // Initial 120ms pass measures 844x356 -> settles once.
+      jest.advanceTimersByTime(150);
+      expect(onSettle).toHaveBeenCalledTimes(1);
+
+      // Android finishes hiding the status bar without firing window.resize.
+      rect = { width: 844, height: 390 };
+      roCallbacks[0]?.();
+      expect(onSettle).toHaveBeenCalledTimes(2);
+
+      // Transition forces a settle pass even if height stayed the same.
+      winHandlers.orientationchange?.();
+      jest.advanceTimersByTime(150);
+      expect(onSettle).toHaveBeenCalledTimes(3);
+
+      unsub();
+      expect(disconnect).toHaveBeenCalledTimes(1);
+    } finally {
+      gWithRo.ResizeObserver = origRo;
+      jest.useRealTimers();
+    }
+  });
+});
+
+describe("lockLandscape & unlockOrientation", () => {
+  it("locks landscape and unlocks orientation safely", () => {
+    const lock = jest.fn(async (_o?: string) => {});
+    const unlock = jest.fn();
+    g.screen = { orientation: { lock, unlock } };
+
+    lockLandscape();
+    expect(lock).toHaveBeenCalledWith("landscape");
+
+    unlockOrientation();
+    expect(unlock).toHaveBeenCalledTimes(1);
+  });
+
+  it("handles missing or throwing screen.orientation gracefully", () => {
+    g.screen = undefined;
+    expect(() => lockLandscape()).not.toThrow();
+    expect(() => unlockOrientation()).not.toThrow();
+
+    g.screen = {
+      orientation: {
+        lock: () => {
+          throw new Error("unsupported");
+        },
+        unlock: () => {
+          throw new Error("unsupported");
+        },
+      },
+    };
+    expect(() => lockLandscape()).not.toThrow();
+    expect(() => unlockOrientation()).not.toThrow();
   });
 });

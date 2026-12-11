@@ -28,6 +28,8 @@ import { getActivePalette, hex } from "./lib/palette";
 import {
   enterImmersive,
   exitImmersive,
+  installPhantomBarRecovery,
+  isEffectivelyFullscreen,
   isFullscreen,
   isFullscreenDisplay,
   isInstalledDisplay,
@@ -35,6 +37,7 @@ import {
   onDisplayChange,
   readDisplayEnvironment,
   toggleFullscreen,
+  unlockOrientation,
   type DisplayEnv,
 } from "./lib/display-mode";
 import {
@@ -151,6 +154,7 @@ export function createDisplayChrome(): DisplayChrome {
   let env: DisplayEnv | null = null;
   let gameActive = false;
   let installed: (() => void) | null = null;
+  let phantomRecovery: (() => void) | null = null;
   let wakeLock: WakeLockController | null = null;
 
   let hint: HTMLElement | null = null;
@@ -204,6 +208,13 @@ export function createDisplayChrome(): DisplayChrome {
     art.append(arrowSvg, phone);
 
     overlay.append(art, el("p", "dc-rotate__text", ROTATE_TEXT));
+    // Tapping the rotate overlay on Android gives non-host multiplayer players
+    // (whose match started remotely) a one-tap fullscreen + landscape lock.
+    overlay.addEventListener("click", () => {
+      if (!env || !env.isMobile || env.isIOS || !env.canFullscreen) return;
+      enterImmersive();
+      refresh();
+    });
     return overlay;
   }
 
@@ -329,8 +340,9 @@ export function createDisplayChrome(): DisplayChrome {
 
     const portrait = isPortrait();
     // Two different "already fullscreen"s: the Fullscreen API (a browser tab
-    // that was expanded) and the installed app's `fullscreen` display mode.
-    const immersive = isFullscreen() || isFullscreenDisplay();
+    // that was expanded) and the installed app's `fullscreen` display mode
+    // (unless Android left a phantom top-bar gap).
+    const immersive = isEffectivelyFullscreen();
     // Being installed is not the same as being immersive. Android's fallback
     // `standalone` display mode keeps the status and navigation bars, which is
     // what hid the bottom controls; the player can still ask for the real
@@ -400,6 +412,7 @@ export function createDisplayChrome(): DisplayChrome {
       applyTheme();
       wakeLock = createWakeLockController();
       installed = onDisplayChange(refresh);
+      phantomRecovery = installPhantomBarRecovery();
 
       // iOS fires no resize when the user rotates past the lockscreen, so this
       // also covers the initial state on a phone opened in landscape.
@@ -407,9 +420,13 @@ export function createDisplayChrome(): DisplayChrome {
     },
 
     setGameActive(active: boolean): void {
+      const wasActive = gameActive;
       gameActive = active;
       wakeLock?.setActive(active);
-      if (!active) applyPaused(false);
+      if (!active) {
+        applyPaused(false);
+        if (wasActive) unlockOrientation();
+      }
       refresh();
     },
 
@@ -427,8 +444,11 @@ export function createDisplayChrome(): DisplayChrome {
     destroy(): void {
       installed?.();
       installed = null;
+      phantomRecovery?.();
+      phantomRecovery = null;
       wakeLock?.destroy();
       wakeLock = null;
+      if (gameActive) unlockOrientation();
       closeInstallGuide();
       root?.remove();
       root = null;

@@ -71,6 +71,7 @@ type FullscreenElement = HTMLElement & {
 
 type OrientationLock = {
   lock?: (orientation: string) => Promise<void>;
+  unlock?: () => void;
 };
 
 function fullscreenElement(): Element | null {
@@ -168,18 +169,35 @@ export function readDisplayEnvironment(input?: DetectionInput): DisplayEnv {
 }
 
 /**
- * Ask the browser for landscape while fullscreen. Best effort: iOS has no
- * lock, desktop ignores it, and Chrome only allows it when already fullscreen.
+ * Ask the browser for landscape while fullscreen or inside an installed PWA.
+ * Best effort: iOS has no lock, desktop ignores it, and Chrome only allows it
+ * when fullscreen or in an installed app context.
  */
-function lockLandscape(): void {
+export function lockLandscape(): void {
+  if (typeof screen === "undefined") return;
   try {
     const orientation = (screen as Screen & { orientation?: OrientationLock })
       .orientation;
-    void orientation?.lock?.("landscape").catch(() => {
+    void orientation?.lock?.("landscape")?.catch?.(() => {
       /* unsupported or not fullscreen yet — the rotate overlay covers it */
     });
   } catch {
     /* some WebViews throw instead of rejecting */
+  }
+}
+
+/**
+ * Release any JS-held orientation lock so non-game screens can return to
+ * natural portrait orientation without leaving fullscreen.
+ */
+export function unlockOrientation(): void {
+  if (typeof screen === "undefined") return;
+  try {
+    const orientation = (screen as Screen & { orientation?: OrientationLock })
+      .orientation;
+    orientation?.unlock?.();
+  } catch {
+    /* unsupported or not locked */
   }
 }
 
@@ -234,18 +252,217 @@ function requestElementFullscreen(lockMobileLandscape: boolean): boolean {
   }
 }
 
+export interface PhantomBarMetrics {
+  innerWidth: number;
+  innerHeight: number;
+  screenWidth: number;
+  screenHeight: number;
+  isAndroid: boolean;
+  isFullscreenDisplay: boolean;
+  isApiFullscreen: boolean;
+}
+
+/**
+ * Detect Android Chromium's intermittent WebAPK bug where `display-mode:
+ * fullscreen` hides the status bar visually but leaves a black status-bar-sized
+ * inset at the top, shrinking `window.innerHeight` below the physical landscape
+ * height (`Math.min(screenWidth, screenHeight)`).
+ */
+export function hasPhantomTopBar(input?: PhantomBarMetrics): boolean {
+  const m: PhantomBarMetrics =
+    input ??
+    (() => {
+      const hasWindow = typeof window !== "undefined";
+      const scr = hasWindow
+        ? (window.screen as { width?: number; height?: number } | undefined)
+        : undefined;
+      return {
+        innerWidth: hasWindow ? (window.innerWidth ?? 0) : 0,
+        innerHeight: hasWindow ? (window.innerHeight ?? 0) : 0,
+        screenWidth: scr?.width ?? 0,
+        screenHeight: scr?.height ?? 0,
+        isAndroid:
+          hasWindow && readDisplayEnvironment().install.platform === "android",
+        isFullscreenDisplay: isFullscreenDisplay(),
+        isApiFullscreen: isFullscreen(),
+      };
+    })();
+
+  if (!m.isAndroid || !m.isFullscreenDisplay || m.isApiFullscreen) return false;
+  if (m.innerWidth <= m.innerHeight) return false;
+  if (m.screenWidth <= 0 || m.screenHeight <= 0 || m.innerHeight <= 0) {
+    return false;
+  }
+
+  const expectedHeight = Math.min(m.screenWidth, m.screenHeight);
+  const gap = expectedHeight - m.innerHeight;
+  return gap >= 16 && gap <= expectedHeight * 0.25;
+}
+
+/**
+ * True when the app is genuinely occupying the full viewport without a stuck
+ * Android status-bar gap.
+ */
+export function isEffectivelyFullscreen(): boolean {
+  return isFullscreen() || (isFullscreenDisplay() && !hasPhantomTopBar());
+}
+
 export function enterImmersive(): boolean {
   if (typeof document === "undefined") return false;
   if (!readDisplayEnvironment().isMobile) return false;
-  // `fullscreen` display mode is already the whole screen, but it sets no
-  // `document.fullscreenElement` — requesting the Fullscreen API on top of it
-  // would just flicker. The manifest already locks the orientation.
-  if (isFullscreen() || isFullscreenDisplay()) {
+  // `fullscreen` display mode is already the whole screen unless Android left a
+  // phantom top-bar gap; only skip the API request when truly full-height.
+  if (isEffectivelyFullscreen()) {
     lockLandscape();
     return true;
   }
 
   return requestElementFullscreen(true);
+}
+
+/**
+ * Recover from Android WebAPK's intermittent phantom top bar on the player's
+ * first touch/click anywhere in the document by issuing a synchronous
+ * `requestFullscreen({ navigationUI: "hide" })` within the user gesture.
+ */
+export function installPhantomBarRecovery(): () => void {
+  if (
+    typeof document === "undefined" ||
+    typeof document.addEventListener !== "function"
+  ) {
+    return () => {};
+  }
+
+  const onGesture = (): void => {
+    if (!hasPhantomTopBar()) return;
+    requestElementFullscreen(true);
+  };
+
+  document.addEventListener("pointerdown", onGesture, {
+    capture: true,
+    passive: true,
+  });
+  document.addEventListener("click", onGesture, {
+    capture: true,
+    passive: true,
+  });
+
+  return () => {
+    document.removeEventListener("pointerdown", onGesture, { capture: true });
+    document.removeEventListener("click", onGesture, { capture: true });
+  };
+}
+
+const SETTLE_DELAYS_MS = [120, 350, 750, 1200] as const;
+
+/**
+ * Re-run `onSettle` after Android's asynchronous cold-start / rotation /
+ * resume status-bar hide animation settles, and whenever the viewport container
+ * changes size without a `window.resize` event.
+ */
+export function installViewportSettle(
+  onSettle: () => void,
+  options: { target?: Element | null } = {},
+): () => void {
+  if (typeof window === "undefined") return () => {};
+
+  const doc = typeof document !== "undefined" ? document : null;
+  const timers = new Set<number>();
+  let lastW = -1;
+  let lastH = -1;
+  let forceNext = false;
+
+  const isTyping = (): boolean => {
+    const activeEl = doc?.activeElement as { tagName?: string } | null;
+    return activeEl?.tagName === "INPUT" || activeEl?.tagName === "TEXTAREA";
+  };
+
+  const measure = (): { w: number; h: number } => {
+    const target = options.target;
+    if (target && typeof target.getBoundingClientRect === "function") {
+      const rect = target.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        return { w: Math.round(rect.width), h: Math.round(rect.height) };
+      }
+    }
+    const de = doc?.documentElement;
+    if (de && de.clientWidth > 0 && de.clientHeight > 0) {
+      return { w: de.clientWidth, h: de.clientHeight };
+    }
+    return { w: window.innerWidth ?? 0, h: window.innerHeight ?? 0 };
+  };
+
+  const runPass = (): void => {
+    if (isTyping()) return;
+    if ((window.scrollY ?? 0) !== 0 || (window.scrollX ?? 0) !== 0) {
+      window.scrollTo?.(0, 0);
+    }
+    const { w, h } = measure();
+    if (forceNext || w !== lastW || h !== lastH) {
+      forceNext = false;
+      lastW = w;
+      lastH = h;
+      onSettle();
+    }
+  };
+
+  const scheduleSettle = (force = false): void => {
+    if (force) forceNext = true;
+    for (const id of timers) clearTimeout(id);
+    timers.clear();
+    for (const delay of SETTLE_DELAYS_MS) {
+      const id = window.setTimeout(() => {
+        timers.delete(id);
+        runPass();
+      }, delay);
+      timers.add(id);
+    }
+  };
+
+  const onTransition = (): void => scheduleSettle(true);
+  const onVisibility = (): void => {
+    if (!doc?.hidden) scheduleSettle(true);
+  };
+
+  window.addEventListener("orientationchange", onTransition, { passive: true });
+  window.addEventListener("pageshow", onTransition, { passive: true });
+  doc?.addEventListener?.("fullscreenchange", onTransition);
+  doc?.addEventListener?.(
+    "webkitfullscreenchange",
+    onTransition as EventListener,
+  );
+  doc?.addEventListener?.("visibilitychange", onVisibility);
+
+  let observer: ResizeObserver | null = null;
+  const observeTarget = options.target ?? doc?.documentElement ?? null;
+  if (
+    typeof ResizeObserver !== "undefined" &&
+    observeTarget &&
+    typeof observeTarget === "object"
+  ) {
+    observer = new ResizeObserver(() => {
+      if (!isTyping()) runPass();
+    });
+    observer.observe(observeTarget);
+  }
+
+  // Initial cold-launch settle passes for Android WebAPK portrait->landscape.
+  scheduleSettle(false);
+
+  return () => {
+    for (const id of timers) clearTimeout(id);
+    timers.clear();
+    window.removeEventListener("orientationchange", onTransition);
+    window.removeEventListener("pageshow", onTransition);
+    doc?.removeEventListener?.("fullscreenchange", onTransition);
+    doc?.removeEventListener?.(
+      "webkitfullscreenchange",
+      onTransition as EventListener,
+    );
+    doc?.removeEventListener?.("visibilitychange", onVisibility);
+    observer?.disconnect();
+    observer = null;
+  };
 }
 
 /**

@@ -30,10 +30,12 @@ export interface GameLaunchOptions {
 type StartHandler = (options: GameLaunchOptions) => void;
 type MenuHandler = () => void;
 type PauseHandler = (paused: boolean) => void;
+type LeaveHandler = () => void;
 
 let startHandler: StartHandler | null = null;
 let menuHandler: MenuHandler | null = null;
 let pauseHandler: PauseHandler | null = null;
+let leaveHandler: LeaveHandler | null = null;
 
 /** Installed once by `main.ts`. */
 export function installGameBridge(handlers: {
@@ -41,10 +43,19 @@ export function installGameBridge(handlers: {
   showMenu: MenuHandler;
   /** Freeze/unfreeze the live match (the rotate overlay uses this). */
   setPaused?: PauseHandler;
+  /**
+   * Ask the match to show its own "leave the game?" confirmation.
+   *
+   * Browser/OS Back cannot unload a live match: the history layer calls this
+   * instead, so an accidental swipe cannot silently forfeit a multiplayer game
+   * (or leave the seat occupied until the server's reconnect grace expires).
+   */
+  requestLeaveMatch?: LeaveHandler;
 }): void {
   startHandler = handlers.startGame;
   menuHandler = handlers.showMenu;
   pauseHandler = handlers.setPaused ?? null;
+  leaveHandler = handlers.requestLeaveMatch ?? null;
 }
 
 /** Ask the shell to launch a match. Starts the engine if it is not up yet. */
@@ -59,6 +70,11 @@ export function requestGameStart(options: GameLaunchOptions): void {
 /** Leave the match and return to the menu. */
 export function requestMenu(): void {
   menuHandler?.();
+}
+
+/** Ask the running match to show its "leave the game?" confirmation. */
+export function requestLeaveMatch(): void {
+  leaveHandler?.();
 }
 
 /**

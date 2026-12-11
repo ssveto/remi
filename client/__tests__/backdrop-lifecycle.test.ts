@@ -187,7 +187,9 @@ describe("match lifecycle wiring", () => {
   );
 
   const launchGame = /async function launchGame[\s\S]*?\n\}/.exec(MAIN)?.[0];
-  const showMenu = /function showMenu\(\)[\s\S]*?\n\}/.exec(MAIN)?.[0];
+  // The DOM work lives in `showMenuScreen`; `showMenu` now only wraps it to pop
+  // the match's history entry.
+  const showMenu = /function showMenuScreen\(\)[\s\S]*?\n\}/.exec(MAIN)?.[0];
 
   it("hides the menu backdrop and detaches its overlay when a match starts", () => {
     expect(launchGame).toBeDefined();
