@@ -93,7 +93,7 @@ function cookedDeck(
   return {
     id,
     name,
-    pack: "Cooked Card Deck",
+    pack: "Cooked špil karata",
     atlasUrl: `assets/images/cooked-${id}@1x.png`,
     layout: COOKED_ATLAS,
     render,
@@ -128,7 +128,7 @@ function kitDeck(id: string, name: string): CardDeck {
   return {
     id,
     name,
-    pack: "Playing Cards Kit",
+    pack: "Komplet igraćih karata",
     atlasUrl: `assets/images/${id}@1x.png`,
     layout: KIT_ATLAS,
     render: KIT_RENDER,
@@ -146,10 +146,10 @@ export const CARD_DECKS: readonly CardDeck[] = [
     // texels unevenly along the card edge.
     render: { baseScale: 1, touchScale: 1.05, filter: "LINEAR" },
   },
-  cookedDeck("soft-glass", "Soft Glass"),
-  cookedDeck("cozy-chunky", "Cozy Chunky"),
-  cookedDeck("clean-paper", "Clean Paper"),
-  cookedDeck("flat-night", "Flat Night"),
+  cookedDeck("soft-glass", "Meko staklo"),
+  cookedDeck("cozy-chunky", "Udobne debele"),
+  cookedDeck("clean-paper", "Čist papir"),
+  cookedDeck("flat-night", "Ravna noć"),
   kitDeck("kit-classic", "Tradicionalne"),
   kitDeck("kit-modern", "Moderne"),
 ];

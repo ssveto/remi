@@ -63,7 +63,7 @@ describe("the shipped deck", () => {
   });
 });
 describe("the Cooked decks", () => {
-  const cooked = CARD_DECKS.filter((d) => d.pack === "Cooked Card Deck");
+  const cooked = CARD_DECKS.filter((d) => d.pack === "Cooked špil karata");
   it("ships the four remaining themes", () => {
     expect(cooked.map((d) => d.id)).toEqual([
       "soft-glass",

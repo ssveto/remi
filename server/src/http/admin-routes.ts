@@ -50,7 +50,7 @@ export function registerAdminRoutes(app: Express, deps: AdminRouteDeps): void {
     max: ADMIN_RATE_LIMIT.max,
     // The admin panel polls; exceeding this is the caller's problem, not an
     // outage, so keep the response shape JSON like every other route.
-    message: { error: "Too many admin requests, slow down." },
+    message: { error: "Previše admin zahtjeva, uspori malo." },
   });
 
   const guard = [limiter, requireAuth, requireAdmin];
@@ -102,7 +102,7 @@ export function registerAdminRoutes(app: Express, deps: AdminRouteDeps): void {
     (req: Request, res: Response) => {
       const room = gameServer.getRoomSnapshot(req.params.roomId);
       if (!room) {
-        res.status(404).json({ error: "Room not found" });
+        res.status(404).json({ error: "Soba nije pronađena" });
         return;
       }
       res.json(room);
@@ -123,7 +123,7 @@ export function registerAdminRoutes(app: Express, deps: AdminRouteDeps): void {
 
     const limit = parseLimit(limitParam);
     if (limit === null) {
-      res.status(400).json({ error: "limit must be a positive integer" });
+      res.status(400).json({ error: "limit mora biti pozitivan cijeli broj" });
       return;
     }
 

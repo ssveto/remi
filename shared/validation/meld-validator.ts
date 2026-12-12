@@ -432,7 +432,7 @@ export class MeldValidator {
     if (cards.length === 0) {
       return {
         isValid: false,
-        error: "No cards selected",
+        error: "Nijedna karta nije odabrana",
         selectedCards: [],
         validMelds: [],
         invalidCards: [],
@@ -465,8 +465,8 @@ export class MeldValidator {
     const isValid = validMelds.length > 0 && invalidCards.length === 0;
     const error = !isValid
       ? invalidCards.length > 0
-        ? "Some cards do not form valid melds"
-        : "No valid melds found"
+        ? "Neke karte ne čine ispravne meldove"
+        : "Nema ispravnih meldova"
       : undefined;
 
     // Convert back to Card[] for result

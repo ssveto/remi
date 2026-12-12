@@ -142,7 +142,7 @@ describe("createHandlerWrappers", () => {
 
     expect(callback).toHaveBeenCalledWith({
       success: false,
-      error: "Rate limited",
+      error: "Previše zahtjeva",
     });
   });
 
@@ -162,7 +162,7 @@ describe("createHandlerWrappers", () => {
 
     expect(callback).toHaveBeenCalledWith({
       success: false,
-      error: "Internal server error",
+      error: "Interna greška servera",
     });
   });
 

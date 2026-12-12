@@ -19,7 +19,7 @@ export function requireAuth(
     if (!authHeader || !authHeader.startsWith("Bearer ")) {
       res
         .status(401)
-        .json(createError(ErrorCode.UNAUTHORIZED, "Authentication required"));
+        .json(createError(ErrorCode.UNAUTHORIZED, "Potrebna je prijava"));
       return;
     }
     const token = authHeader.slice(7); // strip "Bearer "
@@ -28,7 +28,7 @@ export function requireAuth(
   } catch {
     res
       .status(401)
-      .json(createError(ErrorCode.UNAUTHORIZED, "Invalid or expired token"));
+      .json(createError(ErrorCode.UNAUTHORIZED, "Nevažeći ili istekli token"));
   }
 }
 

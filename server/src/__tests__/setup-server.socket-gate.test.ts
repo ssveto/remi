@@ -163,7 +163,7 @@ describe("socket connection gate", () => {
     const err = await runGate(gate, socket);
 
     expect(err).toBeInstanceOf(Error);
-    expect(err?.message).toBe("Invalid or expired token");
+    expect(err?.message).toBe("Nevažeći ili istekli token");
     // Critically: no identity or guest flag may be assigned on rejection.
     expect(socket.data.isGuest).toBeUndefined();
     expect(socket.data.playerId).toBeUndefined();
@@ -174,12 +174,12 @@ describe("socket connection gate", () => {
       MAX_CONNECTIONS;
 
     const guest = makeSocket({ ip: "10.2.0.1" });
-    expect((await runGate(gate, guest))?.message).toBe("Server at capacity");
+    expect((await runGate(gate, guest))?.message).toBe("Server je pun");
 
     // A valid token must not bypass the capacity check either.
     const token = sign({ playerId: "p", accountId: "a", displayName: "A" });
     const authed = makeSocket({ ip: "10.2.0.2", token });
-    expect((await runGate(gate, authed))?.message).toBe("Server at capacity");
+    expect((await runGate(gate, authed))?.message).toBe("Server je pun");
   });
 
   it("enforces the per-IP cap and isolates other IPs from it", async () => {
@@ -189,7 +189,7 @@ describe("socket connection gate", () => {
     }
 
     expect((await runGate(gate, makeSocket({ ip })))?.message).toBe(
-      "Too many connections from this IP",
+      "Previše veza sa ove IP adrese",
     );
 
     // A different IP has its own bucket and is unaffected.
@@ -206,7 +206,7 @@ describe("socket connection gate", () => {
     // must not depend on (or leak information about) the credential.
     const bad = makeSocket({ ip, token: "garbage" });
     expect((await runGate(gate, bad))?.message).toBe(
-      "Too many connections from this IP",
+      "Previše veza sa ove IP adrese",
     );
   });
 
@@ -221,7 +221,7 @@ describe("socket connection gate", () => {
 
     // At cap: rejected.
     expect((await runGate(gate, makeSocket({ ip })))?.message).toBe(
-      "Too many connections from this IP",
+      "Previše veza sa ove IP adrese",
     );
 
     // One disconnects -> a slot opens up.
@@ -248,7 +248,7 @@ describe("socket connection gate", () => {
       expect(await runGate(gate, makeSocket({ ip }))).toBeNull();
     }
     expect((await runGate(gate, makeSocket({ ip })))?.message).toBe(
-      "Too many connections from this IP",
+      "Previše veza sa ove IP adrese",
     );
   });
 });

@@ -75,7 +75,7 @@ describe("socket connection gate (trusted proxy XFF)", () => {
     // left entry -> the same bucket, so the cap of 1 rejects it.
     const b = makeSocket({ xff: "spoofed-by-b, 203.0.113.5" });
     expect((await runGate(gate, b))?.message).toBe(
-      "Too many connections from this IP",
+      "Previše veza sa ove IP adrese",
     );
   });
 
@@ -92,7 +92,7 @@ describe("socket connection gate (trusted proxy XFF)", () => {
 
     const b = makeSocket({ ip: "198.51.100.7" });
     expect((await runGate(gate, b))?.message).toBe(
-      "Too many connections from this IP",
+      "Previše veza sa ove IP adrese",
     );
   });
 });

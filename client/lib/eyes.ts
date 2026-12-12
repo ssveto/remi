@@ -195,7 +195,7 @@ const HEART = norm(
 export const EYE_STYLES: EyeStyle[] = [
   {
     id: "cyber",
-    name: "Cyber Red",
+    name: "Sajber crvena",
     accent: 0xff0055,
     shape: "circle",
     pw: 0.35,
@@ -215,7 +215,7 @@ export const EYE_STYLES: EyeStyle[] = [
 
   {
     id: "classic",
-    name: "Classic Blue",
+    name: "Klasična plava",
     accent: 0x2a7fff,
     shape: "circle",
     pw: 0.44,
@@ -233,7 +233,7 @@ export const EYE_STYLES: EyeStyle[] = [
 
   {
     id: "alien",
-    name: "Alien",
+    name: "Vanzemaljac",
     accent: 0x33ff66,
     shape: "circle",
     pw: 0.24,
@@ -245,7 +245,7 @@ export const EYE_STYLES: EyeStyle[] = [
 
   {
     id: "cat",
-    name: "Cat Slit",
+    name: "Mačje zenice",
     accent: 0xffcc33,
     shape: "circle",
     pw: 0.12,
@@ -257,7 +257,7 @@ export const EYE_STYLES: EyeStyle[] = [
 
   {
     id: "pixel",
-    name: "Pixel",
+    name: "Piksel",
     accent: 0xdfe7f5,
     shape: "rect",
     scale: 0.93,
@@ -276,7 +276,7 @@ export const EYE_STYLES: EyeStyle[] = [
 
   {
     id: "angry",
-    name: "Angry",
+    name: "Ljutito",
     accent: 0xcc2222,
     shape: "circle",
     pw: 0.4,
@@ -295,7 +295,7 @@ export const EYE_STYLES: EyeStyle[] = [
 
   {
     id: "sleepy",
-    name: "Sleepy",
+    name: "Pospano",
     accent: 0x2a9d6a,
     shape: "circle",
     pw: 0.4,
@@ -334,7 +334,7 @@ export const EYE_STYLES: EyeStyle[] = [
 
   {
     id: "hypno",
-    name: "Hypno",
+    name: "Hipno",
     accent: 0x9a7bff,
     pulse: { scale: 0.1, speed: 0.55 },
     shape: "circle",
@@ -352,7 +352,7 @@ export const EYE_STYLES: EyeStyle[] = [
 
   {
     id: "cyclops",
-    name: "Cyclops",
+    name: "Kiklop",
     accent: 0xff2222,
     pulse: { scale: 0.08, speed: 0.9 },
     shape: "circle",
@@ -371,7 +371,7 @@ export const EYE_STYLES: EyeStyle[] = [
 
   {
     id: "googly",
-    name: "Googly Bounce",
+    name: "Razrogačene oči",
     accent: 0xdfe7f5,
     shape: "circle",
     pw: 0.53,
@@ -386,7 +386,7 @@ export const EYE_STYLES: EyeStyle[] = [
 
   {
     id: "heart",
-    name: "Heart",
+    name: "Srce",
     accent: 0xff4d94,
     pulse: { scale: 0.14, speed: 1.25 },
     shape: "circle",
@@ -404,7 +404,7 @@ export const EYE_STYLES: EyeStyle[] = [
 
   {
     id: "star",
-    name: "Star",
+    name: "Zvijezda",
     accent: 0xffcc33,
     spin: 25,
     pulse: { scale: 0.08, speed: 0.8 },
@@ -423,7 +423,7 @@ export const EYE_STYLES: EyeStyle[] = [
 
   {
     id: "matrix",
-    name: "Matrix",
+    name: "Matrica",
     accent: 0x00ff00,
     spin: 60,
     shape: "circle",
@@ -448,7 +448,7 @@ export const EYE_STYLES: EyeStyle[] = [
 
   {
     id: "led",
-    name: "LED Matrix",
+    name: "LED matrica",
     accent: 0xffb300,
     shape: "circle",
     pw: 0.56,
@@ -474,7 +474,7 @@ export const EYE_STYLES: EyeStyle[] = [
 
   {
     id: "robot",
-    name: "Robot Visor",
+    name: "Robotski vizir",
     accent: 0xff9800,
     shape: "rrect",
     corner: 0.55,
@@ -516,7 +516,7 @@ export const EYE_STYLES: EyeStyle[] = [
 
   {
     id: "cartoon",
-    name: "Cartoon",
+    name: "Crtano",
     accent: 0xdfe7f5,
     shape: "circle",
     pw: 0.56,
@@ -550,7 +550,7 @@ export const EYE_STYLES: EyeStyle[] = [
 
   {
     id: "hex",
-    name: "Hex Crystal",
+    name: "Heksagonalni kristal",
     accent: 0x66ccff,
     shape: "hex",
     pw: 0.35,
@@ -600,7 +600,7 @@ export const EYE_STYLES: EyeStyle[] = [
 
   {
     id: "galaxy",
-    name: "Galaxy",
+    name: "Galaksija",
     accent: 0xa855f7,
     pulse: { scale: 0.12, speed: 0.45 },
     shape: "circle",
@@ -625,7 +625,7 @@ export const EYE_STYLES: EyeStyle[] = [
 
   {
     id: "eclipse",
-    name: "Eclipse",
+    name: "Pomračenje",
     accent: 0xff9a1f,
     pulse: { scale: 0.1, speed: 0.7 },
     shape: "circle",
@@ -641,7 +641,7 @@ export const EYE_STYLES: EyeStyle[] = [
 
   {
     id: "blood",
-    name: "Bloodshot",
+    name: "Krvave oči",
     accent: 0xee5555,
     shape: "circle",
     pw: 0.35,

@@ -53,7 +53,7 @@ describe("setup-server HTTP surface", () => {
     const res = await request(handle.app).get("/api/does-not-exist");
     expect(res.status).toBe(404);
     expect(res.headers["content-type"]).toMatch(/application\/json/);
-    expect(res.body.error).toBe("Not Found");
+    expect(res.body.error).toBe("Nije pronađeno");
   });
 
   it("rejects state-changing /api requests without the CSRF header", async () => {

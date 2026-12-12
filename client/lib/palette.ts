@@ -66,7 +66,7 @@ const BACKGROUND_LIGHTEN_KEY = "remi.backgroundLighten";
 export const PALETTES: Palette[] = [
   {
     id: "emerald",
-    name: "Midnight Emerald",
+    name: "Ponoćni smaragd",
     base: 0x05070f,
     primary: 0x10b981,
     secondary: 0x0ea5a4,
@@ -83,7 +83,7 @@ export const PALETTES: Palette[] = [
   },
   {
     id: "royal",
-    name: "Royal Violet & Gold",
+    name: "Kraljevsko ljubičasto i zlato",
     base: 0x0a0612,
     primary: 0xa855f7,
     secondary: 0x7c3aed,
@@ -100,7 +100,7 @@ export const PALETTES: Palette[] = [
   },
   {
     id: "cyber",
-    name: "Cyber Neon",
+    name: "Sajber neon",
     base: 0x04060c,
     primary: 0x00e5ff,
     secondary: 0xff2d78,
@@ -117,7 +117,7 @@ export const PALETTES: Palette[] = [
   },
   {
     id: "sapphire",
-    name: "Deep Sapphire",
+    name: "Duboki safir",
     base: 0x050912,
     primary: 0x3b82f6,
     secondary: 0x0ea5e9,
@@ -134,7 +134,7 @@ export const PALETTES: Palette[] = [
   },
   {
     id: "ember",
-    name: "Ember Sunset",
+    name: "Žar zalaska",
     base: 0x0c0705,
     primary: 0xff7a1a,
     secondary: 0xff4d6d,
@@ -151,7 +151,7 @@ export const PALETTES: Palette[] = [
   },
   {
     id: "aurora",
-    name: "Arctic Aurora",
+    name: "Arktična aurora",
     base: 0x040a0c,
     primary: 0x2dd4bf,
     secondary: 0x818cf8,
@@ -168,7 +168,7 @@ export const PALETTES: Palette[] = [
   },
   {
     id: "sunny",
-    name: "Sunny Day",
+    name: "Sunčan dan",
     base: 0x07101f,
     primary: 0xffca28,
     secondary: 0x38bdf8,
@@ -185,7 +185,7 @@ export const PALETTES: Palette[] = [
   },
   {
     id: "meadow",
-    name: "Sunny Meadow",
+    name: "Sunčana livada",
     base: 0x061207,
     primary: 0x7cc94a,
     secondary: 0xffd54f,
@@ -202,7 +202,7 @@ export const PALETTES: Palette[] = [
   },
   {
     id: "coast",
-    name: "Sunny Coast",
+    name: "Sunčana obala",
     base: 0x04121a,
     primary: 0xff8a5c,
     secondary: 0x2dd4bf,

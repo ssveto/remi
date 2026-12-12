@@ -55,7 +55,7 @@ describe("dev auth routes", () => {
     accounts.upsertByProvider.mockResolvedValue({
       playerId: "11111111-1111-1111-1111-111111111111",
       accountId: "dev:dev-test-player",
-      displayName: "Dev Test Player",
+      displayName: "Testni igrač",
     });
     playerRepo.getAvatarUrl.mockResolvedValue(null);
     refreshTokenService.createRefreshToken.mockResolvedValue({
@@ -74,11 +74,11 @@ describe("dev auth routes", () => {
     const login = await request(app.app)
       .post("/api/auth/dev/login")
       .set(CSRF)
-      .send({ name: "Dev Test Player" });
+      .send({ name: "Testni igrač" });
 
     expect(login.status).toBe(200);
     expect(login.body.accessToken).toBeTruthy();
-    expect(login.body.displayName).toBe("Dev Test Player");
+    expect(login.body.displayName).toBe("Testni igrač");
 
     // Same signing key/issuer/audience as production tokens.
     const payload = verify(login.body.accessToken);
@@ -126,7 +126,7 @@ describe("dev auth routes", () => {
   });
 
   it("returns the same provider id for the same name (relogin hits one account)", () => {
-    expect(__testing.providerIdFor("Dev Test Player")).toBe("dev-test-player");
+    expect(__testing.providerIdFor("Testni igrač")).toBe("testni-igrac");
     expect(__testing.providerIdFor("  Dev   Test Player ")).toBe(
       "dev-test-player",
     );

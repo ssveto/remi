@@ -1073,7 +1073,7 @@ export class UIHelpers {
 
     // Card count
     const cardText = scene.add
-      .text(-width / 2 + 10, 0, `🃏 ${cardCount} cards`, {
+      .text(-width / 2 + 10, 0, `🃏 ${cardCount} karata`, {
         fontSize: "18px",
         fontFamily: FONT_FAMILIES.data,
         color: "#c7ccd6",
@@ -1082,7 +1082,7 @@ export class UIHelpers {
 
     // Score
     const scoreText = scene.add
-      .text(-width / 2 + 10, height / 2 - 15, `Score: ${score}`, {
+      .text(-width / 2 + 10, height / 2 - 15, `Poeni: ${score}`, {
         fontSize: "18px",
         fontFamily: FONT_FAMILIES.data,
         color: score >= 0 ? hex(COLORS.SUCCESS) : hex(COLORS.ERROR),
@@ -1101,8 +1101,8 @@ export class UIHelpers {
       ) => {
         nameText.setText(name);
         nameText.setColor(active ? hex(COLORS.SUCCESS) : "#ffffff");
-        cardText.setText(`🃏 ${cards} cards`);
-        scoreText.setText(`Score: ${scr}`);
+        cardText.setText(`🃏 ${cards} karata`);
+        scoreText.setText(`Poeni: ${scr}`);
         scoreText.setColor(scr >= 0 ? hex(COLORS.SUCCESS) : hex(COLORS.ERROR));
         bg.setStrokeStyle(3, active ? COLORS.SUCCESS : 0x333333);
       },

@@ -614,7 +614,7 @@ export class AIManager {
       if (await aiPlayer.shouldTakeFinishingCard(logic, aiIndex)) {
         const success = logic.takeFinishingCard(aiIndex);
         if (success) {
-          this.callbacks.showMessage("AI took the finishing card! 🃏");
+          this.callbacks.showMessage("Bot je uzeo remi kartu! 🃏");
           console.log(`[AIManager] AI ${aiIndex} took finishing card`);
           return true;
         }

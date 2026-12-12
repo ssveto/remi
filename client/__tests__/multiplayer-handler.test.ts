@@ -848,7 +848,7 @@ describe("MultiplayerHandler", () => {
 
       handlers.get("connection_state")!({ status: "offline" });
       expect(h.gameScene.showConnectionOverlay).toHaveBeenCalledWith(
-        expect.stringMatching(/offline/i),
+        expect.stringMatching(/nemaš vezu|internetom/i),
         expect.any(Function),
       );
 

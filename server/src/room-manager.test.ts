@@ -76,7 +76,7 @@ describe("RoomManager", () => {
   describe("joinRoom", () => {
     it("rejects an unknown room", async () => {
       const res = await manager.joinRoom("NOPE", player("p1"));
-      expect(res).toEqual({ success: false, error: "Room not found" });
+      expect(res).toEqual({ success: false, error: "Soba nije pronađena" });
     });
 
     it("adds a player and indexes them", async () => {
@@ -92,7 +92,7 @@ describe("RoomManager", () => {
       const room = await manager.createRoom(player("host"), 4, true, "secret");
 
       const wrong = await manager.joinRoom(room.id, player("p2"), "nope");
-      expect(wrong).toEqual({ success: false, error: "Incorrect password" });
+      expect(wrong).toEqual({ success: false, error: "Pogrešna lozinka" });
 
       const right = await manager.joinRoom(room.id, player("p2"), "secret");
       expect(right.success).toBe(true);
@@ -103,7 +103,7 @@ describe("RoomManager", () => {
       await manager.joinRoom(room.id, player("p2"));
 
       const res = await manager.joinRoom(room.id, player("p3"));
-      expect(res).toEqual({ success: false, error: "Room is full" });
+      expect(res).toEqual({ success: false, error: "Soba je puna" });
     });
 
     it("rejects a brand new player once the game has started", async () => {
@@ -114,7 +114,7 @@ describe("RoomManager", () => {
       const res = await manager.joinRoom(room.id, player("p3"));
       expect(res).toEqual({
         success: false,
-        error: "Game already in progress",
+        error: "Igra je već u toku",
       });
     });
 
@@ -124,7 +124,7 @@ describe("RoomManager", () => {
       await manager.joinRoom(r2.id, player("p2"));
 
       const res = await manager.joinRoom(r1.id, player("p2"));
-      expect(res).toEqual({ success: false, error: "Already in another room" });
+      expect(res).toEqual({ success: false, error: "Već si u drugoj sobi" });
     });
 
     it("treats a member as a reconnection and cancels the grace timer", async () => {
@@ -154,13 +154,13 @@ describe("RoomManager", () => {
     it("rejects an unknown room and a non-member", async () => {
       expect(manager.rejoinRoom("NOPE", player("p1"))).toEqual({
         success: false,
-        error: "Room not found",
+        error: "Soba nije pronađena",
       });
 
       const room = await manager.createRoom(player("host"));
       expect(manager.rejoinRoom(room.id, player("ghost"))).toEqual({
         success: false,
-        error: "Player not found in this room",
+        error: "Igrač nije pronađen u ovoj sobi",
       });
     });
 
@@ -170,7 +170,7 @@ describe("RoomManager", () => {
       room.setPlayerLeftVoluntarily("p2");
 
       const res = manager.rejoinRoom(room.id, player("p2"));
-      expect(res).toEqual({ success: false, error: "Player left the game" });
+      expect(res).toEqual({ success: false, error: "Igrač je napustio igru" });
     });
 
     it("reconnects a member, cancelling the pending grace timeout", async () => {

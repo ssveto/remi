@@ -216,7 +216,7 @@ export class Remi {
     const players: ValidatablePlayer[] = this.#playerHands.map(
       (hand, index) => ({
         id: `player_${index}`, // Use consistent player IDs
-        name: `Player ${index + 1}`,
+        name: `Igrač ${index + 1}`,
         handSize: hand.length,
         hasOpened: this.#playersHaveOpened[index] || false,
         melds:

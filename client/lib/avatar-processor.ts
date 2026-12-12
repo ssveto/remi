@@ -122,7 +122,7 @@ export async function processAvatarImage(
       canvas.width = targetSize;
       canvas.height = targetSize;
       const ctx = canvas.getContext("2d");
-      if (!ctx) return reject("Could not get canvas context");
+      if (!ctx) return reject("Nije moguće dobiti kontekst platna");
 
       const radius = targetSize / 2;
       const center = radius;
@@ -158,7 +158,7 @@ export async function processAvatarImage(
 
       canvas.toBlob(
         (blob) => {
-          if (!blob) return reject("Blob conversion failed");
+          if (!blob) return reject("Pretvaranje u blob nije uspjelo");
           const dataUrl = canvas.toDataURL("image/webp", 0.82);
           resolve({ canvas, blob, dataUrl });
         },
@@ -167,7 +167,7 @@ export async function processAvatarImage(
       );
     };
 
-    img.onerror = () => reject("Image load failed");
+    img.onerror = () => reject("Učitavanje slike nije uspjelo");
   });
 }
 

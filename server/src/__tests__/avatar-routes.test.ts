@@ -101,7 +101,7 @@ describe("avatar routes", () => {
 
       expect(res.status).toBe(400);
       expect(res.body.code).toBe("INVALID_INPUT");
-      expect(res.body.message).toBe("No file uploaded");
+      expect(res.body.message).toBe("Nije poslana datoteka");
     });
 
     it("400s when the bytes are not a supported image", async () => {
@@ -115,7 +115,7 @@ describe("avatar routes", () => {
         });
 
       expect(res.status).toBe(400);
-      expect(res.body.message).toBe("Invalid image file");
+      expect(res.body.message).toBe("Nevažeća slika");
       expect(playerRepo.updateAvatarUrl).not.toHaveBeenCalled();
     });
 
@@ -135,7 +135,7 @@ describe("avatar routes", () => {
         });
 
       expect(res.status).toBe(400);
-      expect(res.body.message).toBe("Unreadable image");
+      expect(res.body.message).toBe("Sliku nije moguće pročitati");
     });
 
     it("re-encodes, persists the URL and returns a re-signed token", async () => {

@@ -58,13 +58,13 @@ router.get("/auth/dev/status", (_req: Request, res: Response) => {
 router.post("/auth/dev/login", async (req: Request, res: Response) => {
   if (!enabled()) {
     // Same response as an unknown route: don't advertise the endpoint.
-    res.status(404).json({ error: "Not Found" });
+    res.status(404).json({ error: "Nije pronađeno" });
     return;
   }
 
   const body = (req.body ?? {}) as { name?: unknown; ttl?: unknown };
   const requested = typeof body.name === "string" ? body.name : "";
-  const displayName = sanitizePlayerName(requested).trim() || "Dev Test Player";
+  const displayName = sanitizePlayerName(requested).trim() || "Testni igrač";
   const providerAccountId = providerIdFor(displayName);
 
   // Optional short TTL so the refresh path can be exercised without waiting an
@@ -119,7 +119,7 @@ router.post("/auth/dev/login", async (req: Request, res: Response) => {
     });
   } catch (err) {
     logger.error({ err }, "DEV login failed");
-    res.status(500).json({ error: "Dev login failed" });
+    res.status(500).json({ error: "Dev prijava nije uspjela" });
   }
 });
 

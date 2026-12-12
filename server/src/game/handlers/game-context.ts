@@ -47,7 +47,7 @@ export function createGameContextResolver(
       return {
         playerId: null,
         gameState: null,
-        error: createError(ErrorCode.UNAUTHORIZED, "Not a member of this room"),
+        error: createError(ErrorCode.UNAUTHORIZED, "Nisi član ove sobe"),
       };
     }
 

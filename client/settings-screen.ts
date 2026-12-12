@@ -139,7 +139,7 @@ function statRowsFrom(stats: CachedStats | null): Array<[string, string]> {
     ["Poeni", String(stats?.elo ?? 1000)],
     ["Pobjede", String(stats?.wins ?? 0)],
     ["Mečeva", String(stats?.games ?? 0)],
-    ["Win rate", `${stats?.winRate ?? 0}%`],
+    ["Uspješnost", `${stats?.winRate ?? 0}%`],
   ];
 }
 
@@ -481,15 +481,15 @@ export function createSettingsScreen(
   async function handleSaveDisplayName(input: HTMLInputElement): Promise<void> {
     const next = input.value.trim();
     if (next.length < 2) {
-      showMessage("Name too short");
+      showMessage("Ime je prekratko");
       return;
     }
     if (next.length > 15) {
-      showMessage("Name too long (max 15)");
+      showMessage("Ime je predugo (najviše 15 znakova)");
       return;
     }
     if (NAME_SANITY_REGEX.test(next)) {
-      showMessage("Name can't include emoji");
+      showMessage("Ime ne može sadržavati emoji");
       return;
     }
 
@@ -500,7 +500,7 @@ export function createSettingsScreen(
       writeCachedIdentity({ displayName: updated.displayName });
       showMessage("Sačuvano");
     } else {
-      showMessage("Save failed");
+      showMessage("Čuvanje nije uspjelo");
     }
   }
 
@@ -553,7 +553,7 @@ export function createSettingsScreen(
     // Re-render main so the preview replaces the fallback cleanly.
     if (state === "main") render();
 
-    showMessage("Upload...");
+    showMessage("Postavljam avatar...");
     try {
       const result = await uploadAvatar(processed.blob);
       if (result) {
@@ -565,7 +565,7 @@ export function createSettingsScreen(
         showMessage("Greška pri čuvanju");
       }
     } catch {
-      showMessage("Greška pri uploadu");
+      showMessage("Greška pri postavljanju avatara");
     } finally {
       // Allow picking the same file again.
       input.value = "";

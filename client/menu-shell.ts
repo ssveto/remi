@@ -210,6 +210,29 @@ export function createShellButton(
   return btn;
 }
 
+/**
+ * Class that arms the button hover styles.
+ *
+ * The shell stays mounted between screens: `hide()` only fades it out. When the
+ * player comes back — through the screen's own "← Nazad", the browser's Back
+ * button or a swipe — the pointer can still sit exactly where the button they
+ * pressed was, so the browser re-applies `:hover` and the button looks selected
+ * even though nothing is pressed. `show()` therefore drops this class, and the
+ * next real mouse movement puts it back.
+ */
+const HOVER_GATE_CLASS = "is-pointer-live";
+
+/**
+ * True for pointers that can hover.
+ *
+ * Touch taps also match `:hover` in mobile browsers (and keep matching it until
+ * the next tap), so arming hover from a touch pointer would bring the sticky
+ * highlight straight back. Taps still get the `:active` press feedback.
+ */
+export function isHoveringPointer(pointerType: string): boolean {
+  return pointerType === "mouse";
+}
+
 export function createMenuShell(): MenuShell {
   let els: Elements | null = null;
   let actions: MenuShellActions | null = null;
@@ -311,6 +334,12 @@ export function createMenuShell(): MenuShell {
   const scheduleLift = (): void => {
     cancelAnimationFrame(liftFrame);
     liftFrame = requestAnimationFrame(applyLift);
+  };
+
+  /** Re-arm hover styling once the player actually moves the mouse again. */
+  const armHoverOnPointerMove = (event: PointerEvent): void => {
+    if (!isHoveringPointer(event.pointerType)) return;
+    els?.root.classList.add(HOVER_GATE_CLASS);
   };
 
   const applySession = (): void => {
@@ -486,6 +515,7 @@ export function createMenuShell(): MenuShell {
         installBtn,
       );
       host.hidden = false;
+      host.classList.remove(HOVER_GATE_CLASS);
       // Seed from the stored token before the first paint. A player who logged
       // in on an earlier visit is signed in from this frame on, so the avatar
       // never starts in the corner (beside the Google button) and jumps to the
@@ -523,6 +553,9 @@ export function createMenuShell(): MenuShell {
 
       applySession();
 
+      host.addEventListener("pointermove", armHoverOnPointerMove, {
+        passive: true,
+      });
       window.addEventListener("resize", scheduleLift, { passive: true });
       window.addEventListener("orientationchange", scheduleLift, {
         passive: true,
@@ -546,12 +579,20 @@ export function createMenuShell(): MenuShell {
       // the action either finished or was abandoned. Dropping the markers here
       // stops a leftover busy state from greying out a button on return.
       this.clearPending();
+      // The pointer may still be over the button that opened the screen (or
+      // wherever a swipe-back left it), which re-applies `:hover` and makes the
+      // button look selected. Keep hover styling off until the mouse moves.
+      els.root.classList.remove(HOVER_GATE_CLASS);
       // Hidden elements have no layout: recompute once visible again.
       scheduleLift();
     },
 
     hide(): void {
       if (!els) return;
+      // No hover on the way out either: the shell fades under the new screen
+      // for 220ms, and a button held at its hover size through that fade reads
+      // as part of the click.
+      els.root.classList.remove(HOVER_GATE_CLASS);
       els.root.classList.add("is-hidden");
     },
 
@@ -565,6 +606,7 @@ export function createMenuShell(): MenuShell {
       hostObserver?.disconnect();
       hostObserver = null;
       if (!els) return;
+      els.root.removeEventListener("pointermove", armHoverOnPointerMove);
       els.root.innerHTML = "";
       els = null;
       actions = null;
@@ -698,7 +740,7 @@ export async function hydrateMenuSession(shell: MenuShell): Promise<void> {
 
 /** Dev/passwordless sign-in, then refresh the shell's session view. */
 export async function devSignIn(shell: MenuShell): Promise<boolean> {
-  const result = await devLogin("Dev Test Player");
+  const result = await devLogin("Testni igrač");
   if (!result) return false;
   // A successful login proves the endpoint is live, so keep the shortcut
   // visible even if a later status probe cannot reach the server.

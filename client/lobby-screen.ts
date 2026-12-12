@@ -86,9 +86,9 @@ type LobbyState = "main" | "create" | "join" | "waiting" | "public";
 type LobbyPlayer = LobbyPlayerRow;
 
 const WAITING_ROOM_CHAT_OPTIONS = [
-  "Cekaj",
+  "Čekaj",
   "Spremni?",
-  "Krecemo",
+  "Krećemo",
   "Ubrzo",
   "Da",
   "Ne",
@@ -291,7 +291,7 @@ export function createLobbyScreen(callbacks: LobbyCallbacks): LobbyScreen {
     nameInput: HTMLInputElement,
     isPublic: HTMLInputElement,
   ): void {
-    const playerName = nameInput.value.trim() || "Player";
+    const playerName = nameInput.value.trim() || "Igrač";
     if (!validName(playerName)) return;
 
     // Starting fresh must not race a restore of the old room.
@@ -373,7 +373,7 @@ export function createLobbyScreen(callbacks: LobbyCallbacks): LobbyScreen {
     nameInput: HTMLInputElement,
   ): void {
     const roomCode = codeInput.value.trim().toUpperCase();
-    const playerName = nameInput.value.trim() || "Player";
+    const playerName = nameInput.value.trim() || "Igrač";
 
     if (roomCode.length !== GAME_CONFIG.ROOM_CODE_LENGTH) {
       showMessage(
@@ -711,7 +711,7 @@ export function createLobbyScreen(callbacks: LobbyCallbacks): LobbyScreen {
       );
       btn.type = "button";
       btn.addEventListener("click", () => {
-        const playerName = nameInput?.value.trim() || "Player";
+        const playerName = nameInput?.value.trim() || "Igrač";
         if (playerName.length < GAME_CONFIG.PLAYER_NAME_MIN_LENGTH) {
           showMessage("Prvo unesi ime!");
           return;

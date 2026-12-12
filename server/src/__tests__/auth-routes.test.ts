@@ -95,7 +95,7 @@ describe("auth routes", () => {
     it("401s when no refresh-token cookie is present", async () => {
       const res = await request(app.app).post("/api/auth/refresh").set(CSRF);
       expect(res.status).toBe(401);
-      expect(res.body.error).toBe("No refresh token");
+      expect(res.body.error).toBe("Nema tokena za osvježavanje");
       expect(refreshTokenService.rotateRefreshToken).not.toHaveBeenCalled();
     });
 
@@ -107,7 +107,7 @@ describe("auth routes", () => {
         .set("Cookie", ACCESS_TOKEN_COOKIE);
 
       expect(res.status).toBe(401);
-      expect(res.body.error).toBe("Invalid or expired refresh token");
+      expect(res.body.error).toBe("Nevažeći ili istekli token za osvježavanje");
     });
 
     it("401s when the rotated player no longer exists", async () => {
@@ -124,7 +124,7 @@ describe("auth routes", () => {
         .set("Cookie", ACCESS_TOKEN_COOKIE);
 
       expect(res.status).toBe(401);
-      expect(res.body.error).toBe("Player not found");
+      expect(res.body.error).toBe("Igrač nije pronađen");
     });
 
     it("rotates: returns a verifiable access token and re-sets a hardened cookie", async () => {
@@ -231,7 +231,7 @@ describe("auth routes", () => {
         .get("/api/auth/google/callback")
         .set("Cookie", "oauth_state=abc123");
       expect(res.status).toBe(403);
-      expect(res.body.error).toMatch(/state/);
+      expect(res.body.error).toMatch(/stanja/);
     });
 
     it("403s when the state cookie is missing", async () => {

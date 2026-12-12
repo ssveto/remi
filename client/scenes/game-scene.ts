@@ -280,7 +280,7 @@ export class GameScene extends Phaser.Scene {
       !this.textures.exists(ASSET_KEYS.CARDS) ||
       !this.textures.exists(ASSET_KEYS.CARD_BACK)
     ) {
-      this.showMessage("Loading cards...", 500);
+      this.showMessage("Učitavam karte...", 500);
       this.game.events.once(ASSET_EVENTS.CARD_ATLAS_READY, () => {
         if (this.scene.isActive()) this.setupGameMode();
       });
@@ -765,7 +765,7 @@ export class GameScene extends Phaser.Scene {
 
   private handleDrawPileClick(): void {
     if (!this.isMyTurn || this.currentPhase !== GamePhase.DRAW) {
-      this.showMessage("Ne mozes vuci kartu trenutno");
+      this.showMessage("Ne možeš vući kartu trenutno");
       return;
     }
 
@@ -778,12 +778,12 @@ export class GameScene extends Phaser.Scene {
 
   private handleDiscardPileClick(): void {
     if (!this.isMyTurn || this.currentPhase !== GamePhase.DRAW) {
-      this.showMessage("Ne mozes uzeti ovu kartu");
+      this.showMessage("Ne možeš uzeti ovu kartu");
       return;
     }
 
     if (this.turnNumber < this.numPlayers) {
-      this.showMessage("Sacekaj da svi odigraju prvi krug");
+      this.showMessage("Sačekaj da svi odigraju prvi krug");
       return;
     }
 
@@ -798,7 +798,7 @@ export class GameScene extends Phaser.Scene {
     if (!this.isMyTurn || this.currentPhase !== GamePhase.DRAW) return;
 
     if (this.turnNumber < this.numPlayers) {
-      this.showMessage("Sacekaj da svi odigraju prvi krug");
+      this.showMessage("Sačekaj da svi odigraju prvi krug");
       return;
     }
 
@@ -825,7 +825,7 @@ export class GameScene extends Phaser.Scene {
   private handleLayMelds(): void {
     const selectedCards = this.handManager.getSelectedCardsInOrder();
     if (selectedCards.length < 3) {
-      this.showMessage("Select at least 3 cards");
+      this.showMessage("Odaberi barem 3 karte");
       return;
     }
 
@@ -910,7 +910,7 @@ export class GameScene extends Phaser.Scene {
       : (this.singlePlayerHandler?.hasPlayerOpened(playerIndex) ?? false);
 
     if (!hasMelds) {
-      this.showMessage(`Igrac ${playerIndex + 1} se nije jos otvorio`);
+      this.showMessage(`Igrač ${playerIndex + 1} se nije još otvorio`);
       return;
     }
 
@@ -1308,7 +1308,7 @@ export class GameScene extends Phaser.Scene {
 
       // The two leading spaces keep the same rank→name gap as before.
       row.rank.setText(rankLabel);
-      row.body.setText(`  ${player.name} · ${player.totalScore} pts`);
+      row.body.setText(`  ${player.name} · ${player.totalScore} poena`);
       row.rank.setColor(color);
       row.body.setColor(color);
       row.rank.setFontStyle(player.isMe ? "bold" : "normal");
@@ -1760,7 +1760,7 @@ export class GameScene extends Phaser.Scene {
         this,
         centerX,
         centerY + 24,
-        "Retry",
+        "Pokušaj ponovo",
         COLORS.PRIMARY,
         160,
         38,
@@ -2050,9 +2050,9 @@ export class GameScene extends Phaser.Scene {
       message += `${medal} ${player.name}: ${player.score} poena\n`;
     });
 
-    UIHelpers.createModal(this, "Igra zavrsena!", message, [
+    UIHelpers.createModal(this, "Igra završena!", message, [
       {
-        text: "Izadji",
+        text: "Izađi",
         callback: () => this.exitToMenu(),
         color: COLORS.PRIMARY,
       },

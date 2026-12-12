@@ -199,9 +199,9 @@ export function createSetupScreen(
     root?.remove();
     const panel = el("div", "setup-screen");
     panel.setAttribute("role", "dialog");
-    panel.setAttribute("aria-label", "Single Player Setup");
+    panel.setAttribute("aria-label", "Solo igra");
 
-    const title = el("h1", "setup-title", "Single Player Setup");
+    const title = el("h1", "setup-title", "Solo igra");
 
     // --- bots ---
     const botsLabel = el("p", "setup-label", "BROJ BOTOVA:");
@@ -250,7 +250,7 @@ export function createSetupScreen(
     check.append(input, box, checkLabel);
 
     // --- actions ---
-    const start = el("button", "setup-btn setup-btn--start", "🎮 Start Game");
+    const start = el("button", "setup-btn setup-btn--start", "🎮 Započni igru");
     start.type = "button";
     startButton = start;
     start.addEventListener("click", () => {
@@ -267,7 +267,7 @@ export function createSetupScreen(
       );
     });
 
-    const back = el("button", "setup-btn setup-btn--back", "← Back");
+    const back = el("button", "setup-btn setup-btn--back", "← Nazad");
     back.type = "button";
     back.setAttribute("aria-label", "Natrag");
     back.addEventListener("click", () => callbacks.onCancel());

@@ -66,19 +66,19 @@ export class RoundHandlers {
       round: currentRound,
       winner: {
         id: winnerId,
-        name: gameState.getPlayerName(winnerId) || "Unknown",
+        name: gameState.getPlayerName(winnerId) || "Nepoznat",
       },
       roundScores: Array.from(roundScores.entries()).map(
         ([playerId, score]) => ({
           playerId,
-          playerName: gameState.getPlayerName(playerId) || "Unknown",
+          playerName: gameState.getPlayerName(playerId) || "Nepoznat",
           score,
         }),
       ),
       cumulativeScores: Array.from(cumulativeScores.entries()).map(
         ([playerId, score]) => ({
           playerId,
-          playerName: gameState.getPlayerName(playerId) || "Unknown",
+          playerName: gameState.getPlayerName(playerId) || "Nepoznat",
           score,
         }),
       ),
@@ -154,7 +154,7 @@ export class RoundHandlers {
         SocketEvent.ERROR,
         createError(
           ErrorCode.GAME_NOT_STARTED,
-          "Round could not start — please restart the room",
+          "Runda nije mogla početi — ponovo pokreni sobu",
         ),
       );
       return;
@@ -189,7 +189,7 @@ export class RoundHandlers {
         SocketEvent.ERROR,
         createError(
           ErrorCode.INTERNAL_SERVER_ERROR,
-          "Failed to start new round",
+          "Nova runda nije mogla početi",
         ),
       );
     }

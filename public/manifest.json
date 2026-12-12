@@ -3,7 +3,7 @@
   "name": "Remi - Igra sa kartama",
   "short_name": "Remi",
   "description": "Igraj klasičnu remi igru sa prijateljima online",
-  "lang": "hr",
+  "lang": "sr",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

@@ -248,7 +248,7 @@ export function registerSocketHandlers(deps: SocketHandlerDeps): void {
           broadcaster.emitToSocket(
             sock,
             SocketEvent.ERROR,
-            createError(ErrorCode.PLAYER_NOT_FOUND, "Player not in this room"),
+            createError(ErrorCode.PLAYER_NOT_FOUND, "Igrač nije u ovoj sobi"),
           );
           return;
         }
@@ -270,7 +270,10 @@ export function registerSocketHandlers(deps: SocketHandlerDeps): void {
             broadcaster.emitToSocket(
               sock,
               SocketEvent.ERROR,
-              createError(ErrorCode.UNAUTHORIZED, "Session validation failed"),
+              createError(
+                ErrorCode.UNAUTHORIZED,
+                "Provjera sesije nije uspjela",
+              ),
             );
             return;
           }
@@ -280,7 +283,7 @@ export function registerSocketHandlers(deps: SocketHandlerDeps): void {
             broadcaster.emitToSocket(
               sock,
               SocketEvent.ERROR,
-              createError(ErrorCode.UNAUTHORIZED, "Session token required"),
+              createError(ErrorCode.UNAUTHORIZED, "Potreban je token sesije"),
             );
             return;
           }
@@ -296,7 +299,7 @@ export function registerSocketHandlers(deps: SocketHandlerDeps): void {
               SocketEvent.ERROR,
               createError(
                 ErrorCode.UNAUTHORIZED,
-                "Invalid or expired guest session",
+                "Nevažeća ili istekla gostujuća sesija",
               ),
             );
             return;
@@ -310,7 +313,7 @@ export function registerSocketHandlers(deps: SocketHandlerDeps): void {
             SocketEvent.ERROR,
             createError(
               ErrorCode.INVALID_PLAYER_NAME,
-              "Player name is required",
+              "Ime igrača je obavezno",
             ),
           );
           return;
@@ -322,7 +325,7 @@ export function registerSocketHandlers(deps: SocketHandlerDeps): void {
             SocketEvent.ERROR,
             createError(
               ErrorCode.DUPLICATE_PLAYER_NAME,
-              "Player name already taken",
+              "Ime igrača je već zauzeto",
             ),
           );
           return;
@@ -376,7 +379,10 @@ export function registerSocketHandlers(deps: SocketHandlerDeps): void {
           broadcaster.emitToSocket(
             sock,
             SocketEvent.ERROR,
-            createError(ErrorCode.RECONNECT_FAILED, "Rejoin failed"),
+            createError(
+              ErrorCode.RECONNECT_FAILED,
+              "Ponovno pridruživanje nije uspjelo",
+            ),
           );
           return;
         }
@@ -402,20 +408,23 @@ export function registerSocketHandlers(deps: SocketHandlerDeps): void {
       wrapHandlerCallback(SocketEvent.ADD_BOT, async (sock, data, callback) => {
         const playerId = sock.data.playerId;
         if (!playerId) {
-          callback?.({ success: false, error: "Player not authenticated" });
+          callback?.({ success: false, error: "Igrač nije prijavljen" });
           return;
         }
 
         // Derive the room from the player's current room (authoritative)
         const roomId = roomManager.getRoomIdForPlayer(playerId);
         if (!roomId) {
-          callback?.({ success: false, error: "Player is not in a room" });
+          callback?.({ success: false, error: "Igrač nije u sobi" });
           return;
         }
 
         const room = roomManager.getRoom(roomId);
         if (!room?.isHost(playerId)) {
-          callback?.({ success: false, error: "Only host can add bots" });
+          callback?.({
+            success: false,
+            error: "Samo domaćin može dodati botove",
+          });
           return;
         }
 
@@ -427,7 +436,7 @@ export function registerSocketHandlers(deps: SocketHandlerDeps): void {
             if (typeof callback === "function")
               callback({
                 success: false,
-                error: "Player name already taken",
+                error: "Ime igrača je već zauzeto",
               });
             return;
           }
@@ -463,18 +472,18 @@ export function registerSocketHandlers(deps: SocketHandlerDeps): void {
         async (sock, data, callback) => {
           const playerId = sock.data.playerId;
           if (!playerId) {
-            callback?.({ success: false, error: "Not authenticated" });
+            callback?.({ success: false, error: "Nisi prijavljen" });
             return;
           }
           const roomId = roomManager.getRoomIdForPlayer(playerId);
           if (!roomId) {
-            callback?.({ success: false, error: "Not in a room" });
+            callback?.({ success: false, error: "Nisi u sobi" });
             return;
           }
           const botId = data?.botId;
           if (!botId) {
             if (typeof callback === "function")
-              callback({ success: false, error: "Missing bot ID" });
+              callback({ success: false, error: "Nedostaje ID bota" });
             return;
           }
 

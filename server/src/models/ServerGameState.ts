@@ -223,7 +223,7 @@ export class ServerGameState {
       {
         action,
         playerId,
-        playerName: this.playerNames.get(playerId) || "Unknown", // 👤 Added for readability
+        playerName: this.playerNames.get(playerId) || "Nepoznat", // 👤 Added for readability
         turn: this.turnNumber,
         phase: this.phase,
         handSize: this.getPlayerHand(playerId).length,
@@ -649,7 +649,7 @@ export class ServerGameState {
     if (this.getCurrentPlayerId() !== playerId) {
       return {
         success: false,
-        error: createError(ErrorCode.INVALID_MOVE, "Not your turn"),
+        error: createError(ErrorCode.INVALID_MOVE, "Nije tvoj red"),
       };
     }
 
@@ -659,7 +659,7 @@ export class ServerGameState {
         success: false,
         error: createError(
           ErrorCode.WRONG_PHASE,
-          "You must draw a card before discarding",
+          "Moraš izvući kartu prije izbacivanja",
         ),
       };
     }
@@ -669,7 +669,7 @@ export class ServerGameState {
         success: false,
         error: createError(
           ErrorCode.INVALID_MOVE,
-          "You must use the card drawn from the discard pile in a meld before discarding",
+          "Kartu uzetu sa otpada moraš iskoristiti u meldu prije izbacivanja",
         ),
       };
     }
@@ -742,7 +742,7 @@ export class ServerGameState {
           success: false,
           error: createError(
             ErrorCode.INVALID_MOVE,
-            "You need at least one more card to discard after a joker",
+            "Nakon džokera ti treba još barem jedna karta za izbacivanje",
           ),
         };
       }
@@ -946,7 +946,7 @@ export class ServerGameState {
         success: false,
         error: createError(
           ErrorCode.WRONG_PHASE,
-          "Can only undo before discarding",
+          "Potez možeš poništiti samo prije izbacivanja",
         ),
       };
     }
@@ -955,7 +955,10 @@ export class ServerGameState {
     if (!this.undoSnapshot) {
       return {
         success: false,
-        error: createError(ErrorCode.INVALID_MOVE, "No action to undo"),
+        error: createError(
+          ErrorCode.INVALID_MOVE,
+          "Nema radnje za poništavanje",
+        ),
       };
     }
 
@@ -1046,7 +1049,7 @@ export class ServerGameState {
       totalRounds: this.totalRounds,
       // Turn info
       currentPlayerId,
-      currentPlayerName: this.playerNames.get(currentPlayerId) || "Unknown",
+      currentPlayerName: this.playerNames.get(currentPlayerId) || "Nepoznat",
       phase: this.phase as "DRAW" | "MELD" | "DISCARD" | "GAME_OVER",
       cumulativeScores: Array.from(this.cumulativeScores.entries()).map(
         ([id, score]) => ({
@@ -1091,7 +1094,7 @@ export class ServerGameState {
       currentRound: this.currentRound,
       totalRounds: this.totalRounds,
       currentPlayerId,
-      currentPlayerName: this.playerNames.get(currentPlayerId) || "Unknown",
+      currentPlayerName: this.playerNames.get(currentPlayerId) || "Nepoznat",
       phase: this.phase as "DRAW" | "MELD" | "DISCARD" | "GAME_OVER",
       cumulativeScores: Array.from(this.cumulativeScores.entries()).map(
         ([id, score]) => ({
@@ -1188,7 +1191,7 @@ export class ServerGameState {
       turnNumber: this.turnNumber,
       players: this.playerOrder.map((id) => ({
         id,
-        name: this.playerNames.get(id) || "Unknown",
+        name: this.playerNames.get(id) || "Nepoznat",
         handSize: this.getPlayerHand(id).length,
         hand: [...this.getPlayerHand(id)],
         melds: this.getPlayerMelds(id).map((meld) => [...meld]),
@@ -1220,7 +1223,7 @@ export class ServerGameState {
 
     return {
       id: playerId,
-      name: this.playerNames.get(playerId) || "Unknown",
+      name: this.playerNames.get(playerId) || "Nepoznat",
       handSize,
       hasOpened: this.playersOpened.has(playerId),
       melds,
@@ -1311,7 +1314,7 @@ export class ServerGameState {
   }
 
   getPlayerName(playerId: string): string {
-    return this.playerNames.get(playerId) ?? "Unknown Player";
+    return this.playerNames.get(playerId) ?? "Nepoznat igrač";
   }
 
   isFinalRound(): boolean {
@@ -1361,11 +1364,11 @@ export class ServerGameState {
         results.push({
           round,
           winnerId,
-          winnerName: this.playerNames.get(winnerId) || "Unknown",
+          winnerName: this.playerNames.get(winnerId) || "Nepoznat",
           scores: Array.from(roundScores.entries()).map(
             ([playerId, score]) => ({
               playerId,
-              playerName: this.playerNames.get(playerId) || "Unknown",
+              playerName: this.playerNames.get(playerId) || "Nepoznat",
               score,
             }),
           ),
@@ -1383,7 +1386,7 @@ export class ServerGameState {
 
       return {
         playerId,
-        playerName: this.playerNames.get(playerId) || "Unknown",
+        playerName: this.playerNames.get(playerId) || "Nepoznat",
         finalScore: cumulativeScore, // This is already cumulative
         deadwood,
       };
@@ -1398,7 +1401,7 @@ export class ServerGameState {
     return {
       winner: {
         id: gameWinnerId,
-        name: this.playerNames.get(winnerId) || "Unknown",
+        name: this.playerNames.get(winnerId) || "Nepoznat",
         score: this.cumulativeScores.get(gameWinnerId) || 0,
       },
       finalScores,
@@ -1692,17 +1695,14 @@ export class ServerGameState {
         success: false,
         error: createError(
           ErrorCode.INVALID_MOVE,
-          "Prediction window is closed",
+          "Vrijeme za predviđanje je isteklo",
         ),
       };
     }
     if (this.roundPredictions.has(playerId)) {
       return {
         success: false,
-        error: createError(
-          ErrorCode.INVALID_MOVE,
-          "Already registered a prediction",
-        ),
+        error: createError(ErrorCode.INVALID_MOVE, "Već si se kladio na rundu"),
       };
     }
     this.roundPredictions.set(playerId, true);
@@ -1741,7 +1741,7 @@ export class ServerGameState {
       if (predicted) {
         predictors.push({
           playerId,
-          playerName: this.playerNames.get(playerId) || "Unknown",
+          playerName: this.playerNames.get(playerId) || "Nepoznat",
         });
       }
     }
@@ -1790,7 +1790,7 @@ export class ServerGameState {
    */
   startNewRound(): void {
     if (this.currentRound > this.totalRounds) {
-      throw new Error("Cannot start new round - game is over");
+      throw new Error("Nova runda se ne može pokrenuti — igra je završena");
     }
 
     this.currentRound++;

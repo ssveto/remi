@@ -83,7 +83,7 @@ export function createHandlerWrappers(
         logger.debug({ event, socketId: socket.id, data }, `INCOMING ${event}`);
         if (!(await deps.rateLimiter.consume(event, socket))) {
           deps.emitError(socket, createError(ErrorCode.RATE_LIMIT_EXCEEDED));
-          callback?.({ success: false, error: "Rate limited" });
+          callback?.({ success: false, error: "Previše zahtjeva" });
           return;
         }
         deps.noteClientActivity?.(socket);
@@ -95,7 +95,7 @@ export function createHandlerWrappers(
             `❌ CRASH in handler for ${event}`,
           );
           deps.emitError(socket, createError(ErrorCode.INTERNAL_SERVER_ERROR));
-          callback?.({ success: false, error: "Internal server error" });
+          callback?.({ success: false, error: "Interna greška servera" });
         }
       });
     };
@@ -208,7 +208,7 @@ export function createHandlerWrappers(
           ack({
             ok: false,
             code: ErrorCode.RATE_LIMIT_EXCEEDED,
-            message: "Too many actions, slow down",
+            message: "Previše radnji, uspori malo",
           });
           return;
         }
@@ -227,7 +227,7 @@ export function createHandlerWrappers(
           ack({
             ok: false,
             code: ErrorCode.INTERNAL_SERVER_ERROR,
-            message: "Internal server error",
+            message: "Interna greška servera",
           });
         }
       });

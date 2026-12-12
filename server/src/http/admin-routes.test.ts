@@ -222,7 +222,7 @@ describe("admin routes: payloads", () => {
     );
 
     expect(res.status).toBe(404);
-    expect(res.body.error).toBe("Room not found");
+    expect(res.body.error).toBe("Soba nije pronađena");
   });
 
   it("passes the log filter through to the reader", async () => {

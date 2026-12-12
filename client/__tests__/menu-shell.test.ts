@@ -13,6 +13,7 @@ let sessionViewFrom: typeof import("../menu-shell").sessionViewFrom;
 let initialFor: typeof import("../menu-shell").initialFor;
 let canOpenAccount: typeof import("../menu-shell").canOpenAccount;
 let hydrateMenuSession: typeof import("../menu-shell").hydrateMenuSession;
+let isHoveringPointer: typeof import("../menu-shell").isHoveringPointer;
 
 beforeAll(async () => {
   ({
@@ -21,6 +22,7 @@ beforeAll(async () => {
     initialFor,
     canOpenAccount,
     hydrateMenuSession,
+    isHoveringPointer,
   } = await import("../menu-shell"));
 });
 
@@ -85,6 +87,22 @@ describe("canOpenAccount", () => {
   it("allows the account screen only for a signed-in session", () => {
     expect(canOpenAccount({ displayName: "Ti" })).toBe(true);
     expect(canOpenAccount(null)).toBe(false);
+  });
+});
+
+describe("isHoveringPointer", () => {
+  it("arms hover for a mouse", () => {
+    expect(isHoveringPointer("mouse")).toBe(true);
+  });
+
+  it("does not arm hover for touch", () => {
+    // A tap matches `:hover` in mobile browsers and keeps matching it until the
+    // next tap; arming from touch would bring the sticky highlight back.
+    expect(isHoveringPointer("touch")).toBe(false);
+  });
+
+  it("does not arm hover for a pen", () => {
+    expect(isHoveringPointer("pen")).toBe(false);
   });
 });
 
@@ -154,7 +172,7 @@ describe("hydrateMenuSession", () => {
 
     const payload = Buffer.from(
       JSON.stringify({
-        displayName: "Dev Test Player",
+        displayName: "Testni igrač",
         exp: Math.floor(Date.now() / 1000) + 3600,
       }),
     ).toString("base64");
@@ -178,7 +196,7 @@ describe("hydrateMenuSession", () => {
     // A transient /auth/me failure must not sign the menu out: the live token
     // still places the avatar where the Google button was.
     expect(shell.setSession).toHaveBeenCalledWith({
-      displayName: "Dev Test Player",
+      displayName: "Testni igrač",
       avatarUrl: undefined,
     });
   });

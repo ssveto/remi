@@ -317,12 +317,12 @@ export class MultiplayerHandler {
 
   handleDrawPileClick(): void {
     if (this.actions.isPending) {
-      this.gameScene.showMessage("Molim sacekajte, potez je u toku...");
+      this.gameScene.showMessage("Molim sačekajte, potez je u toku...");
       return;
     }
 
     if (this.actions.isResyncing) {
-      this.gameScene.showMessage("Re‑syncing, molim sacekajte...");
+      this.gameScene.showMessage("Sinhronizacija u toku, molim sačekajte...");
       return;
     }
 
@@ -333,7 +333,7 @@ export class MultiplayerHandler {
         // Silently recover from the cached state
         this.handleGameStateUpdate(cached);
       } else {
-        this.gameScene.showMessage("Waiting for game state...");
+        this.gameScene.showMessage("Čekam stanje igre...");
         return;
       }
     }
@@ -348,12 +348,12 @@ export class MultiplayerHandler {
 
   handleDiscardPileClick(): void {
     if (this.actions.isPending) {
-      this.gameScene.showMessage("Molim sacekajte, potez je u toku...");
+      this.gameScene.showMessage("Molim sačekajte, potez je u toku...");
       return;
     }
 
     if (this.actions.isResyncing) {
-      this.gameScene.showMessage("Re‑syncing, molim sacekajte...");
+      this.gameScene.showMessage("Sinhronizacija u toku, molim sačekajte...");
       return;
     }
 
@@ -361,7 +361,7 @@ export class MultiplayerHandler {
       this.gameScene.getTurnNumber() <
       (this.currentServerState?.players.length ?? 0)
     ) {
-      this.gameScene.showMessage("Sacekaj da svi odigraju prvi krug");
+      this.gameScene.showMessage("Sačekaj da svi odigraju prvi krug");
       return;
     }
 
@@ -384,26 +384,26 @@ export class MultiplayerHandler {
 
   handleFinishingCardClick(): void {
     if (this.actions.isPending) {
-      this.gameScene.showMessage("Molim sacekajte, potez je u toku...");
+      this.gameScene.showMessage("Molim sačekajte, potez je u toku...");
       return;
     }
 
     if (this.actions.isResyncing) {
-      this.gameScene.showMessage("Re‑syncing, molim sacekajte...");
+      this.gameScene.showMessage("Sinhronizacija u toku, molim sačekajte...");
       return;
     }
     if (
       this.gameScene.getTurnNumber() <
       (this.currentServerState?.players.length ?? 0)
     ) {
-      this.gameScene.showMessage("Sacekaj da svi odigraju prvi krug");
+      this.gameScene.showMessage("Sačekaj da svi odigraju prvi krug");
       return;
     }
 
     const myIndex = this.getMyPlayerIndex();
     if (this.hasPlayerOpened(myIndex)) {
       this.gameScene.showMessage(
-        "Ne mozes uzeti ovu kartu ukoliko si se vec otvorio!",
+        "Ne možeš uzeti ovu kartu ako si se već otvorio!",
       );
       return;
     }
@@ -424,7 +424,7 @@ export class MultiplayerHandler {
     this.drewFromDiscardId = null;
     this.drawnCardUsedInMeld = false;
     this.gameScene.showMessage(
-      "Ako si pogrijesio, izbaci bilo koju kartu da ponovo vuces!",
+      "Ako si pogriješio, izbaci bilo koju kartu da ponovo vučeš!",
       7000,
     );
   }
@@ -432,12 +432,12 @@ export class MultiplayerHandler {
   handleDiscard(card: Card, cardGO: CardGameObject): boolean {
     if (this.actions.isPending && !this.jokerBonusPending) {
       this.snapBackCard(cardGO);
-      this.gameScene.showMessage("Molim sacekajte...");
+      this.gameScene.showMessage("Molim sačekajte...");
       return false;
     }
 
     if (this.actions.isResyncing) {
-      this.gameScene.showMessage("Re‑syncing, molim sacekajte...");
+      this.gameScene.showMessage("Sinhronizacija u toku, molim sačekajte...");
       return false;
     }
 
@@ -462,7 +462,7 @@ export class MultiplayerHandler {
 
     // Guard: Wait for server state to be ready (especially after round transitions)
     if (!this.currentServerState) {
-      this.gameScene.showMessage("Waiting for game state...");
+      this.gameScene.showMessage("Čekam stanje igre...");
       this.snapBackCard(cardGO);
       this.isDiscardInProgress = false;
       this.releaseAction();
@@ -526,7 +526,9 @@ export class MultiplayerHandler {
     );
 
     if (!canDiscard.valid) {
-      this.gameScene.showMessage(canDiscard.error || "Cannot discard");
+      this.gameScene.showMessage(
+        canDiscard.error || "Nije moguće izbaciti kartu",
+      );
       this.snapBackCard(cardGO);
       this.isDiscardInProgress = false;
       // The action never reached the server, so do not leave the input locked
@@ -580,12 +582,12 @@ export class MultiplayerHandler {
     meldIndex: number,
   ): boolean {
     if (this.actions.isPending) {
-      this.gameScene.showMessage("Molim sacekajte, potez je u toku...");
+      this.gameScene.showMessage("Molim sačekajte, potez je u toku...");
       return false;
     }
 
     if (this.actions.isResyncing) {
-      this.gameScene.showMessage("Re‑syncing, molim sacekajte...");
+      this.gameScene.showMessage("Sinhronizacija u toku, molim sačekajte...");
       return false;
     }
 
@@ -613,7 +615,7 @@ export class MultiplayerHandler {
     );
 
     if (!canAdd.valid) {
-      this.gameScene.showMessage(canAdd.error || "Nije moguce dodati tu kartu");
+      this.gameScene.showMessage(canAdd.error || "Nije moguće dodati tu kartu");
       this.snapBackCard(cardGO);
       return false;
     }
@@ -644,12 +646,12 @@ export class MultiplayerHandler {
    */
   handleLayMelds(selectedCards: Card[]): boolean {
     if (this.actions.isPending) {
-      this.gameScene.showMessage("Sacekaj, potez u toku...");
+      this.gameScene.showMessage("Sačekaj, potez je u toku...");
       return false;
     }
 
     if (this.actions.isResyncing) {
-      this.gameScene.showMessage("Re‑syncing, molim sacekaj...");
+      this.gameScene.showMessage("Sinhronizacija u toku, molim sačekaj...");
       return false;
     }
 
@@ -657,16 +659,18 @@ export class MultiplayerHandler {
 
     if (!validation.isValid) {
       if (validation.invalidCards.length > 0) {
-        this.gameScene.showMessage("Some cards cannot form valid melds");
+        this.gameScene.showMessage(
+          "Neke karte ne mogu formirati ispravne meldove",
+        );
       } else {
-        this.gameScene.showMessage("Invalid melds");
+        this.gameScene.showMessage("Nevažeći meldovi");
       }
       return false;
     }
 
     if (!validation.meetsOpenRequirement) {
       this.gameScene.showMessage(
-        `Need 51 points to open (have ${validation.score})`,
+        `Potreban je 51 poen za otvaranje (imaš ${validation.score})`,
       );
       return false;
     }
@@ -675,7 +679,7 @@ export class MultiplayerHandler {
     const handSize = this.gameScene.handManager.getHandCards().length;
     if (handSize === selectedCards.length) {
       this.gameScene.showMessage(
-        "Moras izbaciti posljednju kartu kako bi pobijedio",
+        "Moraš izbaciti posljednju kartu kako bi pobijedio",
       );
       return false;
     }
@@ -709,12 +713,12 @@ export class MultiplayerHandler {
 
   handleSkipMeld(): void {
     if (this.actions.isPending) {
-      this.gameScene.showMessage("Sacekaj, potez u toku...");
+      this.gameScene.showMessage("Sačekaj, potez je u toku...");
       return;
     }
 
     if (this.actions.isResyncing) {
-      this.gameScene.showMessage("Re‑syncing, molim sacekaj...");
+      this.gameScene.showMessage("Sinhronizacija u toku, molim sačekaj...");
       return;
     }
     if (!this.gameScene.isMyTurn) {
@@ -723,7 +727,7 @@ export class MultiplayerHandler {
     }
 
     if (this.currentServerState?.phase !== "MELD") {
-      this.gameScene.showMessage("Can only skip during meld phase");
+      this.gameScene.showMessage("Možeš preskočiti samo u fazi meldovanja");
       return;
     }
 
@@ -867,7 +871,7 @@ export class MultiplayerHandler {
           data.type === "DRAW_FROM_DISCARD"
         ) {
           this.gameScene.showMessage(
-            "Undo successful – drew from deck instead",
+            "Potez poništen — karta je izvučena iz špila",
           );
         }
 
@@ -931,7 +935,7 @@ export class MultiplayerHandler {
     this.networkManager.on("reconnected", () => {
       console.log("🔄 MultiplayerHandler: socket reconnected");
       this.gameScene.hideConnectionOverlay();
-      this.gameScene.showMessage("Reconnected", 2000);
+      this.gameScene.showMessage("Ponovno povezano", 2000);
 
       // Release any in-flight action lock so the user isn't stuck, then wait
       // for a fresh snapshot (the safety timer releases the lock if it never
@@ -954,21 +958,21 @@ export class MultiplayerHandler {
       switch (state.status) {
         case "offline":
           this.gameScene.showConnectionOverlay(
-            "You are offline. Check your connection and retry.",
+            "Nemaš vezu sa internetom. Provjeri vezu i pokušaj ponovo.",
             () => this.networkManager.retryConnection(),
           );
           break;
         case "disconnected":
           this.gameScene.showConnectionOverlay(
-            "Connection lost. Retry to continue.",
+            "Veza je prekinuta. Pokušaj ponovo da nastaviš.",
             () => this.networkManager.retryConnection(),
           );
           break;
         case "reconnecting":
           this.gameScene.showConnectionOverlay(
             state.attempt
-              ? `Reconnecting… (attempt ${state.attempt})`
-              : "Reconnecting…",
+              ? `Ponovno povezivanje… (pokušaj ${state.attempt})`
+              : "Ponovno povezivanje…",
           );
           break;
         case "connected":
@@ -1165,7 +1169,7 @@ export class MultiplayerHandler {
       !prevDiscardDraw
     ) {
       this.gameScene.showMessage(
-        "Ako si pogrijesio, izbaci bilo koju kartu da ponovo vuces!",
+        "Ako si pogriješio, izbaci bilo koju kartu da ponovo vučeš!",
         7000,
       );
     }
@@ -1193,7 +1197,7 @@ export class MultiplayerHandler {
     }
     if (this.actions.isResyncing) {
       this.endResync();
-      this.gameScene.showMessage("Re‑sync gotov.", 2000);
+      this.gameScene.showMessage("Sinhronizacija je završena.", 2000);
     }
   }
 
@@ -1307,7 +1311,7 @@ export class MultiplayerHandler {
         !previousIds.has(card.id) &&
         (card.suit === "JOKER_RED" || card.suit === "JOKER_BLACK"),
     );
-    if (newJoker) this.gameScene.showMessage("🃏 Dzoker je u tvojoj ruci");
+    if (newJoker) this.gameScene.showMessage("🃏 Džoker je u tvojoj ruci");
   }
 
   private handleRoundStarted(data: RoundStartedData): void {
@@ -1519,12 +1523,12 @@ export class MultiplayerHandler {
   }
 
   private handlePlayerLeft(data: PlayerLeftData): void {
-    const playerName = data.playerName || "A player";
+    const playerName = data.playerName || "Igrač";
     const disconnected = data.disconnected || false;
 
     if (disconnected) {
       this.gameScene.showMessage(
-        `${playerName} disconnected - waiting for reconnection...`,
+        `${playerName} je prekinuo vezu — čekam ponovno povezivanje...`,
       );
 
       const playerIndex = this.currentServerState?.players.findIndex(
@@ -1537,15 +1541,15 @@ export class MultiplayerHandler {
         );
       }
     } else {
-      this.gameScene.showMessage(`${playerName} left the game`);
+      this.gameScene.showMessage(`${playerName} je napustio igru`);
     }
 
     this.gameScene.playerIconManager.updateAll();
   }
 
   private handlePlayerReconnected(data: PlayerReconnectedData): void {
-    const playerName = data.playerName || "A player";
-    this.gameScene.showMessage(`${playerName} reconnected!`);
+    const playerName = data.playerName || "Igrač";
+    this.gameScene.showMessage(`${playerName} se ponovno povezao!`);
 
     const playerIndex = this.currentServerState?.players.findIndex(
       (p) => p.id === data.playerId,

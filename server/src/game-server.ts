@@ -73,7 +73,7 @@ export class GameServer {
       const player = room?.getPlayer(playerId);
       this.broadcaster.emitToRoom(roomId, SocketEvent.PLAYER_LEFT, {
         playerId,
-        playerName: player?.name || "A player",
+        playerName: player?.name || "Igrač",
         disconnected: false,
       });
     });
@@ -443,7 +443,7 @@ export class GameServer {
       this.broadcaster.emitToRoom(
         roomId,
         SocketEvent.ERROR,
-        createError(ErrorCode.INTERNAL_SERVER_ERROR, "Server shutting down"),
+        createError(ErrorCode.INTERNAL_SERVER_ERROR, "Server se gasi"),
       );
     }
 

@@ -96,7 +96,7 @@ export function createGameApp() {
   const limiter = rateLimit({
     windowMs: ENV.RATE_LIMIT_WINDOW_MS,
     max: ENV.RATE_LIMIT_MAX_REQUESTS,
-    message: { error: "Too many requests, please try again later." },
+    message: { error: "Previše zahtjeva, pokušaj ponovo kasnije." },
     // Tests hit many routes in quick succession from one address; keep them
     // from tripping the shared limiter.
     skip: () => ENV.NODE_ENV === "test",
@@ -120,9 +120,9 @@ export function createGameApp() {
     if (["POST", "PUT", "PATCH", "DELETE"].includes(req.method)) {
       const customHeader = req.headers["x-requested-with"];
       if (customHeader !== "XMLHttpRequest") {
-        res
-          .status(403)
-          .json({ error: "CSRF validation failed: missing custom header" });
+        res.status(403).json({
+          error: "CSRF provjera nije uspjela: nedostaje prilagođeno zaglavlje",
+        });
         return;
       }
     }
@@ -192,7 +192,7 @@ export function createGameApp() {
   io.use((socket, next) => {
     // 1. Global capacity check
     if (io.engine.clientsCount >= MAX_CONNECTIONS) {
-      return next(new Error("Server at capacity"));
+      return next(new Error("Server je pun"));
     }
 
     // 2. Per-IP connection cap check
@@ -200,7 +200,7 @@ export function createGameApp() {
     socket.data.ip = ip;
     const count = ipConnectionCounts.get(ip) ?? 0;
     if (count >= MAX_CONNECTIONS_PER_IP) {
-      return next(new Error("Too many connections from this IP"));
+      return next(new Error("Previše veza sa ove IP adrese"));
     }
 
     // 3. Protocol revision check. Assets are ETag-cached, so an old bundle can
@@ -236,7 +236,7 @@ export function createGameApp() {
         socket.data.tokenExp = payload.exp;
       } catch {
         // Explicitly reject invalid tokens to avoid silent guest downgrades
-        return next(new Error("Invalid or expired token"));
+        return next(new Error("Nevažeći ili istekli token"));
       }
     } else {
       socket.data.accountId = undefined;
@@ -294,7 +294,7 @@ export function createGameApp() {
         pool.query("SELECT 1"),
         new Promise((_resolve, reject) => {
           timeoutId = setTimeout(
-            () => reject(new Error("database readiness timeout")),
+            () => reject(new Error("isteklo je vrijeme za provjeru baze")),
             2000,
           );
         }),
@@ -347,14 +347,14 @@ export function createGameApp() {
       res.json({ matches: history });
     } catch (err) {
       logger.error({ err }, "own match history fetch failed");
-      res.status(500).json({ error: "Internal Server Error" });
+      res.status(500).json({ error: "Interna greška servera" });
     }
   });
 
   const strictLimiter = rateLimit({
     windowMs: 60000,
     max: 10,
-    message: { error: "Too many requests, please try again later." },
+    message: { error: "Previše zahtjeva, pokušaj ponovo kasnije." },
   });
 
   app.get(
@@ -368,7 +368,7 @@ export function createGameApp() {
           .json(
             createError(
               ErrorCode.UNAUTHORIZED,
-              "Cannot view other players' match history",
+              "Ne možeš vidjeti istoriju mečeva drugih igrača",
             ),
           );
         return;
@@ -376,7 +376,7 @@ export function createGameApp() {
       try {
         const player = await findByAccountId(req.params.accountId);
         if (!player) {
-          res.status(404).json({ error: "Player not found" });
+          res.status(404).json({ error: "Igrač nije pronađen" });
           return;
         }
         const history = await getMatchHistoryByPlayer(player.id);
@@ -386,7 +386,7 @@ export function createGameApp() {
           { err, accountId: req.params.accountId },
           "match history fetch failed",
         );
-        res.status(500).json({ error: "Internal Server Error" });
+        res.status(500).json({ error: "Interna greška servera" });
       }
     },
   );
@@ -407,7 +407,7 @@ export function createGameApp() {
           .json(
             createError(
               ErrorCode.INVALID_PLAYER_NAME,
-              "Name must be 2-30 valid characters",
+              "Ime mora imati 2–30 važećih znakova",
             ),
           );
         return;
@@ -459,7 +459,7 @@ export function createGameApp() {
         .json(
           createError(
             ErrorCode.INVALID_INPUT,
-            "Must provide exactly 6 strings of ≤24 chars",
+            "Moraš poslati tačno 6 poruka od najviše 24 znaka",
           ),
         );
       return;
@@ -511,7 +511,7 @@ export function createGameApp() {
         .json(
           createError(
             ErrorCode.INVALID_INPUT,
-            "themeId, cardDeckId and cardBackId must be slugs of 1–40 chars",
+            "themeId, cardDeckId i cardBackId moraju biti slugovi od 1 do 40 znakova",
           ),
         );
       return;
@@ -542,7 +542,7 @@ export function createGameApp() {
         .json(
           createError(
             ErrorCode.INVALID_INPUT,
-            "Metric must be 'wins' or 'elo'",
+            "Metrika mora biti 'wins' ili 'elo'",
           ),
         );
       return;
@@ -582,7 +582,7 @@ export function createGameApp() {
       if (!result) {
         res
           .status(404)
-          .json(createError(ErrorCode.PLAYER_NOT_FOUND, "Player not found"));
+          .json(createError(ErrorCode.PLAYER_NOT_FOUND, "Igrač nije pronađen"));
         return;
       }
       res.json(result);
@@ -594,7 +594,7 @@ export function createGameApp() {
 
   // Unmatched API routes should return JSON 404, never the SPA shell.
   app.use("/api", (_req: Request, res: Response) => {
-    res.status(404).json({ error: "Not Found" });
+    res.status(404).json({ error: "Nije pronađeno" });
   });
 
   // ── Admin diagnostics ───────────────────────────────────────────────────
@@ -705,7 +705,7 @@ export function createGameApp() {
       }
 
       res.status(status).json({
-        error: isServerError ? "Internal Server Error" : "Bad Request",
+        error: isServerError ? "Interna greška servera" : "Nevažeći zahtjev",
       });
     },
   );

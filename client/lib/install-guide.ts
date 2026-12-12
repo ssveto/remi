@@ -15,7 +15,9 @@
  *
  * Everything here is pure so it can be unit-tested without a DOM: callers pass
  * in the pieces of `window.navigator` they need instead of reading them here.
- * Copy is bilingual — Croatian first, English second — matching the game's UI.
+ * Copy is bilingual in the data model (Croatian first, English second), while
+ * the install sheet renders the Croatian/Serbian line only. Keeping both in the
+ * data leaves the door open for an English UI later without re-authoring it.
  */
 
 /** A string that carries both UI languages, Croatian first. */

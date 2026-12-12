@@ -18,12 +18,12 @@ const router = Router();
 const authInitiateLimiter = rateLimit({
   windowMs: 60000,
   max: 5,
-  message: { error: "Too many auth attempts" },
+  message: { error: "Previše pokušaja prijave" },
 });
 const authDefaultLimiter = rateLimit({
   windowMs: 60000,
   max: 20,
-  message: { error: "Too many requests" },
+  message: { error: "Previše zahtjeva" },
 });
 
 const asyncHandler =
@@ -31,7 +31,7 @@ const asyncHandler =
   (req: Request, res: Response) => {
     Promise.resolve(fn(req, res)).catch((err) => {
       logger.error({ err, path: req.path }, "Async route handler rejected");
-      res.status(500).json({ error: "Internal Server Error" });
+      res.status(500).json({ error: "Interna greška servera" });
     });
   };
 
@@ -85,7 +85,7 @@ router.get(
     ) {
       return res
         .status(403)
-        .json({ error: "Invalid or missing OAuth state parameter" });
+        .json({ error: "Nevažeći ili nedostajući OAuth parametar stanja" });
     }
 
     next();
@@ -126,7 +126,7 @@ router.get(
       // "unsaved" until the user re-logged in.
       const player = await findById(req.user!.playerId);
       if (!player) {
-        res.status(404).json({ error: "Player not found" });
+        res.status(404).json({ error: "Igrač nije pronađen" });
         return;
       }
       res.json({
@@ -137,7 +137,7 @@ router.get(
       });
     } catch (err) {
       logger.error({ err }, "auth/me failed");
-      res.status(500).json({ error: "Internal Server Error" });
+      res.status(500).json({ error: "Interna greška servera" });
     }
   },
 );
@@ -148,14 +148,15 @@ router.post(
   authDefaultLimiter,
   asyncHandler(async (req: Request, res: Response) => {
     const rawToken = req.cookies?.refreshToken;
-    if (!rawToken) return res.status(401).json({ error: "No refresh token" });
+    if (!rawToken)
+      return res.status(401).json({ error: "Nema tokena za osvježavanje" });
     const rotated = await refreshTokenService.rotateRefreshToken(rawToken);
     if (!rotated)
       return res
         .status(401)
-        .json({ error: "Invalid or expired refresh token" });
+        .json({ error: "Nevažeći ili istekli token za osvježavanje" });
     const player = await findById(rotated.playerId);
-    if (!player) return res.status(401).json({ error: "Player not found" });
+    if (!player) return res.status(401).json({ error: "Igrač nije pronađen" });
     const avatarUrl = await getPlayerAvatarUrl(rotated.playerId);
     const accessToken = sign({
       playerId: rotated.playerId,

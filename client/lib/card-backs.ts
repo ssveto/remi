@@ -45,68 +45,100 @@ export const CARD_BACK_LAYOUT: CardAtlasLayout = {
  */
 export const CARD_BACKS: readonly CardBack[] = [
   // Playing Cards Kit — 8
-  { id: "classic-red", name: "Classic Red", pack: "Playing Cards Kit" },
-  { id: "classic-blue", name: "Classic Blue", pack: "Playing Cards Kit" },
-  { id: "green-rosette", name: "Green Rosette", pack: "Playing Cards Kit" },
-  { id: "purple-stars", name: "Purple Stars", pack: "Playing Cards Kit" },
-  { id: "teal-hex", name: "Teal Hex", pack: "Playing Cards Kit" },
+  {
+    id: "classic-red",
+    name: "Klasična crvena",
+    pack: "Komplet igraćih karata",
+  },
+  {
+    id: "classic-blue",
+    name: "Klasična plava",
+    pack: "Komplet igraćih karata",
+  },
+  {
+    id: "green-rosette",
+    name: "Zelena rozeta",
+    pack: "Komplet igraćih karata",
+  },
+  {
+    id: "purple-stars",
+    name: "Ljubičaste zvijezde",
+    pack: "Komplet igraćih karata",
+  },
+  {
+    id: "teal-hex",
+    name: "Tirkizni šesterokut",
+    pack: "Komplet igraćih karata",
+  },
   {
     id: "orange-sunburst",
-    name: "Orange Sunburst",
-    pack: "Playing Cards Kit",
+    name: "Narančasto sunce",
+    pack: "Komplet igraćih karata",
   },
-  { id: "fantasy-crest", name: "Fantasy Crest", pack: "Playing Cards Kit" },
+  {
+    id: "fantasy-crest",
+    name: "Fantastični grb",
+    pack: "Komplet igraćih karata",
+  },
   {
     id: "black-gold-deco",
-    name: "Black Gold Deco",
-    pack: "Playing Cards Kit",
+    name: "Crno-zlatni deko",
+    pack: "Komplet igraćih karata",
   },
 
   // Cooked Card Deck — 2 per theme
   {
     id: "cooked-soft-glass-1",
-    name: "Soft Glass 1",
-    pack: "Cooked Card Deck",
+    name: "Meko staklo 1",
+    pack: "Cooked špil karata",
   },
   {
     id: "cooked-soft-glass-2",
-    name: "Soft Glass 2",
-    pack: "Cooked Card Deck",
+    name: "Meko staklo 2",
+    pack: "Cooked špil karata",
   },
   {
     id: "cooked-cozy-chunky-1",
-    name: "Cozy Chunky 1",
-    pack: "Cooked Card Deck",
+    name: "Udobne debele 1",
+    pack: "Cooked špil karata",
   },
   {
     id: "cooked-cozy-chunky-2",
-    name: "Cozy Chunky 2",
-    pack: "Cooked Card Deck",
+    name: "Udobne debele 2",
+    pack: "Cooked špil karata",
   },
   {
     id: "cooked-clean-paper-1",
-    name: "Clean Paper 1",
-    pack: "Cooked Card Deck",
+    name: "Čist papir 1",
+    pack: "Cooked špil karata",
   },
   {
     id: "cooked-clean-paper-2",
-    name: "Clean Paper 2",
-    pack: "Cooked Card Deck",
+    name: "Čist papir 2",
+    pack: "Cooked špil karata",
   },
   {
     id: "cooked-flat-night-1",
-    name: "Flat Night 1",
-    pack: "Cooked Card Deck",
+    name: "Ravna noć 1",
+    pack: "Cooked špil karata",
   },
   {
     id: "cooked-flat-night-2",
-    name: "Flat Night 2",
-    pack: "Cooked Card Deck",
+    name: "Ravna noć 2",
+    pack: "Cooked špil karata",
   },
 
   // Hand Drawn Cards — 2
-  { id: "handdrawn-red", name: "Hand Drawn Red", pack: "Hand Drawn Cards" },
-  { id: "handdrawn-blue", name: "Hand Drawn Blue", pack: "Hand Drawn Cards" },
+  {
+    id: "handdrawn-red",
+    name: "Ručno crtana crvena",
+    pack: "Ručno crtane karte",
+  },
+  {
+    id: "handdrawn-blue",
+    name: "Ručno crtana plava",
+    pack: "Ručno crtane karte",
+  },
 ].map(({ id, name, pack }) => ({
   id,
   name,

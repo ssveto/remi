@@ -140,7 +140,7 @@ describe("RoomHandlers", () => {
       const socket = createMockSocket("socket-2");
       (h.roomManager.joinRoom as jest.Mock).mockReturnValue({
         success: false,
-        error: "Incorrect password",
+        error: "Pogrešna lozinka",
       });
 
       await h.roomHandlers.handleJoinRoom(socket as any, {

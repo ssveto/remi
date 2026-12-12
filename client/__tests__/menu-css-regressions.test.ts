@@ -81,6 +81,28 @@ describe("hidden shell is not clickable", () => {
   });
 });
 
+/*
+ * Coming back to the menu from a screen used to leave the button that opened it
+ * looking selected. The shell is never torn down, only faded out, so when the
+ * player returned — with the on-screen "← Nazad", the browser's Back button or
+ * a swipe — the cursor could still sit over that button and the browser
+ * re-applied `:hover` to it. Hover styling is now armed by real mouse movement
+ * only (`is-pointer-live` in `menu-shell.ts`), which `show()` drops.
+ */
+describe("no stale button highlight after going back", () => {
+  const CSS = read("../menu-shell.css");
+
+  it("gates every hover rule behind the pointer-movement class", () => {
+    const hoverSelectors = CSS.split("\n").filter(
+      (line) => line.includes(":hover") && !/^\s*\*/.test(line),
+    );
+    expect(hoverSelectors.length).toBeGreaterThan(0);
+    for (const selector of hoverSelectors) {
+      expect(selector).toContain("#menu-shell.is-pointer-live");
+    }
+  });
+});
+
 describe("signed-out profile", () => {
   const CSS = read("../menu-shell.css");
 

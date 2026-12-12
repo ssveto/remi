@@ -16,7 +16,7 @@ export const ERROR_CODE_MESSAGES: Partial<Record<string, string>> = {
   WRONG_PHASE: "Pogrešna faza",
   NOT_YOUR_TURN: "Nije tvoj red",
   HAND_FULL: "Ruka je puna",
-  HAND_TOO_SMALL: "Ne mozes uzeti tu kartu ukoliko imas samo jednu u ruci",
+  HAND_TOO_SMALL: "Ne možeš uzeti tu kartu ako imaš samo jednu u ruci",
   EMPTY_DECK: "Nema vise karata u spilu",
   [ErrorCode.JOKER_LAST_CARD]: ERROR_MESSAGES[ErrorCode.JOKER_LAST_CARD],
   [ErrorCode.ACK_TIMEOUT]: ERROR_MESSAGES[ErrorCode.ACK_TIMEOUT],
@@ -31,9 +31,9 @@ export const ERROR_CODE_MESSAGES: Partial<Record<string, string>> = {
 export function resolveErrorMessage(
   error: { code?: string; message?: string } | null | undefined,
 ): string {
-  if (!error) return "Network error";
+  if (!error) return "Greška mreže";
   if (error.code && ERROR_CODE_MESSAGES[error.code]) {
     return ERROR_CODE_MESSAGES[error.code]!;
   }
-  return error.message || "Network error";
+  return error.message || "Greška mreže";
 }

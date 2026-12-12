@@ -156,7 +156,7 @@ export class ActionHandlers {
       this.reject(
         socket,
         reply,
-        createError(ErrorCode.INVALID_INPUT, "invalid discard payload"),
+        createError(ErrorCode.INVALID_INPUT, "nevažeći podaci za izbacivanje"),
       );
       return;
     }
@@ -255,7 +255,7 @@ export class ActionHandlers {
         reply,
         createError(
           ErrorCode.INVALID_INPUT,
-          "melds must be an array of card-id arrays",
+          "meldovi moraju biti niz nizova ID-jeva karata",
         ),
       );
       return;
@@ -331,7 +331,10 @@ export class ActionHandlers {
       this.reject(
         socket,
         reply,
-        createError(ErrorCode.INVALID_INPUT, "invalid addToMeld payload"),
+        createError(
+          ErrorCode.INVALID_INPUT,
+          "nevažeći podaci za dodavanje u meld",
+        ),
       );
       return;
     }
@@ -393,7 +396,10 @@ export class ActionHandlers {
       this.reject(
         socket,
         reply,
-        createError(ErrorCode.INVALID_INPUT, "invalid reorderHand payload"),
+        createError(
+          ErrorCode.INVALID_INPUT,
+          "nevažeći podaci za raspoređivanje ruke",
+        ),
       );
       return;
     }

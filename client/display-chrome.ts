@@ -46,7 +46,6 @@ import {
   type WakeLockController,
 } from "./lib/wake-lock";
 import {
-  bilingualLines,
   detectInstallEnvironment,
   getInstallGuide,
   type InstallIcon,
@@ -233,19 +232,10 @@ export function createDisplayChrome(): DisplayChrome {
     const overlay = el("div", "dc-install");
     const card = el("div", "dc-install__card");
 
-    const [titleHr, titleEn] = bilingualLines(guide.title);
-    const [introHr, introEn] = bilingualLines(guide.intro);
+    const heading = el("h3", "dc-install__title", guide.title.hr);
+    const intro = el("p", "dc-install__intro", guide.intro.hr);
 
-    const heading = el("h3", "dc-install__title", titleHr);
-    const subheading = el("p", "dc-install__subtitle", titleEn);
-    const intro = el("p", "dc-install__intro", introHr);
-    const introEnNode = el(
-      "p",
-      "dc-install__intro dc-install__intro--en",
-      introEn,
-    );
-
-    card.append(heading, subheading, intro, introEnNode);
+    card.append(heading, intro);
 
     if (guide.steps.length > 0) {
       const list = el("ol", "dc-install__steps");
@@ -253,12 +243,8 @@ export function createDisplayChrome(): DisplayChrome {
         const item = el("li", "dc-install__step");
         const icon = el("span", "dc-install__icon");
         icon.innerHTML = installIconSvg(step.icon);
-        const [hr, en] = bilingualLines(step.text);
         const lines = el("span", "dc-install__lines");
-        lines.append(
-          el("span", "dc-install__line", hr),
-          el("span", "dc-install__line dc-install__line--en", en),
-        );
+        lines.append(el("span", "dc-install__line", step.text.hr));
         item.append(icon, lines);
         list.append(item);
       }
@@ -266,29 +252,27 @@ export function createDisplayChrome(): DisplayChrome {
     }
 
     if (guide.note) {
-      const [hr, en] = bilingualLines(guide.note);
-      card.append(el("p", "dc-install__note", hr));
-      card.append(el("p", "dc-install__note dc-install__note--en", en));
+      card.append(el("p", "dc-install__note", guide.note.hr));
     }
 
     // Only the flows that must switch to Safari need the copy-the-URL helper.
     if (guide.kind === "ios-in-app" || guide.kind === "ios-open-in-safari") {
-      const copy = el("button", "dc-install__copy", "Kopiraj link / Copy link");
+      const copy = el("button", "dc-install__copy", "Kopiraj link");
       copy.type = "button";
       copy.addEventListener("click", () => {
         void navigator.clipboard?.writeText(window.location.href).then(
           () => {
-            copy.textContent = "Kopirano! / Copied!";
+            copy.textContent = "Kopirano!";
           },
           () => {
-            copy.textContent = "Kopiraj ručno / Copy manually";
+            copy.textContent = "Kopiraj ručno";
           },
         );
       });
       card.append(copy);
     }
 
-    const close = el("button", "dc-install__close", "Zatvori / Close");
+    const close = el("button", "dc-install__close", "Zatvori");
     close.type = "button";
     close.addEventListener("click", () => closeInstallGuide());
     card.append(close);

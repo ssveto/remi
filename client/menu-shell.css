@@ -261,7 +261,14 @@
   pointer-events: none;
 }
 
-.shell-btn:hover:not(:disabled),
+/**
+ * Hover is armed only after the shell has seen a real mouse move
+ * (`is-pointer-live`, toggled in `menu-shell.ts`). Coming back to the menu with
+ * a stationary cursor used to leave the button that opened the screen looking
+ * selected, because the browser re-applied `:hover` to it the moment the shell
+ * became visible again.
+ */
+#menu-shell.is-pointer-live .shell-btn:hover:not(:disabled),
 .shell-btn:focus-visible:not(:disabled) {
   /* The canvas repainted the *fill* with the accent at 0.3, not just the
      border, which is what makes hover feel alive. */
@@ -462,7 +469,7 @@
     box-shadow 160ms ease;
 }
 
-.shell-avatar:hover {
+#menu-shell.is-pointer-live .shell-avatar:hover {
   transform: translate(-50%, -50%) scale(1.05);
 }
 
@@ -542,7 +549,7 @@
     background-color 140ms ease;
 }
 
-.shell-theme:hover {
+#menu-shell.is-pointer-live .shell-theme:hover {
   transform: scale(1.05);
   background: color-mix(in srgb, var(--btn) 30%, rgba(0, 0, 0, 0.8));
 }
@@ -582,7 +589,7 @@
     background-color 140ms ease;
 }
 
-.shell-install:hover {
+#menu-shell.is-pointer-live .shell-install:hover {
   transform: scale(1.05);
   background: color-mix(in srgb, var(--btn) 30%, rgba(0, 0, 0, 0.8));
 }
@@ -644,12 +651,12 @@
   .shell-avatar {
     transition: none;
   }
-  .shell-btn:hover:not(:disabled),
-  .shell-theme:hover,
-  .shell-install:hover {
+  #menu-shell.is-pointer-live .shell-btn:hover:not(:disabled),
+  #menu-shell.is-pointer-live .shell-theme:hover,
+  #menu-shell.is-pointer-live .shell-install:hover {
     transform: none;
   }
-  .shell-avatar:hover {
+  #menu-shell.is-pointer-live .shell-avatar:hover {
     transform: translate(-50%, -50%);
   }
 }

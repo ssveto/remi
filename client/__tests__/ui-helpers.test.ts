@@ -335,6 +335,6 @@ describe("UIHelpers.createPlayerCard", () => {
     card.updateInfo("Alice", true, 5, 42);
     expect(name.text).toBe("Alice");
     expect(count.text).toContain("5");
-    expect(score.text).toBe("Score: 42");
+    expect(score.text).toBe("Poeni: 42");
   });
 });

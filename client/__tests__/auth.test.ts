@@ -194,14 +194,14 @@ describe("getCachedSession", () => {
     localStorage.setItem(
       "accessToken",
       token({
-        displayName: "Dev Test Player",
+        displayName: "Testni igrač",
         avatarUrl: "/uploads/avatars/a.webp",
         exp: Math.floor(Date.now() / 1000) + 3600,
       }),
     );
 
     expect(getCachedSession()).toEqual({
-      displayName: "Dev Test Player",
+      displayName: "Testni igrač",
       avatarUrl: "/uploads/avatars/a.webp",
     });
   });

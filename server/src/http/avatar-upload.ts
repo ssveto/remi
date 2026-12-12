@@ -31,7 +31,7 @@ export function createAvatarUpload() {
       if (allowed.includes(file.mimetype)) {
         cb(null, true);
       } else {
-        cb(new Error("Only JPEG, PNG, and WebP images are allowed"));
+        cb(new Error("Dozvoljene su samo JPEG, PNG i WebP slike"));
       }
     },
   });
@@ -54,7 +54,7 @@ export function registerAvatarRoutes(
     max: 5, // 5 uploads per IP per window
     standardHeaders: true,
     legacyHeaders: false,
-    message: { error: "Too many avatar uploads, please try later." },
+    message: { error: "Previše postavljanja avatara, pokušaj kasnije." },
   });
 
   app.post(
@@ -72,7 +72,9 @@ export function registerAvatarRoutes(
         if (!req.file) {
           res
             .status(400)
-            .json(createError(ErrorCode.INVALID_INPUT, "No file uploaded"));
+            .json(
+              createError(ErrorCode.INVALID_INPUT, "Nije poslana datoteka"),
+            );
           return;
         }
 
@@ -81,7 +83,7 @@ export function registerAvatarRoutes(
         if (!detected) {
           res
             .status(400)
-            .json(createError(ErrorCode.INVALID_INPUT, "Invalid image file"));
+            .json(createError(ErrorCode.INVALID_INPUT, "Nevažeća slika"));
           return;
         }
 
@@ -110,7 +112,12 @@ export function registerAvatarRoutes(
           if (!meta.width || !meta.height) {
             res
               .status(400)
-              .json(createError(ErrorCode.INVALID_INPUT, "Unreadable image"));
+              .json(
+                createError(
+                  ErrorCode.INVALID_INPUT,
+                  "Sliku nije moguće pročitati",
+                ),
+              );
             return;
           }
           if (meta.width > 4096 || meta.height > 4096) {
@@ -121,7 +128,7 @@ export function registerAvatarRoutes(
               .json(
                 createError(
                   ErrorCode.INVALID_INPUT,
-                  "Image dimensions too large",
+                  "Dimenzije slike su prevelike",
                 ),
               );
             return;

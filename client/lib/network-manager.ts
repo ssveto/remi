@@ -261,7 +261,7 @@ export class NetworkManager extends Emitter {
       const timeout = setTimeout(() => {
         if (!settled) {
           settled = true;
-          reject(new Error("Connection timeout — server unreachable"));
+          reject(new Error("Veza je istekla — server nije dostupan"));
         }
       }, 10000);
       // Connection events
@@ -675,7 +675,7 @@ export class NetworkManager extends Emitter {
     isPrivate: boolean = false,
   ): void {
     if (!this.socket) {
-      console.error("Not connected to server");
+      console.error("Nisi povezan sa serverom");
       return;
     }
 
@@ -696,7 +696,7 @@ export class NetworkManager extends Emitter {
    */
   joinRoom(roomId: string, playerName: string, password?: string): void {
     if (!this.socket) {
-      console.error("Not connected to server");
+      console.error("Nisi povezan sa serverom");
       return;
     }
 
@@ -816,7 +816,7 @@ export class NetworkManager extends Emitter {
 
   requestPublicRooms(): void {
     if (!this.socket) {
-      console.error("Not connected to server");
+      console.error("Nisi povezan sa serverom");
       return;
     }
 
@@ -879,7 +879,8 @@ export class NetworkManager extends Emitter {
       console.error("❌ Action blocked: Network disconnected or not in room");
       this.emit(SocketEvent.ERROR, {
         code: "NETWORK_DISCONNECTED",
-        message: "Action failed: Connection lost. Trying to reconnect...",
+        message:
+          "Potez nije poslan: veza je prekinuta. Pokušavam ponovno povezivanje...",
       });
       return "rejected";
     }
@@ -1103,7 +1104,8 @@ export class NetworkManager extends Emitter {
       // Emit a local error event so the UI/Handlers know immediately
       this.emit(SocketEvent.ERROR, {
         code: "NETWORK_DISCONNECTED",
-        message: "Action failed: Connection lost. Trying to reconnect...",
+        message:
+          "Potez nije poslan: veza je prekinuta. Pokušavam ponovno povezivanje...",
       });
       return false;
     }

@@ -493,7 +493,7 @@ describe("MeldValidator.validateMelds", () => {
   test("empty selection is invalid with the full opening requirement outstanding", () => {
     const result = MeldValidator.validateMelds([], false);
     expect(result.isValid).toBe(false);
-    expect(result.error).toBe("No cards selected");
+    expect(result.error).toBe("Nijedna karta nije odabrana");
     expect(result.totalScore).toBe(0);
     expect(result.minimumNeeded).toBe(51);
     expect(result.meetsOpenRequirement).toBe(false);
@@ -505,7 +505,7 @@ describe("MeldValidator.validateMelds", () => {
       false,
     );
     expect(result.isValid).toBe(false);
-    expect(result.error).toBe("Some cards do not form valid melds");
+    expect(result.error).toBe("Neke karte ne čine ispravne meldove");
     expect(result.invalidCards).toHaveLength(3);
   });
 

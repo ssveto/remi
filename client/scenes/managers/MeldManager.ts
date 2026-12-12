@@ -448,7 +448,7 @@ export class MeldManager {
     });
 
     this.updateMeldDropZone(meld);
-    this.config.showMessage("Joker replaced and returned to hand!");
+    this.config.showMessage("Džoker je zamijenjen i vraćen u ruku!");
 
     return {
       replacedJoker,

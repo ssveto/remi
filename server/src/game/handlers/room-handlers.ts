@@ -127,7 +127,7 @@ export class RoomHandlers {
       const roomPlayer = room.getPlayer(playerId);
       broadcaster.emitToRoom(roomId, SocketEvent.PLAYER_LEFT, {
         playerId,
-        playerName: roomPlayer?.name || "A player",
+        playerName: roomPlayer?.name || "Igrač",
         disconnected: true,
       });
       broadcaster.broadcastRoomUpdate(roomId);
@@ -157,7 +157,7 @@ export class RoomHandlers {
       this.deps.sendError(
         socket,
         ErrorCode.INVALID_INPUT,
-        "A room action is already in progress",
+        "Radnja u sobi je već u toku",
       );
       return;
     }
@@ -168,7 +168,7 @@ export class RoomHandlers {
       this.deps.sendError(
         socket,
         ErrorCode.INVALID_PLAYER_NAME,
-        "Player name is required (max 30 characters)",
+        "Ime igrača je obavezno (najviše 30 znakova)",
       );
       return;
     }
@@ -235,7 +235,7 @@ export class RoomHandlers {
       this.deps.sendError(
         socket,
         ErrorCode.INVALID_INPUT,
-        "A room action is already in progress",
+        "Radnja u sobi je već u toku",
       );
       return;
     }
@@ -245,13 +245,17 @@ export class RoomHandlers {
       this.deps.sendError(
         socket,
         ErrorCode.INVALID_PLAYER_NAME,
-        "Player name is required (max 30 characters)",
+        "Ime igrača je obavezno (najviše 30 znakova)",
       );
       return;
     }
 
     if (!isValidRoomId(data.roomId)) {
-      this.deps.sendError(socket, ErrorCode.ROOM_NOT_FOUND, "Invalid room ID");
+      this.deps.sendError(
+        socket,
+        ErrorCode.ROOM_NOT_FOUND,
+        "Nevažeći kod sobe",
+      );
       return;
     }
 
@@ -274,7 +278,7 @@ export class RoomHandlers {
         this.deps.sendError(
           socket,
           ErrorCode.DUPLICATE_PLAYER_NAME,
-          "Player name already taken",
+          "Ime igrača je već zauzeto",
         );
         return;
       }
@@ -365,7 +369,7 @@ export class RoomHandlers {
         SocketEvent.ERROR,
         createError(ErrorCode.PLAYER_NOT_FOUND),
       );
-      callback?.({ success: false, error: "Player not found" });
+      callback?.({ success: false, error: "Igrač nije pronađen" });
       return;
     }
 
@@ -542,7 +546,7 @@ export class RoomHandlers {
 
     const room = this.deps.roomManager.getRoom(roomId);
     if (!room) {
-      logger.error({ roomId }, "Room not found");
+      logger.error({ roomId }, "Soba nije pronađena");
       return;
     }
 

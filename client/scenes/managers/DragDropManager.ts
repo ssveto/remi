@@ -259,11 +259,11 @@ export class DragDropManager {
     const phase = this.callbacks.getCurrentPhase();
 
     if (phase !== GamePhase.MELD && phase !== GamePhase.DISCARD) {
-      return { success: false, error: "Draw a card first!" };
+      return { success: false, error: "Prvo izvuci kartu!" };
     }
 
     if (!this.callbacks.isMyTurn()) {
-      return { success: false, error: "Not your turn!" };
+      return { success: false, error: "Nije tvoj red!" };
     }
 
     return { success: true };
@@ -276,11 +276,11 @@ export class DragDropManager {
     const phase = this.callbacks.getCurrentPhase();
 
     if (phase === GamePhase.DRAW) {
-      return { success: false, error: "Draw a card first!" };
+      return { success: false, error: "Prvo izvuci kartu!" };
     }
 
     if (!this.callbacks.isMyTurn()) {
-      return { success: false, error: "Not your turn!" };
+      return { success: false, error: "Nije tvoj red!" };
     }
 
     return { success: true };

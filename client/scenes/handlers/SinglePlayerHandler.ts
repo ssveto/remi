@@ -322,7 +322,7 @@ export class SinglePlayerHandler {
 
     if (this.logic.hasPlayerOpened(0)) {
       this.gameScene.showMessage(
-        "You can't take the finishing card if you already have melds!",
+        "Ne možeš uzeti remi kartu ako već imaš meldove!",
       );
       return false;
     }
@@ -349,7 +349,7 @@ export class SinglePlayerHandler {
           () => this.executeUndo(),
           () =>
             this.gameScene.showMessage(
-              "Moras ili odigrati uzetu kartu ili se vratiti na pocetak poteza!",
+              "Moraš ili odigrati uzetu kartu ili se vratiti na početak poteza!",
               10000,
             ),
         );
@@ -366,7 +366,7 @@ export class SinglePlayerHandler {
           () => this.executeFinishingCardUndo(),
           () =>
             this.gameScene.showMessage(
-              "Moras ili zavrsiti igru ili se vratiti na pocetak poteza!",
+              "Moraš ili završiti igru ili se vratiti na početak poteza!",
               10000,
             ),
         );
@@ -418,7 +418,7 @@ export class SinglePlayerHandler {
 
       if (this.logic.jokerDiscardPending) {
         this.jokerBonusPending = true;
-        this.gameScene.showMessage("Odloži još jednu kartu (joker bonus)");
+        this.gameScene.showMessage("Odloži još jednu kartu (džoker bonus)");
         return true;
       }
 
@@ -449,19 +449,21 @@ export class SinglePlayerHandler {
     const validation = this.logic.validateMelds(0, selectedCards);
 
     if (!validation.validMelds || validation.validMelds.length === 0) {
-      this.gameScene.showMessage("Invalid melds");
+      this.gameScene.showMessage("Nevažeći meldovi");
       return false;
     }
 
     if (!this.logic.hasPlayerOpened(0) && validation.totalScore < 51) {
-      this.gameScene.showMessage("Need at least 51 points to open");
+      this.gameScene.showMessage("Potreban je najmanje 51 poen za otvaranje");
       return false;
     }
 
     // Check must keep one card for discard
     const handSize = this.gameScene.handManager.getHandCards().length;
     if (handSize === selectedCards.length) {
-      this.gameScene.showMessage("Must keep at least one card to discard");
+      this.gameScene.showMessage(
+        "Moraš zadržati barem jednu kartu za izbacivanje",
+      );
       return false;
     }
 
@@ -494,7 +496,7 @@ export class SinglePlayerHandler {
     this.gameScene.time.delayedCall(300, () => {
       const success = this.logic?.drawCard(0);
       if (success) {
-        this.gameScene.showMessage("Drew from deck instead");
+        this.gameScene.showMessage("Karta je izvučena iz špila");
         this.discardCardDrawn = null;
         this.undo.clear();
       }
@@ -520,7 +522,7 @@ export class SinglePlayerHandler {
 
     this.gameScene.time.delayedCall(300, () => {
       this.logic?.drawCard(0);
-      this.gameScene.showMessage("Drew from deck instead");
+      this.gameScene.showMessage("Karta je izvučena iz špila");
       this.undo.clear();
       this.undoEnabled = false;
       this.discardCardDrawn = null;
@@ -666,7 +668,7 @@ export class SinglePlayerHandler {
     }
 
     this.gameScene.showMessage(
-      "Drew finishing card - you must go all out this turn!",
+      "Uzeo si remi kartu — moraš završiti igru u ovom potezu!",
     );
   }
 
@@ -731,7 +733,7 @@ export class SinglePlayerHandler {
 
     const meld = this.gameScene.meldManager.getMeld(meldOwner, meldIndex);
     if (!meld) {
-      console.error("Meld not found");
+      console.error("Meld nije pronađen");
       return;
     }
 
@@ -840,7 +842,7 @@ export class SinglePlayerHandler {
             replacedJoker,
             sortedMeldData,
           );
-          this.gameScene.showMessage(`AI replaced your Joker!`);
+          this.gameScene.showMessage(`Bot je zamijenio tvog džokera!`);
         } else {
           this.gameScene.meldManager.addCardToMeldVisual(
             meld,
@@ -848,7 +850,7 @@ export class SinglePlayerHandler {
             card,
             sortedMeldData,
           );
-          this.gameScene.showMessage(`AI added card to your meld!`);
+          this.gameScene.showMessage(`Bot je dodao kartu u tvoj meld!`);
         }
       } else {
         const startPos = { x: 100 + playerIndex * 200, y: 100 };
@@ -969,13 +971,13 @@ export class SinglePlayerHandler {
 
     if (this.currentRound <= this.totalRounds) {
       // Show message about next round
-      const winnerName = winner === 0 ? "Igrac" : `Bot ${winner + 1}`;
+      const winnerName = winner === 0 ? "Igrač" : `Bot ${winner + 1}`;
       this.gameScene.showRoundEndBanner?.(winnerName);
 
       // Wait a moment, then start next round
       this.gameScene.time.delayedCall(3000, () => {
         console.log(
-          `🎮 Starting round ${this.currentRound} of ${this.totalRounds}`,
+          `🎮 Počinje runda ${this.currentRound} od ${this.totalRounds}`,
         );
         this.gameScene.setCurrentRound(this.currentRound);
         this.gameScene.hideRoundEndBanner?.();
@@ -985,7 +987,7 @@ export class SinglePlayerHandler {
       });
     } else {
       // Game is completely over - show final results
-      this.gameScene.showMessage("Game Over!", 3000);
+      this.gameScene.showMessage("Kraj igre!", 3000);
 
       if (winner === 0) {
         this.gameScene.triggerVictoryCelebration();

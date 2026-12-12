@@ -21,7 +21,12 @@ function decodeJwtPayload(token: string): Record<string, unknown> | null {
     const payloadBase64 = token.split(".")[1];
     if (!payloadBase64) return null;
     const base64 = payloadBase64.replace(/-/g, "+").replace(/_/g, "/");
-    const json = atob(base64);
+    // `atob` returns one character per *byte*, so decode those bytes as UTF-8
+    // explicitly. Without this, a display name with č/ć/š/ž/đ comes back as
+    // mojibake and the menu/lobby shows the wrong name.
+    const binary = atob(base64);
+    const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
+    const json = new TextDecoder().decode(bytes);
     return JSON.parse(json) as Record<string, unknown>;
   } catch {
     return null;
@@ -275,7 +280,7 @@ export async function devLogin(
     localStorage.removeItem("sessionToken");
     return {
       accessToken: data.accessToken,
-      displayName: data.displayName ?? "Dev Test Player",
+      displayName: data.displayName ?? "Testni igrač",
     };
   } catch {
     return null;

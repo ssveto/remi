@@ -43,7 +43,7 @@ export class RoomManager {
     password?: string,
   ): Promise<Room> {
     if (this.rooms.size >= ENV.MAX_ROOMS) {
-      throw createError(ErrorCode.ROOM_LIMIT_REACHED, "Server is full");
+      throw createError(ErrorCode.ROOM_LIMIT_REACHED, "Server je pun");
     }
     if (password) {
       if (password.length > 200) {
@@ -65,7 +65,7 @@ export class RoomManager {
       if (++attempts > 10) {
         throw createError(
           ErrorCode.INTERNAL_SERVER_ERROR,
-          "Could not generate unique room ID",
+          "Nije moguće generisati jedinstveni kod sobe",
         );
       }
       room.regenerateId();
@@ -99,7 +99,7 @@ export class RoomManager {
     const room = this.rooms.get(roomId);
 
     if (!room) {
-      return { success: false, error: "Room not found" };
+      return { success: false, error: "Soba nije pronađena" };
     }
 
     // Check if player is already in this room (reconnection)
@@ -134,12 +134,12 @@ export class RoomManager {
     // Check password for private rooms. The stored value is a hash and
     // checkPassword() re-derives it, so the raw password must be passed here.
     if (!(await room.checkPassword(password || ""))) {
-      return { success: false, error: "Incorrect password" };
+      return { success: false, error: "Pogrešna lozinka" };
     }
 
     // Check if room is full
     if (room.isFull()) {
-      return { success: false, error: "Room is full" };
+      return { success: false, error: "Soba je puna" };
     }
 
     // Check if game already started
@@ -147,20 +147,20 @@ export class RoomManager {
       // Allow reconnection
       const existingPlayer = room.getPlayer(player.id);
       if (!existingPlayer) {
-        return { success: false, error: "Game already in progress" };
+        return { success: false, error: "Igra je već u toku" };
       }
     }
 
     // Check if player is already in another room
     const currentRoom = this.playerToRoom.get(player.id);
     if (currentRoom && currentRoom !== roomId) {
-      return { success: false, error: "Already in another room" };
+      return { success: false, error: "Već si u drugoj sobi" };
     }
 
     // Add player to room
     const added = room.addPlayer(player);
     if (!added) {
-      return { success: false, error: "Failed to join room" };
+      return { success: false, error: "Pridruživanje sobi nije uspjelo" };
     }
 
     this.playerToRoom.set(player.id, roomId);
@@ -182,15 +182,15 @@ export class RoomManager {
     player: Player,
   ): { success: boolean; error?: string } {
     const room = this.rooms.get(roomId);
-    if (!room) return { success: false, error: "Room not found" };
+    if (!room) return { success: false, error: "Soba nije pronađena" };
 
     const existingPlayer = room.getPlayer(player.id);
     if (!existingPlayer) {
-      return { success: false, error: "Player not found in this room" };
+      return { success: false, error: "Igrač nije pronađen u ovoj sobi" };
     }
 
     if (existingPlayer.leftVoluntarily) {
-      return { success: false, error: "Player left the game" };
+      return { success: false, error: "Igrač je napustio igru" };
     }
 
     // Cancel pending removal timeout
@@ -347,19 +347,19 @@ export class RoomManager {
     botDifficulty?: string,
   ): { success: boolean; error?: string; bot?: Player } {
     const room = this.rooms.get(roomId);
-    if (!room) return { success: false, error: "Room not found" };
+    if (!room) return { success: false, error: "Soba nije pronađena" };
 
     // Host-only check
     if (room.hostId !== hostPlayerId) {
-      return { success: false, error: "Only host can add bots" };
+      return { success: false, error: "Samo domaćin može dodati botove" };
     }
 
     if (room.hasStarted) {
-      return { success: false, error: "Game already in progress" };
+      return { success: false, error: "Igra je već u toku" };
     }
 
     if (room.isFull()) {
-      return { success: false, error: "Room is full" };
+      return { success: false, error: "Soba je puna" };
     }
 
     const botId = `bot_${Date.now()}_${randomBytes(4).toString("hex")}`;
@@ -375,7 +375,7 @@ export class RoomManager {
     });
 
     if (!added) {
-      return { success: false, error: "Failed to add bot player" };
+      return { success: false, error: "Dodavanje bota nije uspjelo" };
     }
     logger.info({ roomId, botId, botName }, "Bot joined room");
     this.playerToRoom.set(botId, roomId);
@@ -394,15 +394,13 @@ export class RoomManager {
     botId: string,
   ): { success: boolean; error?: string } {
     const room = this.rooms.get(roomId);
-    if (!room) return { success: false, error: "Room not found" };
+    if (!room) return { success: false, error: "Soba nije pronađena" };
     if (room.hostId !== hostPlayerId)
-      return { success: false, error: "Only host can remove bots" };
-    if (room.hasStarted)
-      return { success: false, error: "Game already started" };
+      return { success: false, error: "Samo domaćin može ukloniti botove" };
+    if (room.hasStarted) return { success: false, error: "Igra je već počela" };
 
     const bot = room.getPlayer(botId);
-    if (!bot || !bot.isBot)
-      return { success: false, error: "Not a bot player" };
+    if (!bot || !bot.isBot) return { success: false, error: "To nije bot" };
 
     room.removePlayer(botId);
     this.playerToRoom.delete(botId);
@@ -466,7 +464,7 @@ export class RoomManager {
         const host = room.players.find((p) => p.isHost);
         publicRooms.push({
           id: room.id,
-          hostName: host?.name || "Unknown",
+          hostName: host?.name || "Nepoznat",
           playerCount: room.players.length,
           maxPlayers: room.maxPlayers,
           hasStarted: room.hasStarted,

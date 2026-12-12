@@ -43,9 +43,9 @@ describe("the back registry", () => {
       byPack.set(back.pack, (byPack.get(back.pack) ?? 0) + 1);
     }
     expect(Object.fromEntries(byPack)).toEqual({
-      "Playing Cards Kit": 8,
-      "Cooked Card Deck": 8,
-      "Hand Drawn Cards": 2,
+      "Komplet igraćih karata": 8,
+      "Cooked špil karata": 8,
+      "Ručno crtane karte": 2,
     });
   });
 

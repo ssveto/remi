@@ -58,7 +58,7 @@ export class MoveValidator {
     if (gameState.currentPlayerId !== playerId) {
       return {
         valid: false,
-        error: "Not your turn",
+        error: "Nije tvoj red",
         errorCode: "NOT_YOUR_TURN",
       };
     }
@@ -67,7 +67,7 @@ export class MoveValidator {
     if (gameState.phase !== GamePhase.DRAW) {
       return {
         valid: false,
-        error: "Wrong phase - must draw first",
+        error: "Pogrešna faza — prvo izvuci kartu",
         errorCode: "WRONG_PHASE",
       };
     }
@@ -76,7 +76,7 @@ export class MoveValidator {
     if (gameState.drawPileSize === 0) {
       return {
         valid: false,
-        error: "Draw pile is empty",
+        error: "Špil je prazan",
         errorCode: "EMPTY_DECK",
       };
     }
@@ -85,7 +85,7 @@ export class MoveValidator {
     if (!player) {
       return {
         valid: false,
-        error: "Player not found",
+        error: "Igrač nije pronađen",
         errorCode: "PLAYER_NOT_FOUND",
       };
     }
@@ -115,20 +115,20 @@ export class MoveValidator {
     if (gameState.currentPlayerId !== playerId) {
       return {
         valid: false,
-        error: "Not your turn",
+        error: "Nije tvoj red",
         errorCode: "NOT_YOUR_TURN",
       };
     }
 
     // Must be in DRAW phase
     if (gameState.phase !== GamePhase.DRAW) {
-      return { valid: false, error: "Wrong phase", errorCode: "WRONG_PHASE" };
+      return { valid: false, error: "Pogrešna faza", errorCode: "WRONG_PHASE" };
     }
 
     if (gameState.turnNumber < gameState.players.length) {
       return {
         valid: false,
-        error: "Cannot draw from discard until everyone has had a turn",
+        error: "Ne možeš vući sa otpada dok svi ne odigraju prvi potez",
         errorCode: "FIRST_CYCLE",
       };
     }
@@ -137,7 +137,7 @@ export class MoveValidator {
     if (!gameState.discardPileTop) {
       return {
         valid: false,
-        error: "Discard pile is empty",
+        error: "Gomila za otpad je prazna",
         errorCode: "EMPTY_DISCARD",
       };
     }
@@ -147,20 +147,20 @@ export class MoveValidator {
     if (!player) {
       return {
         valid: false,
-        error: "Player not found",
+        error: "Igrač nije pronađen",
         errorCode: "PLAYER_NOT_FOUND",
       };
     }
 
     // Hand size check
     if (player.handSize >= 15) {
-      return { valid: false, error: "Hand is full", errorCode: "HAND_FULL" };
+      return { valid: false, error: "Ruka je puna", errorCode: "HAND_FULL" };
     }
 
     if (player.handSize <= 1) {
       return {
         valid: false,
-        error: "Need at least 2 cards to draw from discard",
+        error: "Potrebne su barem 2 karte da bi vukao sa otpada",
         errorCode: "HAND_TOO_SMALL",
       };
     }
@@ -179,21 +179,21 @@ export class MoveValidator {
     if (gameState.currentPlayerId !== playerId) {
       return {
         valid: false,
-        error: "Not your turn",
+        error: "Nije tvoj red",
         errorCode: "NOT_YOUR_TURN",
       };
     }
 
     // Must be in DRAW phase
     if (gameState.phase !== GamePhase.DRAW) {
-      return { valid: false, error: "Wrong phase", errorCode: "WRONG_PHASE" };
+      return { valid: false, error: "Pogrešna faza", errorCode: "WRONG_PHASE" };
     }
 
     // Finishing card must exist and not be drawn
     if (!gameState.finishingCard || gameState.finishingCardDrawn) {
       return {
         valid: false,
-        error: "Finishing card not available",
+        error: "Remi karta nije dostupna",
         errorCode: "NO_FINISHING_CARD",
       };
     }
@@ -202,7 +202,7 @@ export class MoveValidator {
     if (!player) {
       return {
         valid: false,
-        error: "Player not found",
+        error: "Igrač nije pronađen",
         errorCode: "PLAYER_NOT_FOUND",
       };
     }
@@ -211,7 +211,7 @@ export class MoveValidator {
     if (player.hasOpened) {
       return {
         valid: false,
-        error: "Cannot take finishing card after opening",
+        error: "Ne možeš uzeti remi kartu nakon otvaranja",
         errorCode: "ALREADY_OPENED",
       };
     }
@@ -240,7 +240,7 @@ export class MoveValidator {
     if (gameState.currentPlayerId !== playerId) {
       return {
         valid: false,
-        error: "Not your turn",
+        error: "Nije tvoj red",
         errorCode: "NOT_YOUR_TURN",
       };
     }
@@ -253,7 +253,7 @@ export class MoveValidator {
     if (!isMeldPhase && !isDiscardPhase) {
       return {
         valid: false,
-        error: "Draw a card first",
+        error: "Prvo izvuci kartu",
         errorCode: "WRONG_PHASE",
       };
     }
@@ -262,7 +262,7 @@ export class MoveValidator {
     if (!player) {
       return {
         valid: false,
-        error: "Player not found",
+        error: "Igrač nije pronađen",
         errorCode: "PLAYER_NOT_FOUND",
       };
     }
@@ -277,7 +277,7 @@ export class MoveValidator {
     if (!hand.some((card) => card.id === cardId)) {
       return {
         valid: false,
-        error: "Card not in hand",
+        error: "Karta nije u tvojoj ruci",
         errorCode: "CARD_NOT_IN_HAND",
       };
     }
@@ -356,7 +356,7 @@ export class MoveValidator {
         if (currentHandSize >= 15) {
           return {
             valid: false,
-            error: "Hand is full",
+            error: "Ruka je puna",
             errorCode: "HAND_FULL",
           };
         }
@@ -366,14 +366,14 @@ export class MoveValidator {
         if (hasOpened) {
           return {
             valid: false,
-            error: "Already opened",
+            error: "Već si se otvorio",
             errorCode: "ALREADY_OPENED",
           };
         }
         if (currentHandSize !== 14) {
           return {
             valid: false,
-            error: "Must have exactly 14 cards",
+            error: "Moraš imati tačno 14 karata",
             errorCode: "WRONG_HAND_SIZE",
           };
         }
@@ -383,7 +383,7 @@ export class MoveValidator {
         if (currentHandSize === 0) {
           return {
             valid: false,
-            error: "No cards to discard",
+            error: "Nema karata za izbacivanje",
             errorCode: "EMPTY_HAND",
           };
         }
@@ -409,28 +409,28 @@ export class MoveValidator {
     if (gameState.currentPlayerId !== playerId) {
       return {
         valid: false,
-        error: "Not your turn",
+        error: "Nije tvoj red",
         errorCode: "NOT_YOUR_TURN",
       };
     }
     if (gameState.turnNumber < gameState.players.length) {
       return {
         valid: false,
-        error: "Cannot open until everyone has had a turn",
+        error: "Ne možeš se otvoriti dok svi ne odigraju prvi potez",
         errorCode: "FIRST_CYCLE",
       };
     }
 
     // Must be in MELD phase
     if (gameState.phase !== GamePhase.MELD) {
-      return { valid: false, error: "Wrong phase", errorCode: "WRONG_PHASE" };
+      return { valid: false, error: "Pogrešna faza", errorCode: "WRONG_PHASE" };
     }
 
     const player = this.getPlayer(gameState, playerId);
     if (!player) {
       return {
         valid: false,
-        error: "Player not found",
+        error: "Igrač nije pronađen",
         errorCode: "PLAYER_NOT_FOUND",
       };
     }
@@ -457,7 +457,7 @@ export class MoveValidator {
         if (!hand.some((c) => c.id === card.id)) {
           return {
             valid: false,
-            error: "One or more cards not in hand",
+            error: "Jedna ili više karata nisu u tvojoj ruci",
             errorCode: "CARD_NOT_IN_HAND",
           };
         }
@@ -474,7 +474,7 @@ export class MoveValidator {
     if (cardIds.length !== new Set(cardIds).size) {
       return {
         valid: false,
-        error: "Cannot use same card in multiple melds",
+        error: "Ne možeš koristiti istu kartu u više meldova",
         errorCode: "DUPLICATE_CARDS",
       };
     }
@@ -524,7 +524,7 @@ export class MoveValidator {
     if (!currentPlayer) {
       return {
         valid: false,
-        error: "Current player not found",
+        error: "Trenutni igrač nije pronađen",
         errorCode: "PLAYER_NOT_FOUND",
       };
     }
@@ -544,7 +544,7 @@ export class MoveValidator {
     if (gameState.drawPileSize < 0) {
       return {
         valid: false,
-        error: "Draw pile has negative size",
+        error: "Špil ima negativnu veličinu",
         errorCode: "INVALID_DRAW_PILE",
       };
     }
@@ -579,14 +579,14 @@ export class MoveValidator {
     if (!playerId) {
       return {
         valid: false,
-        error: "Player not found",
+        error: "Igrač nije pronađen",
         errorCode: "PLAYER_NOT_FOUND",
       };
     }
     if (fromIndex < 0 || fromIndex >= handSize) {
       return {
         valid: false,
-        error: "Invalid from index",
+        error: "Nevažeći početni indeks",
         errorCode: "INVALID_INDEX",
       };
     }
@@ -594,7 +594,7 @@ export class MoveValidator {
     if (toIndex < 0 || toIndex >= handSize) {
       return {
         valid: false,
-        error: "Invalid to index",
+        error: "Nevažeći završni indeks",
         errorCode: "INVALID_INDEX",
       };
     }
@@ -602,7 +602,7 @@ export class MoveValidator {
     if (fromIndex === toIndex) {
       return {
         valid: false,
-        error: "Cannot move card to same position",
+        error: "Karta se ne može premjestiti na istu poziciju",
         errorCode: "SAME_POSITION",
       };
     }
@@ -637,7 +637,7 @@ export class MoveValidator {
     if (!player) {
       return {
         valid: false,
-        error: "Player not found",
+        error: "Igrač nije pronađen",
         errorCode: "PLAYER_NOT_FOUND",
       };
     }
@@ -646,14 +646,14 @@ export class MoveValidator {
     if (gameState.currentPlayerId !== player.id) {
       return {
         valid: false,
-        error: "Not your turn",
+        error: "Nije tvoj red",
         errorCode: "NOT_YOUR_TURN",
       };
     }
 
     // Must be in MELD phase
     if (gameState.phase !== GamePhase.MELD) {
-      return { valid: false, error: "Wrong phase", errorCode: "WRONG_PHASE" };
+      return { valid: false, error: "Pogrešna faza", errorCode: "WRONG_PHASE" };
     }
 
     // Get hand from player object or from parameter
@@ -661,7 +661,7 @@ export class MoveValidator {
     if (!hand) {
       return {
         valid: false,
-        error: "Unable to validate card ownership",
+        error: "Nije moguće provjeriti vlasništvo karte",
         errorCode: "MISSING_HAND_DATA",
       };
     }
@@ -673,7 +673,7 @@ export class MoveValidator {
       if (!card) {
         return {
           valid: false,
-          error: "Card not in hand",
+          error: "Karta nije u tvojoj ruci",
           errorCode: "CARD_NOT_IN_HAND",
         };
       }
@@ -684,7 +684,7 @@ export class MoveValidator {
     if (!owner) {
       return {
         valid: false,
-        error: "Meld owner not found",
+        error: "Vlasnik melda nije pronađen",
         errorCode: "PLAYER_NOT_FOUND",
       };
     }
@@ -693,7 +693,7 @@ export class MoveValidator {
     if (meldIndex < 0 || meldIndex >= owner.melds.length) {
       return {
         valid: false,
-        error: "Meld does not exist",
+        error: "Meld ne postoji",
         errorCode: "MELD_NOT_FOUND",
       };
     }
@@ -704,7 +704,7 @@ export class MoveValidator {
     if (card && !MeldValidator.canAddToMeld(card, meld)) {
       return {
         valid: false,
-        error: "Card cannot be added to this meld",
+        error: "Karta se ne može dodati u ovaj meld",
         errorCode: "INVALID_ADDITION",
       };
     }
@@ -743,7 +743,7 @@ export class MoveValidator {
           }
         : {
             valid: false,
-            error: "Must keep a card to discard",
+            error: "Moraš zadržati kartu za izbacivanje",
             errorCode: ErrorCode.CARDS_REMAINING,
           };
     }
@@ -770,7 +770,7 @@ export class MoveValidator {
     if (gameState.currentPlayerId !== playerId) {
       return {
         valid: false,
-        error: "Not your turn",
+        error: "Nije tvoj red",
         errorCode: "NOT_YOUR_TURN",
       };
     }
@@ -779,7 +779,7 @@ export class MoveValidator {
     if (gameState.phase !== GamePhase.MELD) {
       return {
         valid: false,
-        error: "Not in meld phase",
+        error: "Nisi u fazi meldovanja",
         errorCode: "WRONG_PHASE",
       };
     }
@@ -804,7 +804,7 @@ export class MoveValidator {
     if (!player) {
       return {
         valid: false,
-        error: "Player not found",
+        error: "Igrač nije pronađen",
         errorCode: "PLAYER_NOT_FOUND",
       };
     }
@@ -813,7 +813,7 @@ export class MoveValidator {
     if (!player.hasOpened) {
       return {
         valid: false,
-        error: "Must open before going out",
+        error: "Moraš se otvoriti prije završetka igre",
         errorCode: "NOT_OPENED",
       };
     }
@@ -822,7 +822,7 @@ export class MoveValidator {
     if (player.handSize > 1) {
       return {
         valid: false,
-        error: "Must lay down all cards",
+        error: "Moraš odložiti sve karte",
         errorCode: "CARDS_REMAINING",
       };
     }
